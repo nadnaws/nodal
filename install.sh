@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Install only Nodal's own files. Verify the bundled executable before installation.
+set -euo pipefail
+cd "$(dirname "$0")"
+umask 077
+[[ $EUID == 0 ]] || { echo 'Run sudo ./install.sh'; exit 1; }
+[[ -d /run/systemd/system && -e /proc/net/dev ]] || { echo 'Use an Ubuntu Server host with systemd.'; exit 1; }
+/usr/bin/python3 -EsB -c 'import sys, ssl, hashlib; assert sys.version_info >= (3,10) and hasattr(hashlib,"scrypt")'
+[[ $(systemctl --version | awk 'NR==1{print $2}') -ge 249 ]] || { echo 'systemd 249 or newer required.'; exit 1; }
+case "$(uname -m)" in
+  x86_64) cpu=amd64; sha=e87bce586acdb9136aa5b1f1d9c8db9f1ea1d145b6d86368c7f6f662f9f6a66d ;;
+  aarch64|arm64) cpu=arm64; sha=c2d1e66a130556d32089adcf38202fcb6f9027e41fb456cc2cda9a5fabdc093a ;;
+  *) echo 'Supported CPUs are AMD64 and ARM64.'; exit 1 ;;
+esac
+if [[ ! -f /opt/nodal/.standalone ]]; then
+  for file in /opt/nodal /etc/nodal /var/lib/nodal /run/nodal /etc/systemd/system/nodal.service; do
+    if [[ -e $file || -L $file ]]; then echo "Existing path $file. Use a fresh host or back up and relocate the old installation first."; exit 1; fi
+  done
+  if getent passwd nodal >/dev/null || getent group nodal >/dev/null; then echo 'Account name nodal is in use.'; exit 1; fi
+  /usr/bin/python3 -IsB -c 'import socket
+for port in (8765,18765):
+    with socket.socket() as s:
+        s.bind(("127.0.0.1",port))'
+fi
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+printf '%s  %s\n' "$sha" "dist/xray-$cpu" | sha256sum --check -
+/usr/bin/python3 -EsB -c 'import server,engine,metrics,qrcodegen'
+if [[ ! -f /etc/nodal/pin ]]; then
+  CREDENTIALS_DIRECTORY="$tmp" /usr/bin/python3 -EsB server.py set-pin
+fi
+install -d -m 0755 /opt/nodal /opt/nodal/web
+touch /opt/nodal/.standalone
+if ! getent passwd nodal >/dev/null; then
+  useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin nodal
+fi
+install -d -m 0750 -g nodal /etc/nodal /etc/nodal/tls
+if [[ -f $tmp/pin ]]; then install -m 0600 "$tmp/pin" /etc/nodal/pin; fi
+if [[ ! -f /etc/nodal/nodal.conf ]]; then
+  printf 'NODAL_DOMAIN=\nNODAL_SUB_PORT=0\nNODAL_PUBLIC=0\n' >/etc/nodal/nodal.conf
+fi
+install -m 0644 server.py engine.py metrics.py qrcodegen.py /opt/nodal/
+install -m 0644 web/index.html web/app.js web/style.css /opt/nodal/web/
+install -m 0755 "dist/xray-$cpu" /opt/nodal/xray.next
+mv -f /opt/nodal/xray.next /opt/nodal/xray
+install -m 0644 dist/LICENSE-Xray /opt/nodal/LICENSE-Xray
+install -m 0644 systemd/nodal.service /etc/systemd/system/nodal.service
+systemctl daemon-reload
+systemctl enable nodal.service
+systemctl restart nodal.service
+for n in {1..15}; do
+  if systemctl is-active --quiet nodal.service && /usr/bin/python3 -IsB -c 'import http.client
+c=http.client.HTTPConnection("127.0.0.1",8765,timeout=1)
+c.request("GET","/")
+r=c.getresponse()
+assert r.status==200 and b"Nodal" in r.read()
+c.request("GET","/api/inbounds")
+assert c.getresponse().status==401' 2>/dev/null && /opt/nodal/xray api statsquery --server=127.0.0.1:18765 -timeout 1 >/dev/null 2>&1; then
+    echo 'Nodal is ready at http://127.0.0.1:8765 on this host. Use SSH forwarding for remote access.'
+    exit 0
+  fi
+  sleep 1
+done
+echo 'Startup check failed. Check journalctl -u nodal.service' >&2
+exit 1

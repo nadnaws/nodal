@@ -1,0 +1,35 @@
+[Unit]
+Description=Nodal server console and traffic engine
+After=network.target
+
+[Service]
+Type=simple
+User=nodal
+Group=nodal
+LoadCredential=pin:/etc/nodal/pin
+EnvironmentFile=/etc/nodal/nodal.conf
+ExecStart=/usr/bin/python3 -EsB /opt/nodal/server.py
+Restart=on-failure
+RestartSec=5
+KillMode=mixed
+TimeoutStopSec=20
+StateDirectory=nodal
+StateDirectoryMode=0700
+RuntimeDirectory=nodal
+RuntimeDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+CapabilityBoundingSet=
+TasksMax=192
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target
