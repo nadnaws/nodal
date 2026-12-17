@@ -7,14 +7,28 @@ Nodal owns the console, PIN authentication, configuration, usage counters, subsc
 Run in an interactive Bash session on Ubuntu Server 22.04 or 24.04 with systemd, Python 3.10+, curl, tar, gzip and coreutils. Use an AMD64 or ARM64 server with a clean installation directory.
 
 ```bash
-bash <(curl -qfsSL -u nadnaws -H 'Accept: application/octet-stream' https://api.github.com/repos/nadnaws/nodal/releases/assets/894382779)
+(
+  set +x
+  set -euo pipefail
+  f=$(mktemp)
+  trap 'rm -f "$f"' EXIT
+  read -rsp 'GitHub token: ' token
+  echo
+  printf 'Authorization: Bearer %s\n' "$token" |
+    curl -qfsSL --proto '=https' -H @- -H 'Accept: application/octet-stream' https://api.github.com/repos/nadnaws/nodal/releases/assets/894382779 -o "$f"
+  unset token
+  echo "13c87d9c647b4a7f95f5e1210cf856ce5c8e42eb79e0ee37d4ded44248218b7f  $f" | sha256sum -c -
+  bash "$f"
+)
 ```
 
-At the curl password prompt, paste a short-lived GitHub personal access token for `nadnaws/nodal` with **Contents → Read-only** permission. Use your own GitHub username in place of `nadnaws` after `-u` if you are a collaborator. Keep the repository path unchanged. The token is entered at a hidden terminal prompt. Never include it in a command or paste it into chat. An HTTP 404 may indicate that the token cannot read this private repository.
+Paste the entire block once. At the hidden prompt, enter a short-lived fine-grained GitHub token with resource owner **nadnaws**, repository **nadnaws/nodal** and **Contents → Read-only** permission. Keep the token out of commands and chat. The command passes a Bearer header through standard input and verifies the downloaded file before executing it. A failed download stops the command.
+
+If GitHub returns HTTP 404, check that the token can access this specific private repository and read its contents. A token limited to public repositories will not work. If the error persists, sign in to GitHub and check that you can view the [release](https://github.com/nadnaws/nodal/releases/tag/v0.3.0).
 
 The installer checks the embedded archive before requesting sudo, then prompts for a new six-digit Nodal PIN on first install. It removes the temporary package on exit. The TLS helper is available as `sudo /opt/nodal/configure-tls.sh`. Use the SSH forwarding command below to access the console.
 
-For a verification-only run, append ` --verify-only` after the closing parenthesis. To audit the script before executing it, download the [private release asset](https://github.com/nadnaws/nodal/releases/tag/v0.3.0) through GitHub and check its SHA-256 against the release notes. The embedded checksum checks integrity, not publisher identity.
+For a verification-only run, replace `bash "$f"` with `bash "$f" --verify-only`. To audit the script before executing it, download the [private release asset](https://github.com/nadnaws/nodal/releases/tag/v0.3.0) through GitHub and check its SHA-256 against the release notes. The embedded checksum checks integrity, not publisher identity.
 
 ## Offline installation
 
