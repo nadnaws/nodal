@@ -1,10 +1,12 @@
-# Nodal Standalone 0.3.0
+# Nodal Standalone 0.3.1
 
 Nodal owns the console, PIN authentication, configuration, usage counters, subscription service and engine lifecycle. The bundled Xray-core executable handles network traffic. Nodal starts its own unprivileged process. It does not import data from, stop, replace or require another administration service.
 
 ## Single-command installation
 
-Run in an interactive Bash session on Ubuntu Server 22.04 or 24.04 with systemd, Python 3.10+, curl, tar, gzip and coreutils. Use an AMD64 or ARM64 server with a clean installation directory.
+Run in an interactive Bash session on Ubuntu Server 22.04 or 24.04 with systemd, Python 3.10+, curl, tar, gzip and coreutils. Use an AMD64 or ARM64 server. This command supports fresh installations and in-place upgrades of a marked standalone installation.
+
+**Upgrading from 0.3.0** — If the journal reports `PIN verifier permissions are too broad.` during startup, run the command below. It preserves your PIN, configuration and data. You do not need to change any file permissions. Version 0.3.1 handles the named-user read permission that systemd can apply to the temporary credential. The stored verifier should remain root-owned with mode 0600. If startup still fails, run `sudo journalctl -u nodal.service -b -n 20 --no-pager -o cat`. Redact private data before sharing logs.
 
 ```bash
 (
@@ -15,28 +17,28 @@ Run in an interactive Bash session on Ubuntu Server 22.04 or 24.04 with systemd,
   read -rsp 'GitHub token: ' token
   echo
   printf 'Authorization: Bearer %s\n' "$token" |
-    curl -qfsSL --proto '=https' -H @- -H 'Accept: application/octet-stream' https://api.github.com/repos/nadnaws/nodal/releases/assets/894382779 -o "$f"
+    curl -qfsSL --proto '=https' -H @- -H 'Accept: application/octet-stream' https://api.github.com/repos/nadnaws/nodal/releases/assets/894443105 -o "$f"
   unset token
-  echo "13c87d9c647b4a7f95f5e1210cf856ce5c8e42eb79e0ee37d4ded44248218b7f  $f" | sha256sum -c -
+  echo "095966a159b56a1d1a1ac75460ef782675a8af027941e610f582fdf1e49f91cf  $f" | sha256sum -c -
   bash "$f"
 )
 ```
 
 Paste the entire block once. At the hidden prompt, enter a short-lived fine-grained GitHub token with resource owner **nadnaws**, repository **nadnaws/nodal** and **Contents → Read-only** permission. Keep the token out of commands and chat. The command passes a Bearer header through standard input and verifies the downloaded file before executing it. A failed download stops the command.
 
-If GitHub returns HTTP 404, check that the token can access this specific private repository and read its contents. A token limited to public repositories will not work. If the error persists, sign in to GitHub and check that you can view the [release](https://github.com/nadnaws/nodal/releases/tag/v0.3.0).
+If GitHub returns HTTP 404, check that the token can access this specific private repository and read its contents. A token limited to public repositories will not work. If the error persists, sign in to GitHub and check that you can view the [release](https://github.com/nadnaws/nodal/releases/tag/v0.3.1).
 
 The installer checks the embedded archive before requesting sudo, then prompts for a new six-digit Nodal PIN on first install. It removes the temporary package on exit. The TLS helper is available as `sudo /opt/nodal/configure-tls.sh`. Use the SSH forwarding command below to access the console.
 
-For a verification-only run, replace `bash "$f"` with `bash "$f" --verify-only`. To audit the script before executing it, download the [private release asset](https://github.com/nadnaws/nodal/releases/tag/v0.3.0) through GitHub and check its SHA-256 against the release notes. The embedded checksum checks integrity, not publisher identity.
+For a verification-only run, replace `bash "$f"` with `bash "$f" --verify-only`. To audit the script before executing it, download the [private release asset](https://github.com/nadnaws/nodal/releases/tag/v0.3.1) through GitHub and check its SHA-256 against the release notes. The embedded checksum checks integrity, not publisher identity.
 
 ## Offline installation
 
-Use a fresh Ubuntu Server 22.04 or 24.04 installation on AMD64 or ARM64 with systemd 249+, Python 3.10+ with OpenSSL and scrypt, coreutils, OpenSSL and unzip. The installer selects and checks the bundled engine. No package registry, network download, separate database service or Node runtime is needed for installation. Run the following from a private directory you control.
+Use a fresh Ubuntu Server 22.04 or 24.04 installation on AMD64 or ARM64 with systemd 249+, Python 3.10+ with OpenSSL and scrypt, coreutils, OpenSSL and unzip. The installer selects and checks the bundled engine. No package registry, network download, separate database service or Node runtime is needed for installation. Download the GitHub source ZIP for the v0.3.1 tag beforehand. Run the following from a private directory you control.
 
 ```sh
-unzip Nodal-Standalone-0.3.0.zip
-cd Nodal-Standalone-0.3.0
+unzip nodal-0.3.1.zip
+cd nodal-0.3.1
 sudo ./install.sh
 ```
 
@@ -58,7 +60,7 @@ By default the engine runs locally with no active clients, no public listeners a
 sudo /opt/nodal/configure-tls.sh node.example.org /path/to/fullchain.pem /path/to/privkey.pem 9443 local
 ```
 
-For an offline install, use `sudo ./configure-tls.sh` from the extracted directory instead. The helper checks the certificate name, expiration and key match, copies the files to `/etc/nodal/tls` and restarts Nodal. It does not obtain or renew certificates. Run it again after certificate renewal. Use `0` in place of `9443` to disable subscriptions. The helper overwrites the three listener settings in `/etc/nodal/nodal.conf`. Validate the certificate chain and DNS separately.
+The helper checks the certificate name, expiration and key match, copies the files to `/etc/nodal/tls` and restarts Nodal. It does not obtain or renew certificates. Run it again after certificate renewal. Use `0` in place of `9443` to disable subscriptions. The helper overwrites the three listener settings in `/etc/nodal/nodal.conf`. Validate the certificate chain and DNS separately.
 
 1. Open **Inbounds → Create inbound**. Choose a name, protocol, transport and unused TCP port such as 8443.
 2. Select **Add client**. Set a name, quota and optional expiration. A zero quota means unlimited. Enable the client and confirm the change. The inbound stays in Waiting until it has an active client.
