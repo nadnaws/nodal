@@ -39,6 +39,7 @@ if [[ -f $tmp/pin ]]; then install -m 0600 "$tmp/pin" /etc/nodal/pin; fi
 if [[ ! -f /etc/nodal/nodal.conf ]]; then
   printf 'NODAL_DOMAIN=\nNODAL_SUB_PORT=0\nNODAL_PUBLIC=0\n' >/etc/nodal/nodal.conf
 fi
+install -m 0755 configure-tls.sh /opt/nodal/configure-tls.sh
 install -m 0644 server.py engine.py metrics.py qrcodegen.py /opt/nodal/
 install -m 0644 web/index.html web/app.js web/style.css /opt/nodal/web/
 install -m 0755 "dist/xray-$cpu" /opt/nodal/xray.next
@@ -61,5 +62,7 @@ assert c.getresponse().status==401' 2>/dev/null && /opt/nodal/xray api statsquer
   fi
   sleep 1
 done
-echo 'Startup check failed. Check journalctl -u nodal.service' >&2
+echo 'Startup check failed. Expected the console on 127.0.0.1:8765 and engine statistics on 127.0.0.1:18765.' >&2
+systemctl show nodal.service -p ActiveState -p SubState -p ExecMainStatus --no-pager >&2 || true
+journalctl -u nodal.service -b -n 12 --no-pager -o cat >&2 || true
 exit 1

@@ -409,7 +409,7 @@ function processesView(){
  stat('Domain strategy',esc(inventory.prefs?.strategy))+'<div class="actions">'+actionBtn('Configure','core',null,null,'primary')+actionBtn('Restart Xray','restart')+'</div></div>';
 }
 function settingsView(){
- return pageHead('Settings','Nodal · 0.3.0')+'<div class="card live-card"><h3>Appearance</h3><div class="actions">'+['light','dark','oled'].map(x=>btn(x==='oled'?'OLED':x[0].toUpperCase()+x.slice(1),'theme-'+x,x===document.documentElement.dataset.theme?'primary':'')).join('')+'</div></div>'+
+ return pageHead('Settings','Nodal · 0.3.1')+'<div class="card live-card"><h3>Appearance</h3><div class="actions">'+['light','dark','oled'].map(x=>btn(x==='oled'?'OLED':x[0].toUpperCase()+x.slice(1),'theme-'+x,x===document.documentElement.dataset.theme?'primary':'')).join('')+'</div></div>'+
  '<div class="card live-card"><h3>Session</h3><p>Locks after 15 minutes. Reloading also locks the console.</p>'+btn('Lock now','lock')+'</div>'+
  '<div class="card live-card"><h3>Server</h3>'+stat('Domain',esc(inventory.domain||'TLS setup required'))+
  stat('Inbound access',inventory.listen==='0.0.0.0'?'Public listener':'Loopback only')+

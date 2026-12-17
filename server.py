@@ -11,6 +11,42 @@ ROOT=Path(__file__).resolve().parent
 TTL=900
 PIN_PATH=Path(os.environ.get("CREDENTIALS_DIRECTORY","/etc/nodal"))/'pin'
 
+def private_pin(fd, path):
+    """Keep disk copies owner-only. Account for the named-user ACL on LoadCredential files."""
+    import struct
+    info=os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode) or info.st_uid not in (0,os.geteuid()):
+        return False
+    mode=stat.S_IMODE(info.st_mode)
+    if mode in (0o400,0o600):
+        return True
+    if (path!=Path('/run/credentials/nodal.service/pin') or mode!=0o440
+            or info.st_uid!=0 or os.geteuid()==0):
+        return False
+    # With a POSIX ACL the group bits show the mask, not the group entry.
+    # Linux ACL v2: owner, named service UID, owning group, mask, other.
+    try:
+        acl=os.getxattr(fd,'system.posix_acl_access')
+    except OSError:
+        return False
+    if len(acl)!=44 or acl[:4]!=struct.pack('<I',2):
+        return False
+    entries=list(struct.iter_unpack('<HHI',acl[4:]))
+    unnamed=0xffffffff
+    return entries==[(1,4,unnamed),(2,4,os.geteuid()),(4,0,unnamed),
+                     (16,4,unnamed),(32,0,unnamed)]
+
+
+def load_verifier(path):
+    with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as f:
+        if not private_pin(f.fileno(),path):
+            sys.exit('PIN verifier permissions are too broad.')
+        key=f.read(49)
+    if len(key)!=48:
+        sys.exit('Invalid PIN verifier length.')
+    return key
+
+
 def derive(pin,salt):
     return hashlib.scrypt(pin.encode('ascii'),salt=salt,n=32768,r=8,p=1,maxmem=64*1024*1024,dklen=32)
 
@@ -192,12 +228,11 @@ if __name__=='__main__':
         sys.exit()
     if not sys.platform.startswith('linux'):
         sys.exit('Host telemetry requires Linux /proc.')
-    if PIN_PATH.stat().st_mode & (stat.S_IRWXG|stat.S_IRWXO):
-        sys.exit('PIN verifier permissions are too broad.')
+    verifier=load_verifier(PIN_PATH)
     core=Core(ROOT/'xray',Path('/run/nodal'),public=os.getenv('NODAL_PUBLIC')=='1')
     core.journal=True
     store=Store('/var/lib/nodal',core,os.getenv('NODAL_DOMAIN',''),sub_port=int(os.getenv('NODAL_SUB_PORT','0')))
-    server=make_server(PIN_PATH.read_bytes(),store)
+    server=make_server(verifier,store)
     stop=threading.Event()
     def sample():
         child=core.child
