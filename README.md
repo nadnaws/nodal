@@ -2,7 +2,21 @@
 
 Nodal owns the console, PIN authentication, configuration, usage counters, subscription service and engine lifecycle. The bundled Xray-core executable handles network traffic. Nodal starts its own unprivileged process. It does not import data from, stop, replace or require another administration service.
 
-## Quick start
+## Single-command installation
+
+Run in an interactive Bash session on Ubuntu Server 22.04 or 24.04 with systemd, Python 3.10+, curl, tar, gzip and coreutils. Use an AMD64 or ARM64 server with a clean installation directory.
+
+```bash
+bash <(curl -qfsSL -u nadnaws -H 'Accept: application/octet-stream' https://api.github.com/repos/nadnaws/nodal/releases/assets/894382779)
+```
+
+At the curl password prompt, paste a short-lived GitHub personal access token for `nadnaws/nodal` with **Contents → Read-only** permission. Use your own GitHub username in place of `nadnaws` after `-u` if you are a collaborator. Keep the repository path unchanged. The token is entered at a hidden terminal prompt. Never include it in a command or paste it into chat. An HTTP 404 may indicate that the token cannot read this private repository.
+
+The installer checks the embedded archive before requesting sudo, then prompts for a new six-digit Nodal PIN on first install. It removes the temporary package on exit. The TLS helper is available as `sudo /opt/nodal/configure-tls.sh`. Use the SSH forwarding command below to access the console.
+
+For a verification-only run, append ` --verify-only` after the closing parenthesis. To audit the script before executing it, download the [private release asset](https://github.com/nadnaws/nodal/releases/tag/v0.3.0) through GitHub and check its SHA-256 against the release notes. The embedded checksum checks integrity, not publisher identity.
+
+## Offline installation
 
 Use a fresh Ubuntu Server 22.04 or 24.04 installation on AMD64 or ARM64 with systemd 249+, Python 3.10+ with OpenSSL and scrypt, coreutils, OpenSSL and unzip. The installer selects and checks the bundled engine. No package registry, network download, separate database service or Node runtime is needed for installation. Run the following from a private directory you control.
 
@@ -27,10 +41,10 @@ Visit [the private console](http://127.0.0.1:8765/). The PIN is a secondary gate
 By default the engine runs locally with no active clients, no public listeners and no subscription port. Monitoring and inbound creation work immediately. Before enabling a client, provision a trusted, unexpired PEM certificate chain with a matching DNS name and an unencrypted PEM key. Choose a domain you control pointing to the server. Replace the sample domain and absolute file paths below.
 
 ```sh
-sudo ./configure-tls.sh node.example.org /path/to/fullchain.pem /path/to/privkey.pem 9443 local
+sudo /opt/nodal/configure-tls.sh node.example.org /path/to/fullchain.pem /path/to/privkey.pem 9443 local
 ```
 
-The helper checks the certificate name, expiration and key match, copies the files to `/etc/nodal/tls` and restarts Nodal. It does not obtain or renew certificates. Run it again after certificate renewal. Use `0` in place of `9443` to disable subscriptions. The helper overwrites the three listener settings in `/etc/nodal/nodal.conf`. Validate the certificate chain and DNS separately.
+For an offline install, use `sudo ./configure-tls.sh` from the extracted directory instead. The helper checks the certificate name, expiration and key match, copies the files to `/etc/nodal/tls` and restarts Nodal. It does not obtain or renew certificates. Run it again after certificate renewal. Use `0` in place of `9443` to disable subscriptions. The helper overwrites the three listener settings in `/etc/nodal/nodal.conf`. Validate the certificate chain and DNS separately.
 
 1. Open **Inbounds → Create inbound**. Choose a name, protocol, transport and unused TCP port such as 8443.
 2. Select **Add client**. Set a name, quota and optional expiration. A zero quota means unlimited. Enable the client and confirm the change. The inbound stays in Waiting until it has an active client.
@@ -97,3 +111,8 @@ The engine test creates disposable certificates, starts two loopback processes a
 
 - Xray-core v26.11.9, unmodified Linux AMD64 and ARM64 executables from the [official release](https://github.com/XTLS/Xray-core/releases/tag/v26.11.9). The corresponding source is available from [XTLS/Xray-core at v26.11.9](https://github.com/XTLS/Xray-core/tree/v26.11.9) under the Mozilla Public License 2.0 included in `dist/LICENSE-Xray`. Nodal does not auto-update the engine.
 - The offline QR encoder is [Project Nayuki's Python QR Code generator](https://github.com/nayuki/QR-Code-generator/tree/9a217d443937f60cc56c1458c39a211d7f2d3af5/python) with the original MIT license in `qrcodegen.py`.
+
+
+## Rebuild the installer
+
+In a full Git checkout, run `python3 tools/build_installer.py /tmp/nodal-install.sh`, then `bash /tmp/nodal-install.sh --verify-only`. The builder packages an explicit list of runtime files from the pinned release commit and excludes local changes, credentials, history and tests.
