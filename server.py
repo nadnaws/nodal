@@ -144,7 +144,6 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
     def allowed(self):
         host=self.headers.get('Host','')
-        port=self.server.server_port
         if len(self.headers.get_all('Host',[]))!=1 or len(self.headers.get_all('Origin',[]))>1:
             return False
         if isinstance(self.connection,ssl.SSLSocket):
@@ -152,7 +151,9 @@ class Handler(BaseHTTPRequestHandler):
             valid=host.lower()==self.server.authority
         else:
             expected='http://'+host
-            valid=host in ('127.0.0.1:'+str(port),'localhost:'+str(port))
+            # SSH may map a different loopback port on the operator's computer.
+            local=re.fullmatch(r'(?:127\.0\.0\.1|localhost):([0-9]{1,5})',host)
+            valid=bool(local and 1<=int(local[1])<=65535)
         return (valid and self.headers.get('Origin',expected)==expected
                 and self.headers.get('Sec-Fetch-Site','none') in ('none','same-origin'))
     def token(self):

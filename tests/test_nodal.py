@@ -77,6 +77,8 @@ class Tests(unittest.TestCase):
         req('/api/manage',401,{'action':'restart'})
         req('/api/unlock',403,{'pin':'064928'},extra={'Origin':'https://example.com'})
         req('/',403,extra={'Host':'other:8765'})
+        req('/',extra={'Host':'127.0.0.1:9876','Origin':'http://127.0.0.1:9876'})
+        req('/',403,extra={'Host':'127.0.0.1:9876','Origin':'http://127.0.0.1:9877'})
         req('/api/unlock',401,{'pin':'293000'})
         t=json.loads(req('/api/unlock',payload={'pin':'064928'}))['token']
         self.assertEqual(json.loads(req('/api/status',token=t))['host']['cores'],2)

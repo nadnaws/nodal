@@ -1128,4 +1128,3 @@ a.btn{display:inline-flex;align-items:center}
 @media(prefers-reduced-transparency:reduce),(forced-colors:active) {
  #consoleApp .primary-nav {background:var(--surface);backdrop-filter:none}
 }
-

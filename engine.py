@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote, urlencode
 from qrcodegen import QrCode, DataTooLongError
-from access import tls_context, port_number
+from access import tls_context, port_number, domain_name
 
 PROTOCOLS = ('vless','vmess','trojan','shadowsocks','http','mixed','hysteria')
 NETWORKS = ('tcp','ws','grpc','httpupgrade','xhttp','kcp','hysteria')
@@ -35,7 +35,8 @@ MAX_CLIENTS = 500
 COMMON = {'id','name','enabled','expiry','limit','resetInterval'}
 CLIENT_FIELDS = COMMON | {'comment','startDays'}
 INBOUND_FIELDS = COMMON | {'port','protocol','network','path','vision','sniff','clients',
-                           'listen','tlsMin','rejectUnknownSni','method','udpIdleTimeout'}
+                           'listen','tlsMin','rejectUnknownSni','method','udpIdleTimeout',
+                           'sniffProtocols','sniffExcludedDomains','sniffExcludedIps','sniffMetadata','sniffRouteOnly'}
 USAGE = {'up','down','totalUp','totalDown','firstUsed','lastOnline','createdAt','updatedAt','nextReset'}
 
 
@@ -185,6 +186,31 @@ def alpn(network):
     return 'http/1.1'
 
 
+def sniff_settings(row,b):
+    protocols=b.get('sniffProtocols',row.get('sniffProtocols',['http','tls']))
+    require(isinstance(protocols,list) and len(protocols)<=3 and
+            all(p in ('http','tls','quic') for p in protocols) and len(set(protocols))==len(protocols)
+            and (protocols or not row['sniff']),'Select HTTP, TLS or QUIC for sniffing.')
+    domains=b.get('sniffExcludedDomains',row.get('sniffExcludedDomains',[]))
+    ips=b.get('sniffExcludedIps',row.get('sniffExcludedIps',[]))
+    for values in (domains,ips):
+        require(isinstance(values,list) and len(values)<=64 and all(isinstance(v,str) for v in values),
+                'Enter up to 64 domain and 64 IP exclusions.')
+    try:
+        for name in domains:
+            require(domain_name(name)==name,'Use lowercase DNS names for sniffing exclusions.')
+        networks=[]
+        for ip in ips:
+            require('%' not in ip and len(ip)<=49,'Use a valid IPv4 or IPv6 address or CIDR.')
+            parsed=ipaddress.ip_network(ip)
+            networks.append(str(parsed if '/' in ip else parsed.network_address))
+    except ValueError:
+        raise Invalid('Check the DNS names, IP addresses and CIDRs in sniffing exclusions.') from None
+    row.update(sniffProtocols=list(protocols),sniffExcludedDomains=list(domains),sniffExcludedIps=networks,
+               sniffMetadata=boolean(b.get('sniffMetadata',row.get('sniffMetadata',False))),
+               sniffRouteOnly=boolean(b.get('sniffRouteOnly',row.get('sniffRouteOnly',True))))
+
+
 def stream_settings(row):
     net=row['network']
     tls=dict(minVersion=row.get('tlsMin','1.2'),alpn=[alpn(net)])
@@ -222,7 +248,54 @@ def xray_profile(row, user, domain):
                 outbounds=[outbound])
 
 
+def clash_supported(row):
+    protocol,net=row['protocol'],row['network']
+    if protocol in ('http','mixed','hysteria'):
+        return True
+    return (protocol in ('vless','vmess','trojan') and net in ('tcp','ws','httpupgrade','grpc')
+            or protocol=='vless' and net=='xhttp')
+
+
+def clash_profile(row,user,domain):
+    """One locally bound Mihomo profile. JSON flow values safely quote labels in YAML."""
+    require(clash_supported(row),'This protocol and transport require an Xray profile.')
+    protocol,net=row['protocol'],row['network']
+    name=row['name']+' · '+user['name']
+    proxy=dict(name=name,type=protocol,server=domain,port=row['port'])
+    proxy['skip-cert-verify']=False
+    if protocol in ('http','mixed'):
+        proxy.update(type='http',username=client_email(user),password=user['secret'],tls=True,sni=domain)
+    elif protocol=='hysteria':
+        proxy.update(type='hysteria2',password=user['secret'],sni=domain,alpn=['h3'])
+    else:
+        proxy.update(network=net,alpn=[alpn(net)],udp=True)
+        if protocol=='trojan':
+            proxy.update(password=user['secret'],sni=domain)
+        else:
+            proxy.update(uuid=user['secret'],tls=True,servername=domain)
+            if protocol=='vmess':
+                proxy.update(alterId=0,cipher='auto')
+            if row['vision']:
+                proxy['flow']='xtls-rprx-vision'
+        if net in ('ws','httpupgrade'):
+            proxy['network']='ws'
+            proxy['ws-opts']=dict(path=row['path'],headers=dict(Host=domain))
+            if net=='httpupgrade':
+                proxy['ws-opts']['v2ray-http-upgrade']=True
+        elif net=='grpc':
+            proxy['grpc-opts']={'grpc-service-name':row['path']}
+        elif net=='xhttp':
+            proxy['xhttp-opts']=dict(path=row['path'],host=domain,mode='stream-up')
+    group=dict(name='Nodal',type='select',proxies=[name])
+    return ('mixed-port: 7890\nallow-lan: false\nbind-address: "127.0.0.1"\nmode: rule\n'
+            'proxies:\n  - '+json.dumps(proxy,ensure_ascii=False)+'\n'
+            'proxy-groups:\n  - '+json.dumps(group,ensure_ascii=False)+'\n'
+            'rules:\n  - "MATCH,Nodal"\n')
+
+
 def profile(row, client, domain, format='uri'):
+    if format=='clash':
+        return clash_profile(row,client,domain)
     if format=='xray':
         return json.dumps(xray_profile(row,client,domain),separators=(',',':'),ensure_ascii=False)
     require(format=='uri','Unknown profile format.')
@@ -494,6 +567,7 @@ class Store:
         row.update(port=port,network=net,protocol=protocol,path=path,vision=vision,listen=listen,tlsMin=tls_min,
                    method=method,udpIdleTimeout=timeout,sniff=boolean(b.get('sniff',False)),
                    rejectUnknownSni=boolean(b.get('rejectUnknownSni',row.get('rejectUnknownSni',False))))
+        sniff_settings(row,b)
 
     def config(self,state):
         now=now_ms()
@@ -533,7 +607,9 @@ class Store:
                 certificates=[dict(certificateFile=str(self.tls/'fullchain.pem'),keyFile=str(self.tls/'privkey.pem'))])
             result['inbounds'].append(dict(tag=row['id'],protocol=protocol,listen=row.get('listen') or self.core.listen,
                 port=row['port'],settings=settings,streamSettings=stream,
-                sniffing=dict(enabled=row['sniff'],destOverride=['http','tls'],routeOnly=True)))
+                sniffing=dict(enabled=row['sniff'],destOverride=row['sniffProtocols'],routeOnly=row['sniffRouteOnly'],
+                              metadataOnly=row['sniffMetadata'],ipsExcluded=row['sniffExcludedIps'],
+                              domainsExcluded=['domain:'+d for d in row['sniffExcludedDomains']])))
         from routing import configure
         configure(result,state)
         return result
@@ -588,6 +664,7 @@ class Store:
             running=self.core.running()
             for row in result['items']:
                 row['status']=reason(row,now)
+                row['clash']=clash_supported(row)
                 for user in row['clients']:
                     del user['secret'],user['token']
                     user['status']=reason(user,now) if row['status']=='Active' else 'Inbound unavailable'
@@ -614,7 +691,7 @@ class Store:
     def subscription(self,token,format='uri'):
         with self.lock:
             match=self._subscriber(token)
-            if match and format in ('uri','xray'):
+            if match and (format in ('uri','xray') or format=='clash' and clash_supported(match[0])):
                 link=profile(*match,self.domain,format)
                 return (encode(link) if format=='uri' else link).encode()
         return None
@@ -630,10 +707,11 @@ class Store:
 
     def _link(self,row,user,b):
         fmt=b.get('format','uri')
-        require(fmt in ('uri','xray'),'Unknown profile format.')
+        require(fmt in ('uri','xray','clash'),'Unknown profile format.')
+        require(fmt!='clash' or clash_supported(row),'This protocol and transport require an Xray profile.')
         if boolean(b.get('subscription',False)):
             require(self.sub_port,'Enable HTTPS subscriptions on the host first.')
-            suffix='/xray' if fmt=='xray' else ''
+            suffix='/'+fmt if fmt!='uri' else ''
             return f"https://{self.domain}:{self.sub_port}/s/{user['token']}{suffix}"
         return profile(row,user,self.domain,fmt)
 
@@ -659,7 +737,7 @@ class Store:
         return result
 
     def _template(self,row,with_clients=True):
-        result={k:v for k,v in row.items() if k in INBOUND_FIELDS and k!='clients'}
+        result={k:copy.deepcopy(v) for k,v in row.items() if k in INBOUND_FIELDS and k!='clients'}
         result['clients']=[self._client_template(user) for user in row['clients']] if with_clients else []
         return result
 
@@ -684,6 +762,9 @@ class Store:
                 require(self.core.running(),'Resume the engine before exporting links.')
                 now=now_ms()
                 selected=self._scope(self.data['items'],b)
+                if b.get('format')=='clash':
+                    selected=[row for row in selected if clash_supported(row)]
+                    require(selected,'No Mihomo-compatible inbounds in this selection.')
                 links=[self._link(row,user,b) for row in selected if reason(row,now)=='Active'
                        for user in row['clients'] if reason(user,now)=='Active']
                 require(links,'No active clients in the selection.')

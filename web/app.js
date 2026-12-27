@@ -332,18 +332,35 @@ function textSheet(title,text,description,name){
  wireCopy();
 }
 function showShare(data,subscription,format){
- const json=!subscription&&format==='xray';
+ const json=!subscription&&format==='xray',yaml=!subscription&&format==='clash';
  if(!data.qr?.length)return textSheet('Client configuration',data.link,'Keep this private. Anyone with the file can use this client.','nodal-client.json');
  const side=data.qr.length+8;
  const path=data.qr.map((line,y)=>Array.from(line,(v,x)=>v==='1'?`M${x+4} ${y+4}h1v1h-1z`:'').join('')).join('');
- dialog(subscription?'Subscription':json?'Xray client JSON':'Client profile',`<div class="native-detail share-sheet">
+ dialog(subscription?'Subscription':json?'Xray client JSON':yaml?'Mihomo YAML':'Client profile',`<div class="native-detail share-sheet">
  <svg role="img" aria-label="Scan to import" viewBox="0 0 ${side} ${side}" shape-rendering="crispEdges"><path fill="#000" d="${path}"/></svg>
  <p>Keep this private. Anyone with this profile can use the client.</p>
  <textarea id="shareValue" aria-label="Private profile" spellcheck="false" readonly>${esc(data.link)}</textarea>
- ${json?copyAndDownload('nodal-client.json','Copy JSON'):copyAndDownload('nodal-link.txt','Copy link')}</div>`);
+ ${yaml?copyAndDownload('nodal-client.yaml','Copy YAML'):json?copyAndDownload('nodal-client.json','Copy JSON'):copyAndDownload('nodal-link.txt','Copy link')}</div>`);
  wireCopy();
 }
 
+function sniffFields(t){
+ return `<details class="fold"><summary>Traffic inspection</summary><div>
+ ${check('sniff','Inspect traffic for routing',t.sniff)}
+ ${tagChecks('sniffProtocols',[['http','HTTP'],['tls','TLS'],['quic','QUIC']],t.sniffProtocols||['http','tls'])}
+ ${check('sniffMetadata','Metadata only',t.sniffMetadata)}
+ ${check('sniffRouteOnly','Use detected destinations for routing only',t.sniffRouteOnly??true)}
+ ${area('sniffExcludedDomains','Exclude domains',(t.sniffExcludedDomains||[]).join('\n'),'rows="2" placeholder="example.org"')}
+ ${area('sniffExcludedIps','Exclude IPs or networks',(t.sniffExcludedIps||[]).join('\n'),'rows="2" placeholder="192.0.2.0/24"')}
+ ${hint('Enter up to 64 exclusions in each list, separated by commas or new lines.')}</div></details>`;
+}
+function sniffPayload(data){
+ const sniff=data.has('sniff'),protocols=data.getAll('sniffProtocols');
+ if(sniff&&!protocols.length)throw new Error('Select at least one protocol for traffic inspection.');
+ return {sniff,sniffProtocols:protocols.length?protocols:['http','tls'],sniffMetadata:data.has('sniffMetadata'),
+  sniffRouteOnly:data.has('sniffRouteOnly'),sniffExcludedDomains:splitList(data.get('sniffExcludedDomains')),
+  sniffExcludedIps:splitList(data.get('sniffExcludedIps'))};
+}
 function accessFields(t,asClient){
  return (asClient?field('comment','Comment',t.comment,'text','maxlength="256"'):'')+
   pair(field('limit','Quota in GiB · 0 for unlimited',(t.limit||0)/GiB,'number','min="0" step="any" required'),
@@ -389,7 +406,7 @@ function inboundFields(t){
   '<div id="networkOptions"></div>'+
   `<details class="fold"><summary>Listener and TLS</summary><div>${field('listen','Listen on IPv4',t.listen,'text','placeholder="Use host policy"')}
   ${hint(`Host default is ${inventory.listen}. ${inventory.listen==='127.0.0.1'?'Only loopback addresses are available.':''}`)}
-  ${check('rejectUnknownSni','Reject unknown SNI',t.rejectUnknownSni)}${check('sniff','Inspect HTTP and TLS for routing',t.sniff)}</div></details>`;
+  ${check('rejectUnknownSni','Reject unknown SNI',t.rejectUnknownSni)}</div></details>`+sniffFields(t);
 }
 function wireTransport(form,t){
  const {protocol,network,tlsMin}=form.elements;
@@ -404,6 +421,7 @@ function wireTransport(form,t){
    if(['ws','grpc'].includes(net))fields+=hint('Compatibility transport. Confirm support in your client before switching.');
   }
   if(proto==='shadowsocks')fields+=pick('method','Encryption',t.method||'aes-256-gcm',{'aes-256-gcm':'AES-256-GCM','aes-128-gcm':'AES-128-GCM','chacha20-ietf-poly1305':'ChaCha20-IETF-Poly1305'});
+  if(proto==='shadowsocks')fields+=hint('The client must read TLS and transport parameters in profile URLs. Choose Xray JSON for clients that ignore them.');
   if(proto==='hysteria')fields+=field('udpIdleTimeout','UDP idle timeout in seconds',t.udpIdleTimeout||60,'number','min="2" max="600" required');
   if(proto==='mixed')fields+=hint('Accepts SOCKS5 and HTTP with authentication over TLS.');
   if(net==='kcp'||proto==='hysteria')fields+=hint('Allow the selected UDP port to accept remote traffic.');
@@ -424,7 +442,7 @@ function recordPayload(data,row,user,asClient){
  if(!asClient){
   const protocol=data.get('protocol')||row?.protocol;
   Object.assign(result,{protocol,network:data.get('network'),port:Number(data.get('port')),path:data.get('path')||'',
-   sniff:data.has('sniff'),vision:data.has('vision'),listen:data.get('listen')?.trim()||'',rejectUnknownSni:data.has('rejectUnknownSni'),
+   ...sniffPayload(data),vision:data.has('vision'),listen:data.get('listen')?.trim()||'',rejectUnknownSni:data.has('rejectUnknownSni'),
    tlsMin:protocol==='hysteria'?'1.3':data.get('tlsMin')});
   if(protocol==='shadowsocks')result.method=data.get('method');
   if(protocol==='hysteria')result.udpIdleTimeout=Number(data.get('udpIdleTimeout'));
@@ -562,7 +580,8 @@ function clientDetails(r,c){
  ${stat('Traffic in the last minute',isOnline(c)?'Online':'No activity')}</div>${stamp(c)}
  ${active?`<h3>Share access</h3><div class="actions">${actionBtn('Profile QR','profile',r,c,'primary')}
  ${inventory.subscriptions?actionBtn('Subscription QR','subscription',r,c):''}
- ${actionBtn('Xray JSON','profile-json',r,c)}${inventory.subscriptions?actionBtn('JSON subscription','subscription-json',r,c):''}</div>`:
+ ${actionBtn('Xray JSON','profile-json',r,c)}${inventory.subscriptions?actionBtn('JSON subscription','subscription-json',r,c):''}
+ ${r.clash?actionBtn('Mihomo YAML','profile-clash',r,c)+(inventory.subscriptions?actionBtn('Mihomo subscription','subscription-clash',r,c):''):''}</div>`:
  hint('Sharing is available while the client, inbound and Xray are active.')}
  <div class="actions">${actionBtn('Reset traffic','reset-clients',r,c)}${actionBtn('Rotate keys','rotate',r,c)}
  ${actionBtn('Delete','delete-client',r,c,'danger')}</div></div>`);
@@ -617,13 +636,13 @@ function editAction(a){
  if(action==='copy')return copyForm(r);
  if(action==='clone')return cloneForm(r);
  if(action==='import')return importForm();
- if(['profile','subscription','profile-json','subscription-json'].includes(action)){
-  return manage({action:'share',id,client,revision:inventory.revision,subscription:action.startsWith('subscription'),format:action.endsWith('-json')?'xray':'uri'});
+ if(['profile','subscription','profile-json','subscription-json','profile-clash','subscription-clash'].includes(action)){
+  return manage({action:'share',id,client,revision:inventory.revision,subscription:action.startsWith('subscription'),format:action.endsWith('-clash')?'clash':action.endsWith('-json')?'xray':'uri'});
  }
  if(action==='links'||action==='subscriptions'){
-  const subscription=action==='subscriptions';
+  const subscription=action==='subscriptions',clash=r?r.clash:inventory.items.some(row=>row.clash);
   return editor(subscription?'Export subscription links':'Export client profiles',
-   hint(r?r.name:'All inbounds')+pick('format','Client format','uri',{uri:'Profile URL',xray:'Xray JSON'}),'Reveal export',
+   hint(r?r.name:'All inbounds')+pick('format','Client format','uri',{uri:'Profile URL',xray:'Xray JSON',...(clash?{clash:'Mihomo · compatible clients only'}:{})}),'Reveal export',
    data=>({action:'export-links',id:r?.id,subscription,format:data.get('format')}),'Reveal private access for all eligible clients in this selection.');
  }
  return lifecycleAction(action,r,c);
@@ -641,10 +660,10 @@ async function manage(payload,form){
    if(sheet!==sheetCounter)return;
    if(action==='share')return showShare(result,payload.subscription,payload.format);
    if(action==='export-inbound')return textSheet('Inbound export',pretty(result.inbound),'Contains client metadata. Store this file privately.','nodal-inbound.json');
-   const json=!payload.subscription&&payload.format==='xray';
+   const json=!payload.subscription&&payload.format==='xray',yaml=!payload.subscription&&payload.format==='clash';
    return textSheet(payload.subscription?'Subscription links':'Client profiles',
-    json?pretty(result.links.map(link=>JSON.parse(link))):result.links.join('\n'),
-    `${result.links.length} profiles. Anyone with these credentials can use the associated clients.`,json?'nodal-clients.json':'nodal-links.txt');
+    json?pretty(result.links.map(link=>JSON.parse(link))):result.links.join(yaml?'\n---\n':'\n'),
+    `${result.links.length} profiles. Anyone with these credentials can use the associated clients.`,yaml?'nodal-clients.yaml':json?'nodal-clients.json':'nodal-links.txt');
   }
   if(action==='routing')routingDraft=null;
   if(form?.isConnected)closeSheet();
@@ -769,9 +788,11 @@ function validateRouteShape(value){
  for(const key of Object.keys(routeLabel)){
   if(!Array.isArray(value[key])||!value[key].every(x=>x&&typeof x==='object'&&!Array.isArray(x)))throw new Error(`${key} must be an array of objects.`);
  }
- if(!value.outbounds.every(o=>Object.hasOwn(outboundProtocols,o.protocol)&&typeof o.tag==='string'))throw new Error('Check outbound protocols and tags.');
- if(!value.balancers.every(b=>Array.isArray(b.selector)&&b.selector.every(s=>typeof s==='string')&&typeof b.tag==='string'))throw new Error('Check balancer selectors and tags.');
+ if(!value.outbounds.every(o=>typeof o.protocol==='string'&&Object.hasOwn(outboundProtocols,o.protocol)&&typeof o.tag==='string'
+  &&(!('strategy' in o)||typeof o.strategy==='string')&&(!('address' in o)||typeof o.address==='string')&&(!('port' in o)||Number.isInteger(o.port))))throw new Error('Check outbound protocols and tags.');
+ if(!value.balancers.every(b=>Array.isArray(b.selector)&&b.selector.every(s=>typeof s==='string')&&typeof b.tag==='string'&&(!('strategy' in b)||typeof b.strategy==='string')))throw new Error('Check balancer selectors and tags.');
  for(const r of value.rules){
+  for(const key of ['outboundTag','balancerTag','port','network'])if(key in r&&typeof r[key]!=='string')throw new Error(`Use a string for ${key}.`);
   for(const key of ['domain','ip','inboundTag','protocol'])if(key in r&&(!Array.isArray(r[key])||!r[key].every(s=>typeof s==='string')))throw new Error(`Use an array of strings for ${key}.`);
  }
 }
@@ -821,7 +842,7 @@ function routeFields(key,t,data){
  const target=t.balancerTag?'balancerTag:'+t.balancerTag:'outboundTag:'+(t.outboundTag||'internet');
  const choices=inventory.items.map(r=>[r.id,r.name]);
  return pick('target','Send matching traffic to',target,targets)+
-  hint('Use commas or new lines between destinations. Leave unused conditions blank.')+
+  hint('Use commas or new lines between destinations. With local Geo data, use geosite:NAME for domains and geoip:CODE for addresses.')+
   area('domain','Destination domains',(t.domain||[]).join('\n'),'rows="2" placeholder="domain:example.org"')+
   area('ip','Destination IPs or networks',(t.ip||[]).join('\n'),'rows="2" placeholder="192.0.2.0/24"')+
   pair(field('port','Destination ports',t.port,'text','placeholder="80,443"'),pick('network','Network',t.network||'',{'':'Any',tcp:'TCP',udp:'UDP','tcp,udp':'TCP and UDP'}))+
@@ -879,6 +900,12 @@ function routeAction(code){
   });
  }
  if(key==='remove'&&Object.hasOwn(routeLabel,index)){
+  const record=data[index][Number(pos)];
+  if(!record)return;
+  if((index==='outbounds'&&data.balancers.some(b=>b.selector.includes(record.tag)))||
+    (index!=='rules'&&data.rules.some(r=>(r.outboundTag||r.balancerTag)===record.tag))){
+   return dialog('Tag in use',hint('Remove this tag from routing rules and balancers before deleting it.'));
+  }
   data[index].splice(Number(pos),1);return stage();
  }
  if(['up','down'].includes(key)){
@@ -890,6 +917,16 @@ function routeAction(code){
  const existing=data[key][i],name=routeLabel[key].toLowerCase();
  const form=editForm((existing?'Edit ':'New ')+name,routeFields(key,existing||{},data),'Save draft',d=>{
   const t=routeRecord(key,d);
+  if(key!=='rules'&&existing?.tag!==t.tag){
+   if(['internet','deny','metrics',...data.outbounds.map(o=>o.tag),...data.balancers.map(b=>b.tag)].includes(t.tag)){
+    throw new Error('Choose a unique outbound or balancer tag.');
+   }
+   if(existing){
+    const field=key==='outbounds'?'outboundTag':'balancerTag';
+    for(const rule of data.rules)if(rule[field]===existing.tag)rule[field]=t.tag;
+    if(key==='outbounds')for(const pool of data.balancers)pool.selector=pool.selector.map(s=>s===existing.tag?t.tag:s);
+   }
+  }
   if(existing)data[key][i]=t;else data[key].push(t);stage();
  });
  if(key==='outbounds')setOutboundMode(form);
@@ -925,7 +962,7 @@ function processesView(){
  actionBtn('Restart Xray','restart')+actionBtn('Stop Xray','pause',null,null,'danger')}</div></section>
  <section class="card live-card"><h3>General</h3>${stat('Log level',esc(inventory.prefs.level))}
  ${stat('Domain strategy',esc(inventory.prefs.strategy))}${stat('Configuration revision',inventory.revision)}
- <div class="actions">${actionBtn('Configure','core')}${btn('Activity log','events')}</div></section>
+ <div class="actions">${actionBtn('Configure','core')}${btn('Activity log','events')}${btn('Geo data','guide:geo')}</div></section>
  </div>${routingView()}`;
 }
 function expiryText(role){
@@ -983,11 +1020,13 @@ function guide(which){
    'sudo nodal certbot clients DOMAIN --sub-port 9443 --visibility local --email EMAIL',
    'sudo nodal certs','sudo nodal renew']],
  ['security','PIN and recovery','Reset the PIN at the hidden prompt on the host. For recovery, run the SSH command on your computer and open http://127.0.0.1:8765.',[
-   'sudo nodal reset-pin','ssh -N -L 8765:127.0.0.1:8765 USER@HOST']],
+   'sudo nodal reset-pin','ssh -N -L 127.0.0.1:8765:127.0.0.1:8765 USER@HOST']],
  ['backup','Backup and restore','Keep backups private. A restore replaces the PIN, credentials, settings and data. Use the server menu to review the restore before confirming.',[
-   'sudo nodal backup','sudo nodal']],
+   'sudo nodal backup','sudo nodal backups','sudo nodal']],
+ ['geo','GeoIP and GeoSite','For geographic routing rules, install local datasets with the server menu. Verify the expected SHA-256 digest with the publisher before importing.',[
+   'sudo nodal geo status','sudo nodal geo install --help']],
  ['service','Service and logs','Check the service and the system journal on the host. Logs can contain sensitive information.',[
-   'sudo nodal status','sudo nodal doctor','sudo nodal logs -n 100','sudo nodal restart-xray']]
+   'sudo nodal status','sudo nodal doctor','sudo nodal logs -n 100','sudo nodal restart-xray','sudo nodal update --help']]
  ];
  dialog('Server commands',`<div class="native-detail">${hint('Run sudo nodal on the server for the interactive menu. Replace uppercase placeholders before using any command. Network changes may restart Nodal.')}
  ${sections.map(([id,title,note,commands])=>`<details class="fold" ${id===which?'open':''}><summary>${title}</summary><div>${hint(note)}
@@ -1175,4 +1214,3 @@ window.addEventListener('pagehide',()=>{if(!consoleLocked)lockConsole()});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!consoleLocked&&Date.now()>=deadline)lockConsole()});
 layer.oncancel=()=>{sheetCounter++;layer.innerHTML=''};
 restoreAppearance();initAuth();initOpening();
-

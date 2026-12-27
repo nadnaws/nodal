@@ -302,3 +302,73 @@ class Management(unittest.TestCase):
                     self.assertTrue(uri.startswith(protocol+'://'))
         self.assertEqual(count,27)
         Store.validate_state(self.store.data,domain='test.invalid')
+
+    def test_mihomo_profiles_and_unsupported_combinations(self):
+        user=self.create('Client, "example": [1] # ?')
+        opts=dict(id=self.rid,client=user['id'],format='clash')
+        result=self.change('share',**opts)
+        self.assertTrue(result['qr'])
+        token=user['token']
+        self.assertEqual(self.store.subscription(token,'clash').decode(),result['link'])
+        self.assertTrue(self.change('share',subscription=True,**opts)['link'].endswith('/s/'+token+'/clash'))
+        self.assertEqual(self.change('export-links',format='clash')['links'],[result['link']])
+        self.assertNotIn(token,result['link'])
+        supported=0
+        for proto in PROTOCOLS:
+            if proto=='hysteria':
+                nets=['hysteria']
+            elif proto in ('http','mixed'):
+                nets=['tcp']
+            else:
+                nets=[n for n in NETWORKS if n!='hysteria']
+            for net in nets:
+                row=dict(self.row(),protocol=proto,network=net,path='rpc' if net=='grpc' else '/path',
+                         vision=proto=='vless' and net=='tcp')
+                if proto=='shadowsocks' or net=='kcp' or (net=='xhttp' and proto!='vless'):
+                    with self.assertRaises(Invalid):
+                        profile(row,user,'test.invalid','clash')
+                    continue
+                supported+=1
+                yaml=profile(row,user,'test.invalid','clash')
+                self.assertIn('allow-lan: false',yaml)
+                self.assertIn('"MATCH,Nodal"',yaml)
+                proxy,group=[json.loads(line[4:]) for line in yaml.splitlines() if line.startswith('  - {')]
+                self.assertEqual(group['proxies'],[proxy['name']])
+                self.assertFalse(proxy['skip-cert-verify'])
+                self.assertEqual(proxy.get('password',proxy.get('uuid')),user['secret'])
+                if net=='grpc':
+                    self.assertEqual(proxy['grpc-opts']['grpc-service-name'],'rpc')
+                if net=='httpupgrade':
+                    self.assertTrue(proxy['ws-opts']['v2ray-http-upgrade'])
+                if net=='xhttp':
+                    self.assertEqual(proxy['xhttp-opts']['path'],'/path')
+                if row['vision']:
+                    self.assertEqual(proxy['flow'],'xtls-rprx-vision')
+        self.assertEqual(supported,16)
+        self.change('new-inbound',name='Xray only',protocol='shadowsocks',network='tcp',port=8444,**self.common)
+        row=self.row(1)
+        self.change('new-client',id=row['id'],name='Other',**self.common)
+        other=self.row(1)['clients'][0]
+        self.assertFalse(self.store.view()['items'][1]['clash'])
+        self.assertIsNone(self.store.subscription(other['token'],'clash'))
+        self.rejected('share',id=row['id'],client=other['id'],format='clash',subscription=True)
+        self.rejected('export-links',id=row['id'],format='clash')
+        self.assertEqual(len(self.change('export-links',format='clash')['links']),1)
+
+    def test_sniffing_selection_and_exclusions(self):
+        entry=dict(name='Sniffing',id=self.rid,port=8443,protocol='vless',network='tcp',sniff=True,**self.common)
+        self.create()
+        self.change('inbound',**entry,sniffProtocols=['tls','quic'],sniffMetadata=True,sniffRouteOnly=False,
+                    sniffExcludedDomains=['test.invalid'],sniffExcludedIps=['192.0.2.4','2001:db8::/64'])
+        expected=dict(enabled=True,destOverride=['tls','quic'],metadataOnly=True,routeOnly=False,
+                      domainsExcluded=['domain:test.invalid'],ipsExcluded=['192.0.2.4','2001:db8::/64'])
+        self.assertEqual(self.core.applied['inbounds'][0]['sniffing'],expected)
+        exported=self.change('export-inbound',id=self.rid)['inbound']
+        exported.update(name='Copy',port=8444)
+        self.change('import-inbound',inbound=exported)
+        exported['sniffProtocols'].clear()
+        self.assertEqual(self.core.applied['inbounds'][1]['sniffing'],expected)
+        for bad in (dict(sniffProtocols=['email']),dict(sniffProtocols=[]),dict(sniffProtocols=['tls','tls']),
+                    dict(sniffExcludedDomains=['geosite:test']),dict(sniffExcludedIps=['not-an-ip']),
+                    dict(sniffExcludedIps=['::1%en0']),dict(sniffExcludedIps=['::1']*65),dict(sniffMetadata='true')):
+            self.rejected('inbound',**entry,**bad)

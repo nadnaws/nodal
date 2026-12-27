@@ -31,6 +31,14 @@ STATE = Path('/var/lib/nodal/state.json')
 BACKUPS = Path('/var/backups/nodal')
 LIVE = Path('/etc/letsencrypt/live')
 UNIT = 'nodal.service'
+UNIT_PATH = Path('/etc/systemd/system') / UNIT
+COMMAND = Path('/usr/local/bin/nodal')
+PROGRAM = ('access.py', 'routing.py', 'cli.py', 'server.py', 'engine.py', 'metrics.py',
+           'qrcodegen.py', 'configure-tls.sh', 'xray', 'LICENSE-Xray',
+           'web/index.html', 'web/app.js', 'web/style.css')
+DATABASES = {'geoip': 'ip', 'geosite': 'domain'}
+GEO_FILES = tuple(f'{name}.dat' for name in DATABASES)
+MAX_ASSET = 256 * 1024 * 1024
 CONFIG = 'nodal.conf'
 DEFAULTS = dict(DOMAIN='', SUB_PORT='0', PUBLIC='0', PANEL_DOMAIN='', PANEL_PORT='0',
                 PANEL_ALLOW='', PANEL_ACME='0', CLIENT_ACME='0')
@@ -112,6 +120,8 @@ def current():
 
 
 def location(key):
+    if key in GEO_FILES:
+        return APP / key
     return STATE if key == 'state.json' else ETC / key
 
 
@@ -119,7 +129,8 @@ def snapshot(keys):
     result = {}
     for key in keys:
         try:
-            result[key] = read_file(location(key), MAX_STATE if key == 'state.json' else 1024*1024)
+            limit = MAX_ASSET if key in GEO_FILES else MAX_STATE if key == 'state.json' else 1024*1024
+            result[key] = read_file(location(key), limit)
         except FileNotFoundError:
             result[key] = None
     return result
@@ -139,7 +150,7 @@ def replace_file(key, data):
             stream.write(data)
             stream.flush()
             os.fchown(fd, uid, gid)
-            os.fchmod(fd, 0o640 if cert else 0o600)
+            os.fchmod(fd, 0o644 if key in GEO_FILES else 0o640 if cert else 0o600)
             os.fsync(fd)
         os.replace(name, path)
     finally:
@@ -508,6 +519,108 @@ def list_backups():
             print(f'{info.st_size:>12} bytes  {path}')
 
 
+def checked_input(args):
+    check(re.fullmatch(r'[a-fA-F0-9]{64}', args.sha256), 'Supply the published 64-digit SHA-256.')
+    data = read_file(args.path, MAX_ASSET)
+    check(data and hashlib.sha256(data).hexdigest() == args.sha256.lower(),
+          'SHA-256 mismatch. The supplied file was not used.')
+    return data
+
+
+def update(args):
+    check(args.yes, 'Updating runs the supplied installer as root. Verify its source and pass --yes.')
+    data = checked_input(args)
+    check(data.startswith(b'#!/usr/bin/env bash\n# Nodal Standalone ') and b'NODAL_PACKAGE\n' in data,
+          'Use a Nodal standalone installer from a trusted release.')
+    # The operator-supplied digest authenticates the exact bytes we stage.
+    # Never reopen a path that another process could have exchanged.
+    with tempfile.TemporaryDirectory(dir=APP) as folder:
+        script = Path(folder) / 'nodal-install.sh'
+        script.write_bytes(data)
+        cmd = ['/bin/bash', str(script)]
+        env = dict(PATH='/usr/sbin:/usr/bin:/sbin:/bin', HOME='/root', LANG='C.UTF-8')
+        subprocess.run(cmd + ['--verify-only'], check=True, env=env, timeout=120)
+        print('Pre-update backup', backup(), flush=True)
+        subprocess.run(cmd, check=True, env=env, timeout=600)
+        ready()
+    print('Update complete. Start sudo nodal again to use the new version.')
+
+
+def uninstall(args):
+    check(args.yes, 'This removes the Nodal application and unit. Pass --yes to confirm.')
+    check(not APP.is_symlink() and not (APP / 'web').is_symlink()
+          and not (APP / '.standalone').is_symlink() and (APP / '.standalone').is_file(),
+          'Check the standalone installation directory.')
+    check(b'/opt/nodal/server.py' in read_file(UNIT_PATH)
+          and b'/opt/nodal/cli.py' in read_file(COMMAND),
+          'The service or command does not match this installation.')
+    active = system('is-active', query=True) in ('active', 'activating', 'reloading')
+    system('stop')
+    try:
+        print('Pre-uninstall backup', backup(), flush=True)
+        system('disable')
+    except BaseException:
+        if active:
+            system('start')
+        raise
+    # Keep the marker so the installer recognizes the existing service account
+    # and state. Never remove whole directories or unrelated local files.
+    for path in [*(APP / key for key in PROGRAM), COMMAND, UNIT_PATH]:
+        path.unlink(missing_ok=True)
+    subprocess.run(['systemctl', 'daemon-reload'], check=True, timeout=45)
+    print('Nodal removed. Settings, client data, service account and databases were retained.')
+    print('Run a trusted Nodal installer to reinstall. Check any Certbot deployment hooks.')
+
+
+def geo_probe(kind, data, selectors):
+    # The first field in an Xray GeoIPList or GeoSiteList is a protobuf entry.
+    # Extract its first code, then let the bundled engine parse the staged file.
+    prefix = re.match(rb'\x0a[\x80-\xff]{0,4}[\x00-\x7f]\x0a([\x01-\x7f])', data)
+    check(prefix, 'Expected an Xray .dat database.')
+    code = data[prefix.end():prefix.end()+prefix[1][0]]
+    check(re.fullmatch(rb'[A-Za-z0-9_.!-]+', code), 'Invalid database code.')
+    rule = dict(type='field', outboundTag='deny')
+    rule[DATABASES[kind]] = [f"{kind}:{code.decode('ascii')}", *selectors]
+    cfg = dict(routing=dict(rules=[rule]), outbounds=[dict(protocol='blackhole', tag='deny')])
+    with tempfile.TemporaryDirectory(dir=APP) as tmp:
+        folder = Path(tmp)
+        asset = folder / f'{kind}.dat'
+        asset.write_bytes(data)
+        asset.chmod(0o644)
+        folder.chmod(0o755)
+        probe = subprocess.run([str(APP / 'xray'), 'run', '-test', '-format', 'json', '-c', 'stdin:'],
+                               input=json.dumps(cfg).encode(), capture_output=True, timeout=30,
+                               user='nodal', group='nodal', extra_groups=[], cwd=tmp,
+                               env={'XRAY_LOCATION_ASSET': tmp})
+        check(probe.returncode == 0, 'Xray rejected the database or a configured route is missing.')
+
+
+def geo(args):
+    if args.action == 'status':
+        for name in GEO_FILES:
+            path = APP / name
+            if path.exists():
+                data = read_file(path, MAX_ASSET)
+                print(name, len(data), 'bytes', hashlib.sha256(data).hexdigest())
+            else:
+                print(name, 'not installed')
+        return
+    check(args.yes, 'Database changes can interrupt connections. Pass --yes to confirm.')
+    key = f'{args.kind}.dat'
+    state = json.loads(read_file(STATE, MAX_STATE))
+    selectors = {item for rule in state.get('routing', {}).get('rules', [])
+                 for item in rule.get(DATABASES[args.kind], []) if item.startswith(args.kind + ':')}
+    if args.action == 'install':
+        data = checked_input(args)
+        geo_probe(args.kind, data, sorted(selectors))
+    else:
+        check(not selectors, 'Remove rules that use this database first.')
+        check((APP / key).is_file(), f'{key} is not installed.')
+        data = None
+    apply({key: data})
+    print(key, 'installed.' if data else 'removed.')
+
+
 def run(args):
     command = args.command
     if command == 'guide':
@@ -538,7 +651,13 @@ def run(args):
         configure(args)
     else:
         with exclusive():
-            if command in ('start', 'stop', 'restart', 'enable', 'disable'):
+            if command == 'update':
+                update(args)
+            elif command == 'uninstall':
+                uninstall(args)
+            elif command == 'geo':
+                geo(args)
+            elif command in ('start', 'stop', 'restart', 'enable', 'disable'):
                 system(command)
                 if command in ('start', 'restart'):
                     ready()
@@ -593,6 +712,20 @@ def parser():
     restore_cmd = commands.add_parser('restore', help='Restore a trusted root-only backup')
     restore_cmd.add_argument('path')
     restore_cmd.add_argument('--yes', action='store_true', help='Confirm replacement of all settings and data')
+    upgrade = commands.add_parser('update', help='Install a trusted local Nodal release after a backup')
+    remove = commands.add_parser('uninstall', help='Remove Nodal and its unit, keeping settings and data')
+    database = commands.add_parser('geo', help='Manage optional local GeoIP and GeoSite databases')
+    actions = database.add_subparsers(dest='action', required=True)
+    actions.add_parser('status', help='Display installed database sizes and SHA-256')
+    install_geo = actions.add_parser('install', help='Verify and install a local database')
+    remove_geo = actions.add_parser('remove', help='Remove an unused Nodal database')
+    for sub in (install_geo, remove_geo):
+        sub.add_argument('kind', choices=tuple(DATABASES))
+    for sub in (upgrade, install_geo):
+        sub.add_argument('path', help='Local file path')
+        sub.add_argument('--sha256', required=True, help='Expected SHA-256 from a trusted publisher')
+    for sub in (upgrade, remove, install_geo, remove_geo):
+        sub.add_argument('--yes', action='store_true', help='Confirm the operation')
     commands.add_parser('port', help='Change the HTTPS panel port').add_argument('port')
     commands.add_parser('allow', help='Replace the panel IPv4 allowlist').add_argument('allow')
     commands.add_parser('visibility', help='Set client and feed visibility').add_argument(
@@ -650,6 +783,21 @@ def menu_args(command):
                       if mode == 'certbot' else [port, visibility])
     elif command == 'restore':
         parts += [prompt('Trusted backup path'), '--yes']
+    elif command == 'uninstall':
+        print('This removes the program and service. Your settings and data will remain.')
+        check(input('Type UNINSTALL to continue: ') == 'UNINSTALL', 'Uninstall cancelled.')
+        parts.append('--yes')
+    elif command == 'update':
+        print('A verified local installer will run as root. Use a trusted Nodal release.')
+        parts += [prompt('Installer path'), '--sha256', prompt('Published SHA-256'), '--yes']
+    elif command == 'geo':
+        action = prompt('Database action (status/install/remove)', 'status')
+        parts.append(action)
+        if action in ('install', 'remove'):
+            parts.append(prompt('Database (geoip/geosite)'))
+            if action == 'install':
+                parts += [prompt('Local .dat file'), '--sha256', prompt('Published SHA-256')]
+            parts.append('--yes')
     elif command in ('allow', 'port', 'subscriptions', 'visibility'):
         parts.append(prompt({'allow': 'Replacement IPv4 allowlist', 'port': 'Panel port',
                              'visibility': 'Client visibility (local/public)',
@@ -661,7 +809,7 @@ def menu(p):
     choices = ('status', 'doctor', 'logs', 'start', 'stop', 'restart', 'restart-xray',
                'enable', 'disable', 'reset-pin', 'panel', 'allow', 'port', 'panel-off',
                'clients', 'visibility', 'subscriptions', 'certs', 'renew', 'backup', 'restore',
-               'backups', 'guide')
+               'backups', 'guide', 'geo', 'update', 'uninstall')
     while True:
         print(f"""
   Nodal {VERSION}                                     0  Exit
@@ -672,7 +820,8 @@ def menu(p):
  13  Panel port     14  Disable HTTPS panel  15  Set up client TLS
  16  Visibility     17  Subscription port    18  Check certificates
  19  Renew TLS      20  Create backup        21  Restore backup
- 22  List backups   23  Access guide and installed paths
+ 22  List backups   23  Access guide         24  GeoIP and GeoSite
+ 25  Local update   26  Uninstall
 """)
         number = input('Choose an action: ').strip()
         if number.lower() in ('0', 'q', 'quit', 'exit'):
@@ -683,12 +832,15 @@ def menu(p):
         command = choices[int(number)-1]
         try:
             args = p.parse_args(menu_args(command))
-            if command not in ('status', 'doctor', 'logs', 'certs', 'backup', 'backups', 'guide', 'reset-pin'):
+            if (command not in ('status', 'doctor', 'logs', 'certs', 'backup', 'backups', 'guide', 'reset-pin')
+                    and not (command == 'geo' and args.action == 'status')):
                 if command == 'restore':
                     print('This replaces state, TLS keys, settings and PIN.')
                 if input(f'Proceed with {command}? Service may be interrupted. [y/N] ').lower() not in ('y', 'yes'):
                     continue
             run(args)
+            if command in ('update', 'uninstall'):
+                return
         except SystemExit:
             continue
         except FAILURES as exc:

@@ -8,7 +8,7 @@ import secrets
 import select
 import signal
 import socket
-import ssl
+import hashlib
 import subprocess
 import tempfile
 import time
@@ -172,6 +172,7 @@ with tempfile.TemporaryDirectory() as tmp:
     path=urlsplit(share['link']).path
     assert share['qr'] and base64.b64decode(api(path,port=9443,name=client)).startswith(b'vless://')
     assert api(path+'/xray',port=9443,name=client)
+    assert b'proxies' in api(path+'/clash',port=9443,name=client)
     api('/api/inbounds',status=404,port=9443,name=client)
     manage('routing',routing=dict(dns=['1.1.1.1'],hosts={'example.org':'192.0.2.1'},
         outbounds=[dict(tag='secondary',protocol='freedom',strategy='UseIPv4'),
@@ -215,6 +216,31 @@ with tempfile.TemporaryDirectory() as tmp:
     run(cli,'deploy')
     assert target.read_bytes()==Path(renewed[0]).read_bytes()
     assert login()['secure']
+    print('Checking typed geography rules, verified update, uninstall and retained state',flush=True)
+    geo_rule=dict(ip=['geoip:us'],outboundTag='deny')
+    site_rule=dict(domain=['geosite:us'],outboundTag='deny')
+    for kind,blob in [('geoip','0a0e0a02555312080a04010203001018'),
+                      ('geosite','0a150a025553120f0802120b6578616d706c652e6f7267')]:
+        data_file=Path(tmp)/(kind+'.dat')
+        data_file.write_bytes(bytes.fromhex(blob))
+        run(cli,'geo','install',kind,data_file,'--sha256','0'*64,'--yes',ok=False)
+        run(cli,'geo','install',kind,data_file,'--sha256',hashlib.sha256(data_file.read_bytes()).hexdigest(),'--yes')
+    login()
+    previous=api('/api/inbounds')['routing']
+    manage('routing',routing=dict(rules=[geo_rule,site_rule]))
+    run(cli,'geo','remove','geoip','--yes',ok=False)
+    manage('routing',routing=previous)
+    for kind in ['geoip','geosite']:
+        run(cli,'geo','remove',kind,'--yes')
+    install_file='/tmp/nodal-install.sh'
+    digest=hashlib.sha256(Path(install_file).read_bytes()).hexdigest()
+    tty([cli,'update',install_file,'--sha256',digest,'--yes'],[])
+    assert login()['secure']
+    run(cli,'uninstall','--yes')
+    assert not Path(cli).exists() and not Path('/etc/systemd/system/nodal.service').exists()
+    assert Path('/var/lib/nodal/state.json').exists() and Path('/etc/nodal/pin').exists()
+    install(False)
+    assert login()['secure'] and api(path,port=9443,name=client)
     run(cli,'panel-off')
     assert not login(8765)['panel']
     assert api(path,port=9443,name=client)

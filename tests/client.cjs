@@ -46,6 +46,8 @@ async function test(){
  assert.deepEqual(Array.from(run("Object.keys(networksFor('mixed'))")),['tcp']);
  assert.deepEqual(Array.from(run("Object.keys(networksFor('hysteria'))")),['hysteria']);
  assert.equal(run("recordPayload(new URLSearchParams('protocol=hysteria&network=hysteria&udpIdleTimeout=120'),null,null,false).tlsMin"),'1.3');
+ assert.equal(run("sniffPayload(new URLSearchParams('sniff=on&sniffProtocols=quic&sniffExcludedIps=192.0.2.0/24')).sniffExcludedIps[0]"),'192.0.2.0/24');
+ assert.throws(()=>run("sniffPayload(new URLSearchParams('sniff=on'))"));
  assert.equal(run("accessPayload(new URLSearchParams('validity=days&startDays=5&expiry=invalid'),true).expiry"),0);
  assert.equal(run("accessPayload(new URLSearchParams('validity=days&startDays=5&expiry=invalid'),true).startDays"),5);
  run("act('host')");
@@ -74,6 +76,11 @@ async function test(){
  assert(nodes['#layer'].innerHTML.includes('nodal-client.json'));
  await run("act('edit:subscription-json:"+rid+":"+uid+"')");
  assert(nodes['#layer'].innerHTML.includes('/xray'));
+ await run("act('edit:profile-clash:"+rid+":"+uid+"')");
+ assert(nodes['#layer'].innerHTML.includes('nodal-client.yaml'));
+ assert(nodes['#layer'].innerHTML.includes('mixed-port:'));
+ await run("act('edit:subscription-clash:"+rid+":"+uid+"')");
+ assert(nodes['#layer'].innerHTML.includes('/clash'));
  run("act('close')");
  await run("manage({action:'export-inbound',id:inventory.items[0].id,confirmed:true,revision:inventory.revision})");
  assert(nodes['#layer'].innerHTML.includes('nodal-inbound.json'));

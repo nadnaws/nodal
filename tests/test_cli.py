@@ -20,6 +20,8 @@ class CommandTests(unittest.TestCase):
         root = tempfile.TemporaryDirectory()
         self.addCleanup(root.cleanup)
         self.root = Path(root.name)
+        self.app = self.root / 'app'
+        self.app.mkdir()
         self.etc = self.root / 'etc'
         self.etc.mkdir()
         for folder in cli.FOLDERS.values():
@@ -34,7 +36,8 @@ class CommandTests(unittest.TestCase):
         self.stack = contextlib.ExitStack()
         self.addCleanup(self.stack.close)
         enter = self.stack.enter_context
-        enter(patch.multiple(cli, ETC=self.etc, STATE=self.state,
+        enter(patch.multiple(cli, ETC=self.etc, STATE=self.state, APP=self.app,
+                             UNIT_PATH=self.root / 'nodal.service', COMMAND=self.root / 'nodal',
                              BACKUPS=self.root / 'backups', LIVE=self.root / 'live'))
         enter(patch.object(cli.pwd, 'getpwnam', return_value=SimpleNamespace(pw_uid=111)))
         enter(patch.object(cli.grp, 'getgrnam', return_value=SimpleNamespace(gr_gid=112)))
@@ -216,6 +219,100 @@ class CommandTests(unittest.TestCase):
             self.command('panel-off')
             cli.deploy(str(cli.LIVE / 'nodal-panel-panel.example.org'))
             cert.assert_not_called()
+
+    def test_update_requires_confirmation_and_exact_bytes(self):
+        script = self.root / 'release.sh'
+        data = b'#!/usr/bin/env bash\n# Nodal Standalone test\nNODAL_PACKAGE\n'
+        script.write_bytes(data)
+        digest = cli.hashlib.sha256(data).hexdigest()
+        argv = ['update', str(script), '--sha256']
+        with patch.object(cli.subprocess, 'run') as execute, patch.object(cli, 'backup') as backup:
+            with self.assertRaisesRegex(ValueError, 'yes'):
+                self.command(*argv, digest)
+            with self.assertRaisesRegex(ValueError, 'mismatch'):
+                self.command(*argv, '0'*64, '--yes')
+            script.write_bytes(b'#!/bin/sh\n')
+            with self.assertRaisesRegex(ValueError, 'standalone installer'):
+                self.command(*argv, cli.hashlib.sha256(script.read_bytes()).hexdigest(), '--yes')
+            execute.assert_not_called()
+            backup.assert_not_called()
+            script.write_bytes(data)
+
+            def verify_stage(cmd, **kwargs):
+                self.assertEqual(cmd[0], '/bin/bash')
+                self.assertNotEqual(cmd[1], str(script))
+                self.assertEqual(Path(cmd[1]).read_bytes(), data)
+                self.assertTrue(kwargs['check'])
+                if len(cmd) == 3:
+                    self.assertEqual(cmd[-1], '--verify-only')
+                    backup.assert_not_called()
+                    script.write_bytes(b'modified after preflight')
+                else:
+                    backup.assert_called_once()
+
+            execute.side_effect = verify_stage
+            self.command(*argv, digest, '--yes')
+            self.assertEqual(execute.call_count, 2)
+            self.ready.assert_called_once()
+
+    def test_uninstall_confirmation_and_file_scope(self):
+        (self.app / '.standalone').touch()
+        cli.COMMAND.write_bytes(b'exec python3 /opt/nodal/cli.py')
+        cli.UNIT_PATH.write_bytes(b'ExecStart=python3 /opt/nodal/server.py')
+        with patch.object(cli.subprocess, 'run') as execute, patch.object(cli, 'backup') as backup, \
+                patch.object(Path, 'unlink', autospec=True) as unlink:
+            with self.assertRaisesRegex(ValueError, 'yes'):
+                self.command('uninstall')
+            self.system.assert_not_called()
+            execute.assert_not_called()
+            with patch.object(cli, 'backup', side_effect=OSError('storage full')):
+                with self.assertRaisesRegex(OSError, 'storage full'):
+                    self.command('uninstall', '--yes')
+            unlink.assert_not_called()
+            self.assertEqual(self.system.call_args_list[-1], call('start'))
+            self.command('uninstall', '--yes')
+            backup.assert_called_once()
+            self.assertEqual(self.system.call_args_list[-1], call('disable'))
+            removed = {c.args[0] for c in unlink.call_args_list}
+            self.assertEqual(removed, {self.app / name for name in cli.PROGRAM} | {cli.UNIT_PATH, cli.COMMAND})
+            self.assertTrue({self.state, self.pin, self.conf, self.app / '.standalone',
+                             self.app / 'geoip.dat', self.app / 'extra'}.isdisjoint(removed))
+            execute.assert_called_once_with(['systemctl', 'daemon-reload'], check=True, timeout=45)
+
+    def test_geo_hash_probe_selectors_and_rollback(self):
+        path = self.root / 'db.dat'
+        data = bytes.fromhex('0a0e0a02555312080a04010203001018')
+        path.write_bytes(data)
+        digest = cli.hashlib.sha256(data).hexdigest()
+        argv = ['geo', 'install', 'geoip', str(path), '--sha256']
+        target = self.app / 'geoip.dat'
+        with patch.object(cli.subprocess, 'run') as execute:
+            with self.assertRaisesRegex(ValueError, 'mismatch'):
+                self.command(*argv, '0'*64, '--yes')
+            execute.assert_not_called()
+            execute.return_value.returncode = 1
+            with self.assertRaisesRegex(ValueError, 'rejected'):
+                self.command(*argv, digest, '--yes')
+            self.assertFalse(target.exists())
+            self.system.assert_not_called()
+            execute.return_value.returncode = 0
+            self.command(*argv, digest, '--yes')
+            self.assertEqual(execute.call_args.kwargs['user'], 'nodal')
+            self.assertIn(b'geoip:US', execute.call_args.kwargs['input'])
+            self.assertEqual(target.read_bytes(), data)
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o644)
+            self.command('geo', 'status')
+            self.assertIn(digest, self.output.getvalue())
+            self.ready.side_effect = [ValueError('not ready'), None]
+            with self.assertRaisesRegex(ValueError, 'rolled back'):
+                self.command('geo', 'remove', 'geoip', '--yes')
+            self.assertEqual(target.read_bytes(), data)
+            state = initial()
+            state['routing'] = {'rules': [{'ip': ['geoip:US'], 'outboundTag': 'deny'}]}
+            self.state.write_text(json.dumps(state))
+            with self.assertRaisesRegex(ValueError, 'rules'):
+                self.command('geo', 'remove', 'geoip', '--yes')
+            self.assertEqual(target.read_bytes(), data)
 
     def test_real_certificate_name_key_and_trust(self):
         # Two disposable keys, no network or modifications to the trust store.

@@ -1,127 +1,90 @@
-# Nodal Standalone 0.3.1
+# Nodal Standalone 0.4.0
 
-Nodal owns the console, PIN authentication, configuration, usage counters, subscription service and engine lifecycle. The bundled Xray-core executable handles network traffic. Nodal starts its own unprivileged process. It does not import data from, stop, replace or require another administration service.
+Nodal manages one Ubuntu host. The PIN console, client records, traffic accounting, HTTPS subscriptions, TLS setup and service controls are native Nodal components. A bundled Xray-core process handles network traffic. No external dashboard or database server is required.
 
-## Single-command installation
+## Install
 
-Run in an interactive Bash session on Ubuntu Server 22.04 or 24.04 with systemd, Python 3.10+, curl, tar, gzip and coreutils. Use an AMD64 or ARM64 server. This command supports fresh installations and in-place upgrades of a marked standalone installation.
-
-**Upgrading from 0.3.0** — If the journal reports `PIN verifier permissions are too broad.` during startup, run the command below. It preserves your PIN, configuration and data. You do not need to change any file permissions. Version 0.3.1 handles the named-user read permission that systemd can apply to the temporary credential. The stored verifier should remain root-owned with mode 0600. If startup still fails, run `sudo journalctl -u nodal.service -b -n 20 --no-pager -o cat`. Redact private data before sharing logs.
+Use an interactive shell on Ubuntu Server 22.04 or 24.04 with systemd 249+, Python 3.10+, OpenSSL, CA certificates, tar, gzip, Bash and coreutils. The installer contains Linux AMD64 and ARM64 builds. Check the SHA-256 digest against a trusted copy before running with administrator privileges.
 
 ```bash
-(
-  set +x
-  set -euo pipefail
-  f=$(mktemp)
-  trap 'rm -f "$f"' EXIT
-  read -rsp 'GitHub token: ' token
-  echo
-  printf 'Authorization: Bearer %s\n' "$token" |
-    curl -qfsSL --proto '=https' -H @- -H 'Accept: application/octet-stream' https://api.github.com/repos/nadnaws/nodal/releases/assets/894443105 -o "$f"
-  unset token
-  echo "095966a159b56a1d1a1ac75460ef782675a8af027941e610f582fdf1e49f91cf  $f" | sha256sum -c -
-  bash "$f"
-)
+sudo bash nodal-install-0.4.0.sh
 ```
 
-Paste the entire block once. At the hidden prompt, enter a short-lived fine-grained GitHub token with resource owner **nadnaws**, repository **nadnaws/nodal** and **Contents → Read-only** permission. Keep the token out of commands and chat. The command passes a Bearer header through standard input and verifies the downloaded file before executing it. A failed download stops the command.
+From an extracted source archive, use `sudo bash install.sh` instead. To check a self-contained package without installing it, use `bash nodal-install-0.4.0.sh --verify-only`. This tests integrity, not publisher identity. The first installation prompts twice for a six-digit PIN. An upgrade of a marked standalone installation reuses the verifier, settings, client credentials and usage records. Back up before upgrading. A fresh installation starts the service and enables autostart.
 
-If GitHub returns HTTP 404, check that the token can access this specific private repository and read its contents. A token limited to public repositories will not work. If the error persists, sign in to GitHub and check that you can view the [release](https://github.com/nadnaws/nodal/releases/tag/v0.3.1).
+Run `sudo nodal` to open the menu. Use `sudo nodal doctor` for a health check or `sudo nodal logs -n 40` if the panel fails to start. The on-disk PIN verifier stays root-owned at mode 0600. Systemd passes a read-only credential to the service user.
 
-The installer checks the embedded archive before requesting sudo, then prompts for a new six-digit Nodal PIN on first install. It removes the temporary package on exit. The TLS helper is available as `sudo /opt/nodal/configure-tls.sh`. Use the SSH forwarding command below to access the console.
+## Reach the console
 
-For a verification-only run, replace `bash "$f"` with `bash "$f" --verify-only`. To audit the script before executing it, download the [private release asset](https://github.com/nadnaws/nodal/releases/tag/v0.3.1) through GitHub and check its SHA-256 against the release notes. The embedded checksum checks integrity, not publisher identity.
+The private recovery endpoint is `http://127.0.0.1:8765/` on the server. For a remote server, run the following on your own computer, replacing the SSH target. Keep the tunnel open and visit `http://127.0.0.1:9876/`. If 9876 is in use, change that local port in both places.
 
-## Offline installation
-
-Use a fresh Ubuntu Server 22.04 or 24.04 installation on AMD64 or ARM64 with systemd 249+, Python 3.10+ with OpenSSL and scrypt, coreutils, OpenSSL and unzip. The installer selects and checks the bundled engine. No package registry, network download, separate database service or Node runtime is needed for installation. Download the GitHub source ZIP for the v0.3.1 tag beforehand. Run the following from a private directory you control.
-
-```sh
-unzip nodal-0.3.1.zip
-cd nodal-0.3.1
-sudo ./install.sh
+```bash
+ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:9876:127.0.0.1:8765 user@server
 ```
 
-Set a six-digit PIN at the prompt. There is no default PIN. The installer creates a system account named `nodal`, installs one systemd unit and checks both local listeners. It refuses to overwrite unknown installations. Reinstalling a marked standalone installation preserves configuration, PIN and state and restarts the service. Existing deployments and credentials require a separate migration plan.
+For HTTPS, point the panel domain's A record directly at the server. Replace all example values, especially the administrator's public IPv4 address. Allow TCP 54321 only from trusted addresses in your provider and host firewalls. Nodal checks the actual peer before the TLS handshake and ignores forwarding headers. Avoid shared proxy or CDN addresses. Keep an SSH session available until you have verified the allowlist.
 
-On your computer, substitute your actual SSH destination and leave the tunnel open.
+Use **one** of these two methods.
 
-```sh
-ssh -N -L 127.0.0.1:8765:127.0.0.1:8765 user@server
+- Import an existing trusted PEM certificate and unencrypted matching key.
+
+```bash
+sudo nodal panel console.example.org /path/fullchain.pem /path/privkey.pem --allow 192.0.2.74
 ```
 
-Visit [the private console](http://127.0.0.1:8765/). The PIN is a secondary gate behind SSH. Never expose the admin port through a public proxy. Use a trusted, single-administrator host. Local users with access to the loopback interface can reach the admin sign-in and the statistics service. The PIN verifier uses salted scrypt. Five failed attempts trigger a shared five-minute cooldown. Sessions last 15 minutes and reside in memory.
+- Request a certificate with Certbot. The command accepts the CA terms. Only use it if you agree. Install Certbot first and ensure public TCP 80 reaches its standalone challenge listener during issuance and renewals. A web server already using port 80 must use its own certificate workflow instead.
 
-## Enable a TLS endpoint
-
-By default the engine runs locally with no active clients, no public listeners and no subscription port. Monitoring and inbound creation work immediately. Before enabling a client, provision a trusted, unexpired PEM certificate chain with a matching DNS name and an unencrypted PEM key. Choose a domain you control pointing to the server. Replace the sample domain and absolute file paths below.
-
-```sh
-sudo /opt/nodal/configure-tls.sh node.example.org /path/to/fullchain.pem /path/to/privkey.pem 9443 local
+```bash
+sudo apt-get install certbot
+sudo nodal certbot panel console.example.org --email admin@example.org --allow 192.0.2.74
 ```
 
-The helper checks the certificate name, expiration and key match, copies the files to `/etc/nodal/tls` and restarts Nodal. It does not obtain or renew certificates. Run it again after certificate renewal. Use `0` in place of `9443` to disable subscriptions. The helper overwrites the three listener settings in `/etc/nodal/nodal.conf`. Validate the certificate chain and DNS separately.
+Open `https://console.example.org:54321/` and enter the PIN. For multiple addresses use `--allow 192.0.2.74,198.51.100.0/28`. `sudo nodal allow IP_OR_CIDR` **replaces** the set. `sudo nodal port 55443` changes the HTTPS port. `sudo nodal panel-off` removes the panel TLS copies and disables HTTPS while leaving private access available. Labels in the CLI distinguish panel certificates from client certificates.
 
-1. Open **Inbounds → Create inbound**. Choose a name, protocol, transport and unused TCP port such as 8443.
-2. Select **Add client**. Set a name, quota and optional expiration. A zero quota means unlimited. Enable the client and confirm the change. The inbound stays in Waiting until it has an active client.
-3. Open the client to inspect or copy its profile. Nodal generates the QR matrix on the server and renders it locally. The optional subscription QR represents an HTTPS URL returning one base64-encoded profile. Keep both private.
-4. To allow remote access, rerun the TLS helper using `public` in place of `local`. This binds all active inbounds and the selected HTTPS feed to IPv4 `0.0.0.0`. Allow only the intended TCP ports through your firewall. Nodal makes no firewall changes. The console and statistics listener remain on loopback. Profiles generated in local mode use your configured domain, so they require network access to the corresponding endpoint to work remotely.
-5. Test a disposable client first. **Rotate keys** replaces both credentials and invalidates the old subscription. Disabling a client, reaching a quota or passing the expiration date also removes its access. Remove clients before deleting an inbound.
+Certbot installations register a deploy hook. Verify the host's renewal timer and check `sudo nodal certs`. `sudo nodal renew` requests renewal for managed certificates when due. Manually imported certificate files are copied, so repeat the import after renewal. The administrative service reloads its identity on restart. This interrupts active sessions and may briefly interrupt traffic.
 
-## What this release covers
+## Set up client access
 
-| Area | Controls |
+Client traffic uses a separate domain and certificate configuration. Start with loopback listeners. The example uses TCP 9443 for optional HTTPS subscriptions. Set the port to 0 to disable them.
+
+```bash
+sudo nodal clients node.example.org /path/fullchain.pem /path/privkey.pem 9443 local
+```
+
+For a Certbot-managed client identity use `sudo nodal certbot clients node.example.org --email admin@example.org --sub-port 9443 --visibility local`. In the console, create an inbound with an unused port, add a client and choose a share format. A row with no active clients has no listener. Check the generated configuration and verify the intended firewall policy before changing visibility.
+
+`sudo nodal visibility public` exposes the subscription service and inbounds that inherit the default binding on IPv4. Use `sudo nodal visibility local` to return to loopback after clearing explicit non-loopback bindings. Only permit selected traffic ports and transports. Keep the private console and core statistics port 18765 off public interfaces. The installer does not change DNS, SSH or firewall rules.
+
+## Daily operations
+
+| Task | Command or panel location |
 | --- | --- |
-| Inbounds | Create, edit, disable and delete. TLS with TCP, WebSocket or gRPC. Set paths, service names, optional routing sniffing and VLESS TCP Vision. |
-| Clients | VLESS, VMess and Trojan credentials, quotas, expiry, counter resets, QR profiles, one-client HTTPS feeds and rotation. |
-| Engine | Configuration validation, restart, log level and routing domain strategy. Direct outbound with private destination restrictions. |
-| Console | Light, Dark and OLED themes, animated PIN unlock, live Linux counters, traffic history, filtering, pagination and warnings. |
+| Inspect health, listeners and certificates | `sudo nodal status`, `sudo nodal doctor`, `sudo nodal certs` |
+| Control the service | `sudo nodal start`, `stop`, `restart`, `enable`, `disable` |
+| Restart the traffic process | `sudo nodal restart-xray` or the Xray page |
+| Rotate access | `sudo nodal reset-pin` invalidates sessions. Rotate individual clients on Inbounds. |
+| Review activity | Panel activity shows recent operations since startup. `sudo nodal logs -f` follows the system journal. |
+| Configure subscriptions | `sudo nodal subscriptions 9443` or `sudo nodal subscriptions 0` |
+| Back up and restore | `sudo nodal backup`, `sudo nodal backups`, `sudo nodal restore /absolute/backup.json --yes` |
+| Manage optional routing data | `sudo nodal geo status`, `sudo nodal geo install geoip /absolute/geoip.dat --sha256 HEX --yes`. Use `geosite` for domain data. |
+| Apply a trusted local upgrade | `sudo nodal update /absolute/nodal-install.sh --sha256 HEX --yes` |
+| Remove the program and service | `sudo nodal uninstall --yes` retains data, settings, account, optional databases and backups for reinstallation. Review Certbot hooks separately. |
 
-Limits are 128 inbounds and 500 clients per inbound. Use ports 1024–65535. Ports 8765, 18765 and the active subscription port are reserved. One TLS identity is shared across the host. IPv6 listeners, arbitrary outbound editors, automated certificate issuance, multi-profile feeds, account import and full protocol coverage are outside this release. WebSocket and gRPC are compatibility transports supported by this pinned engine. Verify import behavior in your specific client.
+Backups contain the PIN verifier, client secrets, state, settings and TLS private keys in recoverable form. Keep them root-owned, mode 0600, and encrypt off-host copies. Restore replaces the current data and saves a pre-restore backup. Keep the original Geo files and any Certbot account and renewal data separately. Avoid sharing logs or exported links publicly.
 
-Nodal rechecks a configuration revision on each change. It validates the generated configuration before restarting its own engine and attempts to restore the prior configuration on a failed launch. Restarting the engine interrupts existing connections. Changes that do not affect the generated configuration usually avoid a restart. Usage and expiry are sampled about every five seconds. Limits can overshoot, and abrupt process loss or restarts can lose in-flight counters. Use the readings for administration, never billing. If statistics fail, Nodal pauses the engine and attempts recovery. Host totals include virtual interfaces and may count traffic twice.
+## How the console works
 
-## Operations
+- The overview samples Linux counters every five seconds. History and activity are memory-only. The client online indicator means recent observed traffic within 60 seconds. Usage-based limits are enforced on polling boundaries.
+- Inbounds and clients support quotas, UTC reset schedules, expiry, start after first use, bulk creation, copying, cloning, import and export. Templates create fresh credentials. To preserve credentials use a full backup. Share links, QR codes and subscription URLs are bearer credentials.
+- The Xray page edits DNS, static hosts, routing order, outbounds and balancers. The built-in private destination block precedes user rules. Optional Geo matches require the corresponding dataset. The generated preview masks credentials. Applying a changed runtime configuration can disconnect active clients.
+- The panel and private endpoint share PIN rate limits and session expiry. Five failed attempts within five minutes temporarily prevent login. Sessions expire after 15 minutes. Refreshing the page requires a new unlock.
+- Runtime files live in `/opt/nodal`. The service runs as `nodal`. Settings and certificates live under `/etc/nodal`, persistent client state under `/var/lib/nodal` and generated process configuration under `/run/nodal`.
 
-| Resource | Location |
-| --- | --- |
-| Installed application and engine | `/opt/nodal` |
-| Configuration, PIN verifier and certificate copies | `/etc/nodal` |
-| Persistent configuration, credentials, subscription tokens and counters | `/var/lib/nodal/state.json` |
-| Generated private runtime configuration | `/run/nodal/runtime.json` |
-| Admin and statistics sockets | `127.0.0.1:8765` and `127.0.0.1:18765` |
+## Validation and scope
 
-Client secrets and TLS keys are stored on disk. Use restricted permissions, encrypted storage and protected backups. Stop the service before copying the state and configuration directories for a consistent backup. Preserve ownership and permissions on restore. Journal logs may include connection metadata, particularly at debug level. Never publish them unredacted.
+Use `python3 -B -m unittest discover -s tests -v` for unit tests and `python3 -B tests/integration.py` for the HTTP and Node harness. Set `NODAL_CHROME=1` for browser navigation and layout checks. On Linux AMD64, run `python3 -Bu tests/real_core.py ./dist/xray-amd64` for loopback transport tests with disposable keys. The system-level acceptance script is restricted to empty GitHub-hosted VMs because it modifies system services, test DNS entries and the runner's trust store.
 
-```sh
-sudo systemctl status nodal.service
-sudo systemctl show nodal.service -p MemoryCurrent -p CPUUsageNSec
-sudo journalctl -u nodal.service -n 40 --no-pager
-sudo ss -ltnp
-```
-
-To reset the PIN from an authorized root session, run both commands.
-
-```sh
-sudo env -u CREDENTIALS_DIRECTORY /usr/bin/python3 -EsB /opt/nodal/server.py set-pin
-sudo systemctl restart nodal.service
-```
-
-To stop serving all Nodal traffic while preserving files and configuration, run `sudo systemctl disable --now nodal.service`.
-
-## Validation
-
-The following checks use local fixtures. Node 18+ is needed only for the JavaScript harness. Run as an ordinary user. For the last test select the matching executable on Linux. No production database, credentials or public services are used.
-
-```sh
-bash -n install.sh
-bash -n configure-tls.sh
-python3 -B -m unittest discover -s tests -v
-python3 -B tests/integration.py
-python3 -B tests/real_core.py ./dist/xray-amd64
-```
-
-The engine test creates disposable certificates, starts two loopback processes and uses a test-only route to a local echo socket. It checks authenticated bidirectional traffic and counters for nine protocol and transport combinations, configuration rollback, expiry, QR generation and HTTPS subscription revocation. The console harness uses a simulated DOM. Before production use, verify systemd startup, reboot, the actual DNS and certificate chain, firewall exposure, client import and traffic on a disposable Ubuntu host. The development tests ran on macOS with the corresponding native engine. The included Linux executables were hash-checked, not run on Ubuntu.
+This build is independent and uses its own API and file formats. It cannot import another panel's database directly. It does not implement kernel tunnel management, WireGuard peer provisioning, REALITY profiles, directory synchronization, Telegram automation or host firewall management. Public DNS, certificate issuance, provider firewalls and client app compatibility require environment-specific verification.
 
 ## Components
 
@@ -131,4 +94,4 @@ The engine test creates disposable certificates, starts two loopback processes a
 
 ## Rebuild the installer
 
-In a full Git checkout, run `python3 tools/build_installer.py /tmp/nodal-install.sh`, then `bash /tmp/nodal-install.sh --verify-only`. The builder packages an explicit list of runtime files from the pinned release commit and excludes local changes, credentials, history and tests.
+From a full Git checkout run `python3 tools/build_installer.py /tmp/nodal-install.sh`. The builder uses an explicit runtime file list from the current committed Git tree and excludes working changes, credentials, history and tests.

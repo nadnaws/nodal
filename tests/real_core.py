@@ -100,9 +100,11 @@ def test(folder,core):
         assert status==200 and base64.b64decode(data).decode()==change('share',id=rid,client=uid)['link']
         status,payload=fetch(path+'/xray')
         assert status==200 and json.loads(payload)==json.loads(change('share',id=rid,client=uid,format='xray')['link'])
+        status,payload=fetch(path+'/clash')
+        assert status==200 and payload.decode()==change('share',id=rid,client=uid,format='clash')['link']
         assert fetch('/api/status')[0]==404
         change('rotate',id=rid,client=uid)
-        assert fetch(path)[0]==404 and fetch(path+'/xray')[0]==404
+        assert all(fetch(path+suffix)[0]==404 for suffix in ('','/xray','/clash'))
         feed.shutdown()
     print('PASS: HTTPS feed, independent routing, credential rotation and revocation')
     schemes=dict(shadowsocks='ss',http='https',mixed='https',hysteria='hysteria2')
