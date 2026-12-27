@@ -184,14 +184,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.allowed() or self.headers.get_content_type()!='application/json':
             return self.send(403)
-        if self.path=='/api/lock':
-            if self.server.auth.check(self.token(),logout=True):
-                self.server.activity.record('lock')
-            return self.send(200)
         manage=self.path=='/api/manage'
         if manage and not self.server.auth.check(self.token()):
             return self.send(401)
-        if not manage and self.path!='/api/unlock':
+        if not manage and self.path not in ('/api/unlock','/api/lock'):
             return self.send(404)
         try:
             size=int(self.headers.get('Content-Length','0'))
@@ -202,6 +198,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(400)
         except (ValueError,OSError,RecursionError):
             return self.send(400)
+        if self.path=='/api/lock':
+            if self.server.auth.check(self.token(),logout=True):
+                self.server.activity.record('lock')
+            return self.send(200)
         if manage:
             action=body.get('action')
             if not isinstance(action,str) or not re.fullmatch('[a-z-]{1,40}',action):
@@ -250,12 +250,12 @@ class Subscription(BaseHTTPRequestHandler):
     def log_message(self,*args):
         pass
     def do_GET(self):
-        match=re.fullmatch(r'/s/([a-zA-Z0-9_-]{43})(/xray)?',self.path)
-        as_json=match and match[2]
+        match=re.fullmatch(r'/s/([a-zA-Z0-9_-]{43})(/xray|/clash)?',self.path)
+        fmt=match[2][1:] if match and match[2] else 'uri'
         payload=usage=None
         if match:
             with self.server.store.lock:
-                payload=self.server.store.subscription(match[1],'xray' if as_json else 'uri')
+                payload=self.server.store.subscription(match[1],fmt)
                 if payload:
                     usage=self.server.store.subscription_info(match[1])
         self.send_response(200 if payload else 404)
@@ -264,7 +264,7 @@ class Subscription(BaseHTTPRequestHandler):
         self.send_header('Referrer-Policy','no-referrer')
         if usage:
             self.send_header('Subscription-Userinfo',usage)
-        self.send_header('Content-Type','application/json' if as_json else 'text/plain; charset=utf-8')
+        self.send_header('Content-Type',{'xray':'application/json','clash':'application/yaml; charset=utf-8'}.get(fmt,'text/plain; charset=utf-8'))
         self.send_header('Content-Length',str(len(payload or b'')))
         self.end_headers()
         if payload:

@@ -106,10 +106,12 @@ def configure(result,state):
                 'A rule needs a match and exactly one valid destination.')
         if 'domain' in rule:
             for name in array(rule['domain'],256,1):
-                check_domain(name,True)
+                if not (isinstance(name,str) and re.fullmatch(r'geosite:[a-zA-Z0-9_@.-]{1,96}',name)):
+                    check_domain(name,True)
         if 'ip' in rule:
             for ip in array(rule['ip'],256,1):
-                address(ip,network=True)
+                if not (isinstance(ip,str) and re.fullmatch(r'geoip:[a-zA-Z0-9_-]{1,64}',ip)):
+                    address(ip,network=True)
         if 'inboundTag' in rule:
             require(all(isinstance(i,str) and i in inbound_ids for i in array(rule['inboundTag'],128,1)),
                     'A routing rule refers to a missing inbound. Update the rule first.')

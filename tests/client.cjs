@@ -12,7 +12,7 @@ async function request(path,options){
  requests.push(path);
  return fetch(base+path,options);
 }
-const ctx=vm.createContext({document,window,localStorage:{getItem(){},setItem(){}},console,fetch:request,AbortController,setTimeout,clearTimeout,setInterval,clearInterval});
+const ctx=vm.createContext({document,window,localStorage:{getItem(){},setItem(){}},console,fetch:request,URLSearchParams,AbortController,setTimeout,clearTimeout,setInterval,clearInterval});
 const run=s=>vm.runInContext(s,ctx);
 async function test(){
  const html=await (await fetch(base+'/')).text();
@@ -38,6 +38,21 @@ async function test(){
  assert(run('processesView()').includes('Running'));
  assert(run('settingsView()').includes('Lock now'));
  assert(run('inboundView()').includes('New inbound'));
+ assert(run('settingsView()').includes('HTTPS panel'));
+ assert(run('processesView()').includes('Routing and DNS'));
+ assert(run('overview()').includes('5 hours'));
+ assert(run('inboundFields({})').includes('Hysteria 2'));
+ assert(run('inboundFields({})').includes('XHTTP'));
+ assert.deepEqual(Array.from(run("Object.keys(networksFor('mixed'))")),['tcp']);
+ assert.deepEqual(Array.from(run("Object.keys(networksFor('hysteria'))")),['hysteria']);
+ assert.equal(run("recordPayload(new URLSearchParams('protocol=hysteria&network=hysteria&udpIdleTimeout=120'),null,null,false).tlsMin"),'1.3');
+ assert.equal(run("accessPayload(new URLSearchParams('validity=days&startDays=5&expiry=invalid'),true).expiry"),0);
+ assert.equal(run("accessPayload(new URLSearchParams('validity=days&startDays=5&expiry=invalid'),true).startDays"),5);
+ run("act('host')");
+ assert(nodes['#layer'].innerHTML.includes('TCP sockets'));
+ run("act('guide:panel')");
+ assert(nodes['#layer'].innerHTML.includes('sudo nodal panel DOMAIN'));
+ run("act('close')");
  const rid=run('inventory.items[0].id');
  run("act('edit:row:"+rid+"')");
  assert(nodes['#layer'].innerHTML.includes('Add client'));
@@ -55,16 +70,61 @@ async function test(){
  assert(nodes['#layer'].innerHTML.includes('Scan to import'));
  run("act('close')");
  assert(!nodes['#layer'].innerHTML.includes('vless://'));
+ await run("editAction('edit:profile-json:"+rid+":"+uid+"')");
+ assert(nodes['#layer'].innerHTML.includes('nodal-client.json'));
+ await run("act('edit:subscription-json:"+rid+":"+uid+"')");
+ assert(nodes['#layer'].innerHTML.includes('/xray'));
+ run("act('close')");
+ await run("manage({action:'export-inbound',id:inventory.items[0].id,confirmed:true,revision:inventory.revision})");
+ assert(nodes['#layer'].innerHTML.includes('nodal-inbound.json'));
+ assert(!nodes['#layer'].innerHTML.includes('secret'));
+ run("act('close')");
+ await run("manage({action:'export-links',confirmed:true,revision:inventory.revision})");
+ assert(nodes['#layer'].innerHTML.includes('vless://'));
+ await run("act('config')");
+ assert(nodes['#layer'].innerHTML.includes('[redacted]'));
+ assert(!nodes['#layer'].innerHTML.includes('vless://'));
+ await run("act('events')");
+ assert(nodes['#layer'].innerHTML.includes('Activity log'));
+ assert(nodes['#layer'].innerHTML.includes('new client'));
+ run("act('close')");
+ const before=requests.length;
+ run(`stageRoutes({
+  dns:['1.1.1.1'],hosts:parseHosts('example.org 192.0.2.1'),
+  outbounds:[routeRecord('outbounds',new URLSearchParams('protocol=freedom&tag=secondary&strategy=UseIPv4'))],
+  balancers:[routeRecord('balancers',new URLSearchParams('tag=pool&selector=internet&selector=secondary&strategy=random'))],
+  rules:[
+   routeRecord('rules',new URLSearchParams('target=outboundTag:deny&domain=domain:example.com')),
+   routeRecord('rules',new URLSearchParams('target=balancerTag:pool&network=tcp&port=443'))
+  ]
+ },inventory.revision);routeAction('route:up:1')`);
+ assert.equal(requests.length,before);
+ assert.equal(run('routes().rules[0].balancerTag'),'pool');
+ assert(run('processesView()').includes('Unapplied changes'));
+ assert.throws(()=>run("parseHosts('malformed')"));
+ assert.throws(()=>run("validateRouteShape({})"));
+ await run("manage({action:'routing',routing:routes(),revision:routingDraft.revision,confirmed:true})");
+ assert.equal(run('routingDraft'),null);
+ assert.equal(run('inventory.routing.hosts["example.org"]'),'192.0.2.1');
+ assert.equal(run('inventory.routing.rules[0].balancerTag'),'pool');
+ await run("manage({action:'pause',confirmed:true,revision:inventory.revision})");
+ assert(run('processesView()').includes('Start Xray'));
+ await run("manage({action:'resume',confirmed:true,revision:inventory.revision})");
+ assert(run('processesView()').includes('Stop Xray'));
  run("act('theme-dark');act('theme-light');act('theme-oled')");
  assert.equal(document.documentElement.dataset.theme,'oled');
  run("act('cpu')");
  assert(nodes['#layer'].innerHTML.includes('CPU history'));
+ run("stageRoutes(routes(),inventory.revision)");
  run("act('lock')");
  assert(nodes['#consoleApp'].hidden);
  assert.equal(nodes['#screen'].innerHTML,'');
  assert.equal(run('token'),'');
  assert.equal(run('host'),null);
+ assert.equal(run('routingDraft'),null);
+ assert.equal(run('JSON.stringify(statusInfo)'),'{}');
+ assert.equal(nodes['#layer'].innerHTML,'');
  assert(requests.includes('/api/lock'));
- console.log('PASS: client with local HTTP server, real session, 4 pages, client creation, QR, charts, escaping, themes, lock');
+ console.log('PASS: authenticated client, server metrics, 4 pages, exports, QR, routes, redaction, activity, lifecycle, escaping, themes and lock');
 }
 test().catch(e=>{console.error(e);process.exit(1)});

@@ -58,9 +58,11 @@ install -m 0644 web/index.html web/app.js web/style.css /opt/nodal/web/
 install -m 0755 "dist/xray-$cpu" /opt/nodal/xray.next
 mv -f /opt/nodal/xray.next /opt/nodal/xray
 install -m 0644 dist/LICENSE-Xray /opt/nodal/LICENSE-Xray
+fresh_unit=0
+[[ -e /etc/systemd/system/nodal.service ]] || fresh_unit=1
 install -m 0644 systemd/nodal.service /etc/systemd/system/nodal.service
 systemctl daemon-reload
-if [[ ! -e /var/lib/nodal/state.json ]]; then systemctl enable nodal.service; fi
+if [[ $fresh_unit == 1 ]]; then systemctl enable nodal.service; fi
 systemctl restart nodal.service
 for n in {1..15}; do
   if systemctl is-active --quiet nodal.service && /usr/bin/python3 -IsB -c 'import http.client

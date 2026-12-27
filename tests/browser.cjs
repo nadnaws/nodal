@@ -5,10 +5,10 @@ const {tmpdir}=require('node:os');
 const {join}=require('node:path');
 const assert=require('node:assert/strict');
 const profile=mkdtempSync(join(tmpdir(),'nodal-chrome-'));
-const browser=spawn('google-chrome',['--headless','--remote-debugging-pipe','--no-first-run',
+const browser=spawn('google-chrome',['--headless',...(process.env.GITHUB_ACTIONS==='true'?['--no-sandbox']:[]),'--remote-debugging-pipe','--no-first-run',
  '--disable-background-networking','--disable-default-apps','--disable-extensions',
  '--disable-dev-shm-usage','--user-data-dir='+profile,'about:blank'],
- {stdio:['ignore','ignore','ignore','pipe','pipe']});
+ {stdio:['ignore','ignore','inherit','pipe','pipe']});
 let serial=0,buffer='',sessionId;
 const pending=new Map(),errors=[];
 browser.stdio[4].setEncoding('utf8');
@@ -52,7 +52,7 @@ async function main(){
  await command('Page.navigate',{url:process.argv[2]});
  await until("typeof document.querySelector('#authForm')?.onsubmit==='function'",'form');
  await page("document.querySelector('#authSecret').value="+JSON.stringify(process.argv[3])+";document.querySelector('#authForm').requestSubmit()");
- await until("!document.querySelector('#consoleApp').hidden && document.querySelector('#screen').innerText.length>40",'dashboard');
+ await until("!document.querySelector('#consoleApp').hidden && !document.querySelector('#consoleApp').inert && document.querySelector('#screen').innerText.length>40",'dashboard');
  for(const [width,height] of [[1440,960],[375,812]]){
   await command('Emulation.setDeviceMetricsOverride',{width,height,mobile:width<600,deviceScaleFactor:1});
   for(const tab of ['inbounds','xray','settings','overview']){
@@ -64,7 +64,7 @@ async function main(){
   }
  }
  await page("document.querySelector('[data-action=operations]').click()");
- await until("document.querySelector('[data-action=lock]')",'lock option');
+ await until("!!document.querySelector('[data-action=lock]')",'lock option');
  await page("document.querySelector('[data-action=lock]').click()");
  await until("document.querySelector('#consoleApp').hidden && !document.querySelector('#screen').innerHTML",'session cleanup');
  assert.deepEqual(errors,[]);

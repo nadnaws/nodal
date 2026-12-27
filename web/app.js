@@ -2,10 +2,12 @@
 const $=(sel,base=document)=>base.querySelector(sel), $$=(sel,base=document)=>Array.from(base.querySelectorAll(sel));
 const iconPaths={"nodal":"<path d=\"M4 18V8m0 5c0-6 10-6 10 0v5M17 18h4\"/>","overview":"<rect x=\"3\" y=\"3\" width=\"7\" height=\"8\" rx=\"1.5\"/><rect x=\"14\" y=\"3\" width=\"7\" height=\"5\" rx=\"1.5\"/><rect x=\"3\" y=\"15\" width=\"7\" height=\"6\" rx=\"1.5\"/><rect x=\"14\" y=\"12\" width=\"7\" height=\"9\" rx=\"1.5\"/>","inbounds":"<path d=\"M4 12h10m-4-4 4 4-4 4\"/><rect x=\"15\" y=\"4\" width=\"6\" height=\"16\" rx=\"2\"/>","settings":"<circle cx=\"12\" cy=\"12\" r=\"3\"/><path d=\"m12 2 1.2 3.1 3 .8 2.5-2 2 3.5-2.6 2 .2 3.2 2.6 2-2 3.5-3.1-1.2-2.5 1.8L12 22l-2-2.6-3-.9-2.6 1.3-2-3.5 2.4-2 .1-3.2-2.5-2 2-3.5 2.7 1.2 2.4-1.7L12 2Z\"/>","xray":"<path d=\"M5 6h14M5 12h14M5 18h14\"/><circle cx=\"9\" cy=\"6\" r=\"2\" fill=\"var(--sidebar)\"/><circle cx=\"15\" cy=\"12\" r=\"2\" fill=\"var(--sidebar)\"/><circle cx=\"9\" cy=\"18\" r=\"2\" fill=\"var(--sidebar)\"/>","logs":"<rect x=\"5\" y=\"3\" width=\"14\" height=\"18\" rx=\"2\"/><path d=\"M9 8h6m-6 4h6m-6 4h4\"/>","backup":"<path d=\"M5 7h14v12H5zM4 7V4h16v3M10 11h4\"/><path d=\"M12 11v4m-2-2 2 2 2-2\"/>","version":"<path d=\"M4 12a8 8 0 1 1 2.8 6.1M4 12V6m0 6h6\"/>","server":"<rect x=\"4\" y=\"4\" width=\"16\" height=\"7\" rx=\"2\"/><rect x=\"4\" y=\"13\" width=\"16\" height=\"7\" rx=\"2\"/><path d=\"M8 7.5h.1m-.1 9h.1m4-9h4m-4 9h4\"/>","sun":"<circle cx=\"12\" cy=\"12\" r=\"4\"/><path d=\"M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19\"/>","moon":"<path d=\"M21 13.7A8.8 8.8 0 0 1 10.3 3 9 9 0 1 0 21 13.7Z\"/>","cpu":"<rect x=\"6\" y=\"6\" width=\"12\" height=\"12\" rx=\"2\"/><path d=\"M9 2v4m6-4v4M9 18v4m6-4v4M2 9h4m-4 6h4m12-6h4m-4 6h4\"/>","memory":"<rect x=\"3\" y=\"7\" width=\"18\" height=\"10\" rx=\"2\"/><path d=\"M7 10v4m5-4v4m5-4v4M7 17v3m5-3v3m5-3v3\"/>","disk":"<rect x=\"4\" y=\"4\" width=\"16\" height=\"16\" rx=\"3\"/><circle cx=\"12\" cy=\"12\" r=\"4\"/><path d=\"m12 12 4-4\"/>","swap":"<path d=\"M5 8h14l-3-3m3 3-3 3M19 16H5l3 3m-3-3 3-3\"/>","config":"<path d=\"m9 5-5 7 5 7m6-14 5 7-5 7M14 4l-4 16\"/>","history":"<path d=\"M4 12a8 8 0 1 1 2.8 6.1M4 12V6m0 6h6M12 8v5l3 2\"/>","refresh":"<path d=\"M20 11a8 8 0 1 0-2.1 6M20 11V5m0 6h-6\"/>","plus":"<path d=\"M12 5v14M5 12h14\"/>","menu":"<path d=\"M4 6h16M4 12h16M4 18h16\"/>","more":"<circle cx=\"5\" cy=\"12\" r=\"1\"/><circle cx=\"12\" cy=\"12\" r=\"1\"/><circle cx=\"19\" cy=\"12\" r=\"1\"/>","chevron":"<path d=\"m9 18 6-6-6-6\"/>"};
 Object.assign(iconPaths,{lock:iconPaths.lock||'<rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',save:'<path d="M5 4h12l3 3v13H4V4z"/><path d="M8 4v6h8V4M8 20v-6h8v6"/>',stop:'<rect x="6" y="6" width="12" height="12" rx="2"/>',up:'<path d="m6 11 6-6 6 6M12 5v15"/>'});
+iconPaths.down='<path d="m6 13 6 6 6-6M12 19V5"/>';
+iconPaths.oled='<circle cx="12" cy="12" r="8"/><path d="M12 4v16a8 8 0 0 0 0-16Z" fill="currentColor"/>';
 const icon=(name)=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(iconPaths[name]||'')+'</svg>';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
-const btn=(label,action,cls='')=>`<button class="btn ${cls}" data-action="${action}">${label}</button>`;
+const btn=(label,action,cls='')=>`<button type="button" class="btn ${cls}" data-action="${esc(action)}">${label}</button>`;
 function pageHead(title,description,action=''){return `<div class="page-head"><div><h1>${title}</h1><p>${description}</p></div><div class="actions">${action}</div></div>`}
 function stat(label,val){return `<div class="stat-row"><span>${label}</span><strong>${val}</strong></div>`}
 
@@ -193,7 +195,7 @@ const duration=s=>s==null?'—':s>=86400?Math.floor(s/86400)+'d '+Math.floor(s%8
 const when=t=>new Date(t*1000).toLocaleTimeString();
 function chartData(kind){
  const points=host.history,latest=points.at(-1)[0];
- const rows=points.filter(p=>p[0]>=latest-parseInt(range,10)*60);
+ const rows=points.filter(p=>p[0]>=latest-parseInt(kind==='cpu'?cpuRange:range,10)*60);
  const first=rows.map(p=>kind==='cpu'?p[3]:p[1]),second=kind==='cpu'?null:rows.map(p=>p[2]);
  return {first,second,scale:kind==='cpu'?100:Math.max(4,Math.ceil(Math.max(...first,...second)/4)*4),
   unit:kind==='cpu'?'%':'KiB/s',duration:(latest-rows[0][0])/60};
@@ -202,85 +204,310 @@ function graph(kind='network'){
  if(!host||host.history.length<2||chartData(kind).first.length<2)return '<div class="chart-wait">Collecting the first two readings…</div>';
  return chart(kind);
 }
-function chartRange(){
- return '<div class="traffic-range" aria-label="History window" role="group">'+['5m','15m','60m'].map(x=>
-  '<button data-range="'+x+'" aria-pressed="'+(x===range)+'" class="'+(range===x?'active':'')+'">'+x+'</button>').join('')+'</div>';
+const windows={'2m':'2 min','5m':'5 min','15m':'15 min','30m':'30 min','60m':'1 hour','120m':'2 hours','180m':'3 hours','300m':'5 hours'};
+let cpuRange='5m';
+function chartRange(kind='network'){
+ return `<select class="history-picker" id="${kind}Range" aria-label="${kind==='cpu'?'CPU':'Network'} history window">${options(kind==='cpu'?cpuRange:range,windows)}</select>`;
+}
+function cpuDetails(){
+ dialog('CPU history',`<div class="native-detail">${chartRange('cpu')}<div id="cpuPlot">${graph('cpu')}</div>${hint('History starts with the first measurements after Nodal starts.')}</div>`,true);
+ initCharts(layer);
+}
+function shortcutStrip(){
+ return `<nav class="tool-strip" aria-label="Server tools">${[['Host details','host','server'],['Activity log','events','logs'],['View config','config','config'],['Server commands','guide','menu']]
+  .map(([title,action,glyph])=>`<button type="button" class="tool-item" data-action="${action}"><span class="tool-icon">${icon(glyph)}</span>${title}${icon('chevron')}</button>`).join('')}</nav>`;
 }
 function meter(label,key){
  const [used,total]=host[key],pct=total?Math.round(used*1000/total)/10:0;
  return vital(label,key,total?bytes(used):'Off',bytes(total)+' total',pct,total?pct+'% used':'');
 }
-let saving=false;
+
+let saving=false,statusInfo={},sheetCounter=0,routingDraft=null;
+let autoInbounds=0,lastPoll=0;
+const GiB=1073741824;
 const pageSize=()=>inventory.prefs?.pageSize||25;
-const field=(key,title,value='',type='text',extra='')=>`<label>${title}<input name="${key}" type="${type}" value="${esc(value)}" ${extra}></label>`;
-const check=(key,title,value=false)=>`<label class="native-check"><input type="checkbox" name="${key}" ${value?'checked':''}>${title}</label>`;
-const pick=(key,title,value,options)=>`<label>${title}<select name="${key}">${Object.entries(options).map(([k,t])=>`<option value="${k}" ${value===k?'selected':''}>${t}</option>`).join('')}</select></label>`;
+const field=(key,title,value='',type='text',extra='')=>`<label>${esc(title)}<input name="${esc(key)}" type="${type}" value="${esc(value)}" ${extra}></label>`;
+const check=(key,title,value=false,extra='')=>`<label class="native-check"><input type="checkbox" name="${esc(key)}" ${value?'checked':''} ${extra}>${esc(title)}</label>`;
+const options=(selected,entries)=>Object.entries(entries).map(([k,t])=>`<option value="${esc(k)}" ${String(selected)===k?'selected':''}>${esc(t)}</option>`).join('');
+const pick=(key,title,value,entries)=>`<label>${esc(title)}<select name="${esc(key)}">${options(value,entries)}</select></label>`;
+const area=(key,title,value='',extra='')=>`<label>${esc(title)}<textarea spellcheck="false" autocapitalize="off" name="${esc(key)}" ${extra}>${esc(value)}</textarea></label>`;
+const pair=(first,second)=>`<div class="native-pair">${first}${second}</div>`;
+const hint=text=>`<p class="hint">${esc(text)}</p>`;
 const codeFor=(action,row,user)=>['edit',action,row?.id,user?.id].join(':');
 const actionBtn=(title,key,row,user,cls='')=>btn(title,codeFor(key,row,user),cls);
 const usage=r=>bytes(r.up+r.down)+' / '+(r.limit?bytes(r.limit):'Unlimited');
-const whenEnds=r=>r.expiry?new Date(r.expiry).toLocaleDateString():'Never';
+const lifetime=r=>(r.totalUp??r.up)+(r.totalDown??r.down);
+const dateTime=ms=>ms?new Date(ms).toLocaleString():'—';
+const whenEnds=r=>r.expiry?new Date(r.expiry).toLocaleDateString():r.startDays?`${r.startDays}d from first use`:'Never';
+const isOnline=r=>inventory.running&&r.online&&r.status==='Active';
+const pretty=o=>JSON.stringify(o,null,2);
+const protocols={vless:'VLESS',vmess:'VMess',trojan:'Trojan',shadowsocks:'Shadowsocks',http:'HTTP',mixed:'Mixed',hysteria:'Hysteria 2'};
+const transports={tcp:'TCP',ws:'WebSocket',grpc:'gRPC',httpupgrade:'HTTPUpgrade',xhttp:'XHTTP',kcp:'mKCP'};
+const describe=r=>`${protocols[r.protocol]??r.protocol} · ${r.network==='hysteria'?'UDP':transports[r.network]??r.network}`;
+const intervalOptions={never:'Never',hourly:'Hourly',daily:'Daily',weekly:'Weekly',monthly:'Monthly'};
+function depleted(c){
+ return Boolean((c.expiry&&c.expiry<=Date.now())||(c.limit&&c.up+c.down>=c.limit));
+}
 function statusText(r){
- if(r.status!=='Active')return esc(r.status);
- if(!inventory.running)return 'Paused';
+ if(r.status!=='Active')return r.status;
+ if(!inventory.running)return inventory.paused?'Paused':'Stopped';
  const p=inventory.prefs;
  if(r.expiry&&p.expireDiff&&r.expiry-Date.now()<86400000*p.expireDiff)return 'Expiring soon';
- if(r.limit&&p.trafficDiff&&r.limit-r.up-r.down<1073741824*p.trafficDiff)return 'Low quota';
+ if(r.limit&&p.trafficDiff&&r.limit-r.up-r.down<GiB*p.trafficDiff)return 'Low quota';
  return 'Active';
 }
+function statusBadge(r){
+ const state=statusText(r),style=state==='Active'?'ok':state==='Low quota'||state==='Expiring soon'?'warn':'';
+ return `<span class="state-label ${style}">${esc(state)}</span>`;
+}
 function closeSheet(){
+ sheetCounter++;
  if(layer.open)layer.close();
  layer.innerHTML='';
 }
-function editor(title,body,submit,build,warning='Changes can reconnect active clients.'){
- const revision=inventory.revision;
- dialog(esc(title),`<form id="record" class="native-form" autocomplete="off">${body}
- <label class="native-check confirm"><input type="checkbox" name="confirmed" required>${esc(warning)}</label>
- <p id="editError" role="alert" hidden></p><button class="btn primary" type="submit">${submit}</button></form>`);
+function dialog(title,body,wide=false){
+ sheetCounter++;
+ layer.classList.toggle('wide',wide);
+ layer.innerHTML=`<div class="card-head"><h2 id="dialog-title">${esc(title)}</h2><button type="button" class="btn icon-btn" data-action="close" aria-label="Close">×</button></div>${body}`;
+ layer.setAttribute('aria-labelledby','dialog-title');
+ if(!layer.open)layer.showModal();
+ layer.scrollTop=0;
+}
+function formError(form,message){
+ const alert=$('#editError',form);
+ alert.hidden=false;
+ alert.textContent=message;
+ form.querySelector('button[type=submit]').disabled=false;
+}
+function editForm(title,body,submit,onSubmit,warning='',wide=false){
+ dialog(title,`<form id="record" class="native-form" autocomplete="off">${body}
+ ${warning?`<label class="native-check confirm"><input type="checkbox" name="confirmed" required>${esc(warning)}</label>`:''}
+ <p id="editError" role="alert" hidden></p><button class="btn primary" type="submit">${esc(submit)}</button></form>`,wide);
  const form=$('#record');
  form.onsubmit=async e=>{
   e.preventDefault();
   if(saving||!token)return;
-  const payload=build(new FormData(form));
-  await manage({...payload,confirmed:true,revision},form);
+  try{await onSubmit(new FormData(form),form)}
+  catch(err){if(form.isConnected)formError(form,err.message||'Check these values and try again.')}
  };
  return form;
+}
+function editor(title,body,submit,build,warning='Apply changes. Active connections may be interrupted.',revision=inventory.revision){
+ return editForm(title,body,submit,(data,form)=>manage({...build(data),confirmed:true,revision},form),warning);
 }
 function localDate(ms){
  if(!ms)return '';
  const date=new Date(ms);
- return new Date(ms-date.getTimezoneOffset()*60000).toISOString().slice(0,16);
+ return new Date(ms-date.getTimezoneOffset()*60000).toISOString().slice(0,19);
+}
+function jsonObject(text){
+ let value;
+ try{value=JSON.parse(text)}catch{throw new Error('Enter valid JSON. Check commas and quotation marks.')}
+ if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('Enter a JSON object.');
+ return value;
+}
+function download(name,value){
+ const link=document.createElement('a');
+ const url=URL.createObjectURL(new Blob([value],{type:name.endsWith('.json')?'application/json':'text/plain'}));
+ link.download=name;link.href=url;
+ document.body.appendChild(link);link.click();link.remove();
+ setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+function copyAndDownload(name,buttonText='Copy'){
+ return `<div class="actions"><button type="button" id="copyLink" class="btn primary">${buttonText}</button>
+ <button type="button" class="btn" id="downloadFile" data-filename="${name}">Download</button>${btn('Done','close')}</div>`;
+}
+function wireCopy(){
+ const copy=$('#copyLink'),save=$('#downloadFile');
+ if(copy)copy.onclick=async()=>{
+  const input=$('#shareValue');
+  try{await navigator.clipboard.writeText(input.value);copy.textContent='Copied'}
+  catch{input?.select();copy.textContent='Select and copy'}
+ };
+ if(save)save.onclick=()=>download(save.dataset.filename,$('#shareValue').value);
+}
+function textSheet(title,text,description,name){
+ dialog(title,`<div class="native-detail share-sheet">${hint(description)}
+ <textarea class="code-view" id="shareValue" aria-label="${esc(title)}" readonly spellcheck="false">${esc(text)}</textarea>${copyAndDownload(name)}</div>`,true);
+ wireCopy();
+}
+function showShare(data,subscription,format){
+ const json=!subscription&&format==='xray';
+ if(!data.qr?.length)return textSheet('Client configuration',data.link,'Keep this private. Anyone with the file can use this client.','nodal-client.json');
+ const side=data.qr.length+8;
+ const path=data.qr.map((line,y)=>Array.from(line,(v,x)=>v==='1'?`M${x+4} ${y+4}h1v1h-1z`:'').join('')).join('');
+ dialog(subscription?'Subscription':json?'Xray client JSON':'Client profile',`<div class="native-detail share-sheet">
+ <svg role="img" aria-label="Scan to import" viewBox="0 0 ${side} ${side}" shape-rendering="crispEdges"><path fill="#000" d="${path}"/></svg>
+ <p>Keep this private. Anyone with this profile can use the client.</p>
+ <textarea id="shareValue" aria-label="Private profile" spellcheck="false" readonly>${esc(data.link)}</textarea>
+ ${json?copyAndDownload('nodal-client.json','Copy JSON'):copyAndDownload('nodal-link.txt','Copy link')}</div>`);
+ wireCopy();
+}
+
+function accessFields(t,asClient){
+ return (asClient?field('comment','Comment',t.comment,'text','maxlength="256"'):'')+
+  pair(field('limit','Quota in GiB · 0 for unlimited',(t.limit||0)/GiB,'number','min="0" step="any" required'),
+   pick('resetInterval','Reset counters · UTC',t.resetInterval||'never',intervalOptions))+
+  (asClient?pick('validity','Access period',t.startDays?'days':'fixed',{fixed:'Fixed expiry or unlimited',days:'Days from first use'}):'')+
+  `<div id="fixedExpiry">${field('expiry','Expires at · local time, optional',localDate(t.expiry),'datetime-local','step="1"')}</div>`+
+  (asClient?`<div id="relativeExpiry">${field('startDays','Days from first use',t.startDays||30,'number','min="1" max="36500" required')}
+    ${hint(t.firstUsed?'First used '+dateTime(t.firstUsed)+'. The countdown keeps its original start.':'The first recorded traffic starts the countdown.')}</div>`:'')+
+  check('enabled','Enabled',t.enabled??true);
+}
+function wireValidity(form){
+ const validity=form.elements.validity;
+ if(!validity)return;
+ const update=()=>{
+  const relative=validity.value==='days';
+  $('#relativeExpiry').hidden=form.elements.startDays.disabled=!relative;
+  $('#fixedExpiry').hidden=form.elements.expiry.disabled=relative;
+ };
+ validity.onchange=update;
+ update();
+}
+function accessPayload(data,asClient){
+ const relative=asClient&&data.get('validity')==='days';
+ const result={enabled:data.has('enabled'),limit:Math.round(Number(data.get('limit'))*GiB),
+  expiry:relative||!data.get('expiry')?0:new Date(data.get('expiry')).getTime(),resetInterval:data.get('resetInterval')};
+ if(asClient)Object.assign(result,{comment:data.get('comment')||'',startDays:relative?Number(data.get('startDays')):0});
+ return result;
+}
+function networksFor(protocol){
+ if(protocol==='hysteria')return {hysteria:'Hysteria · UDP'};
+ if(['http','mixed'].includes(protocol))return {tcp:'TCP'};
+ return transports;
+}
+function nextFreePort(start=8443){
+ const reserved=new Set([8765,18765,inventory.subscriptionPort,Number(statusInfo.panel?.split(':').at(-1)),...inventory.items.map(i=>i.port)]);
+ let port=start;
+ while(reserved.has(port)||port>65535)port=port>=65535?1024:port+1;
+ return port;
+}
+function inboundFields(t){
+ return pair(pick('protocol','Protocol',t.protocol||'vless',protocols),field('port','Port',t.port||nextFreePort(),'number','min="1024" max="65535" required'))+
+  pair(pick('network','Transport',t.network||'tcp',networksFor(t.protocol)),pick('tlsMin','Minimum TLS',t.tlsMin||'1.2',{'1.2':'TLS 1.2','1.3':'TLS 1.3'}))+
+  '<div id="networkOptions"></div>'+
+  `<details class="fold"><summary>Listener and TLS</summary><div>${field('listen','Listen on IPv4',t.listen,'text','placeholder="Use host policy"')}
+  ${hint(`Host default is ${inventory.listen}. ${inventory.listen==='127.0.0.1'?'Only loopback addresses are available.':''}`)}
+  ${check('rejectUnknownSni','Reject unknown SNI',t.rejectUnknownSni)}${check('sniff','Inspect HTTP and TLS for routing',t.sniff)}</div></details>`;
+}
+function wireTransport(form,t){
+ const {protocol,network,tlsMin}=form.elements;
+ protocol.disabled=Boolean(t.clients?.length);
+ const update=()=>{
+  const net=network.value,proto=protocol.value;
+  let fields='';
+  if(proto==='vless'&&net==='tcp')fields=check('vision','XTLS Vision',t.vision);
+  if(['ws','xhttp','httpupgrade','grpc'].includes(net)){
+   const grpc=net==='grpc';
+   fields=field('path',grpc?'gRPC service':transports[net]+' path',net===t.network?t.path:(grpc?'connect':'/connect'),'text',grpc?'maxlength="64" required':'maxlength="96" required');
+   if(['ws','grpc'].includes(net))fields+=hint('Compatibility transport. Confirm support in your client before switching.');
+  }
+  if(proto==='shadowsocks')fields+=pick('method','Encryption',t.method||'aes-256-gcm',{'aes-256-gcm':'AES-256-GCM','aes-128-gcm':'AES-128-GCM','chacha20-ietf-poly1305':'ChaCha20-IETF-Poly1305'});
+  if(proto==='hysteria')fields+=field('udpIdleTimeout','UDP idle timeout in seconds',t.udpIdleTimeout||60,'number','min="2" max="600" required');
+  if(proto==='mixed')fields+=hint('Accepts SOCKS5 and HTTP with authentication over TLS.');
+  if(net==='kcp'||proto==='hysteria')fields+=hint('Allow the selected UDP port to accept remote traffic.');
+  tlsMin.disabled=proto==='hysteria';
+  if(tlsMin.disabled)tlsMin.value='1.3';
+  $('#networkOptions').innerHTML=fields;
+ };
+ protocol.onchange=()=>{
+  network.innerHTML=options(network.value,networksFor(protocol.value));
+  update();
+ };
+ network.onchange=update;
+ update();
+}
+function recordPayload(data,row,user,asClient){
+ const existing=asClient?user:row;
+ const result={...accessPayload(data,asClient),action:(existing?'':'new-')+(asClient?'client':'inbound'),id:row?.id,client:user?.id,name:data.get('name')};
+ if(!asClient){
+  const protocol=data.get('protocol')||row?.protocol;
+  Object.assign(result,{protocol,network:data.get('network'),port:Number(data.get('port')),path:data.get('path')||'',
+   sniff:data.has('sniff'),vision:data.has('vision'),listen:data.get('listen')?.trim()||'',rejectUnknownSni:data.has('rejectUnknownSni'),
+   tlsMin:protocol==='hysteria'?'1.3':data.get('tlsMin')});
+  if(protocol==='shadowsocks')result.method=data.get('method');
+  if(protocol==='hysteria')result.udpIdleTimeout=Number(data.get('udpIdleTimeout'));
+ }
+ return result;
 }
 function recordForm(row,user,asClient){
- const target=(asClient?user:row)||{};
- const existing=!!target.id;
- const type=asClient?'client':'inbound';
- const action=(existing?'':'new-')+type;
- const fields=field('name',asClient?'Client name':'Inbound name',target.name,'text','required maxlength="64"')+
- (asClient?'':`<div class="native-pair">${pick('protocol','Protocol',target.protocol||'vless',{vless:'VLESS',vmess:'VMess',trojan:'Trojan'})}
- ${field('port','Port',target.port||8443,'number','min="1024" max="65535" required')}</div>
- <div class="native-pair">${pick('network','Transport',target.network||'tcp',{tcp:'TCP',ws:'WebSocket',grpc:'gRPC'})}
- <label>Security<input disabled value="TLS"></label></div>
- <div id="networkOptions"></div>${check('sniff','Inspect HTTP and TLS for routing',target.sniff)}`)+
- field('limit','Traffic limit in GiB · 0 for unlimited',(target.limit||0)/1073741824,'number','min="0" step="any" required')+
- field('expiry','Expires at · local time, optional',localDate(target.expiry),'datetime-local')+
- '<div class="native-pair">'+check('enabled','Enabled',target.enabled??true)+(existing?check('reset','Reset counters'):'')+'</div>';
- const form=editor((existing?'Edit ':'New ')+type,fields,existing?'Save changes':'Create '+type,data=>{
-  const result={action,id:row?.id,client:user?.id,name:data.get('name'),enabled:data.has('enabled'),reset:data.has('reset'),
-   limit:Math.round(Number(data.get('limit'))*1073741824),expiry:data.get('expiry')?new Date(data.get('expiry')).getTime():0};
-  if(!asClient)Object.assign(result,{protocol:data.get('protocol')||row?.protocol,network:data.get('network'),
-   port:Number(data.get('port')),path:data.get('path')||'',sniff:data.has('sniff'),vision:data.has('vision')});
-  return result;
- },asClient&&!existing?'Create credentials and apply this client to the inbound.':'Apply changes. Active connections may be interrupted.');
- if(asClient)return;
- const network=form.elements.network,protocol=form.elements.protocol;
- protocol.disabled=!!row?.clients.length;
- function options(){
-  const net=network.value;
-  $('#networkOptions').innerHTML=net==='tcp'?(protocol.value==='vless'?check('vision','XTLS Vision',target.vision):''):
-    field('path',net==='ws'?'WebSocket path':'gRPC service',net===target.network?target.path:(net==='ws'?'/connect':'connect'),'text','required');
+ const t=(asClient?user:row)||{},type=asClient?'client':'inbound';
+ const fields=field('name',asClient?'Client name':'Inbound name',t.name,'text','required maxlength="64"')+
+  (asClient?'':inboundFields(t))+accessFields(t,asClient);
+ const form=editor((t.id?'Edit ':'New ')+type,fields,t.id?'Save changes':'Create '+type,
+   data=>recordPayload(data,row,user,asClient),
+   asClient&&!t.id?'Create credentials and apply this client to the inbound.':'Apply changes. Active connections may be interrupted.');
+ if(asClient)wireValidity(form);else wireTransport(form,t);
+}
+function bulkForm(row){
+ const remaining=500-row.clients.length;
+ const fields=pair(field('count','Number of clients',Math.min(5,remaining),'number',`min="1" max="${remaining}" required`),
+  pick('naming','Naming method','number',{random:'Random','prefix-random':'Prefix + random','prefix-random-number':'Prefix + random + number','prefix-random-number-postfix':'Prefix + random + number + suffix',number:'Prefix + number + suffix'}))+
+  `<div class="naming-fields">${field('prefix','Prefix','client-','text','maxlength="32"')}${field('start','First number',1,'number','min="0" max="999999" required')}${field('postfix','Suffix','','text','maxlength="32"')}</div>
+  <p id="nameExample" class="hint"></p>`+accessFields({},true);
+ const form=editor('Add clients to '+row.name,fields,'Create clients',data=>({
+  action:'bulk-clients',id:row.id,count:Number(data.get('count')),naming:data.get('naming'),
+  prefix:data.get('prefix')||'',postfix:data.get('postfix')||'',start:Number(data.get('start')||1),...accessPayload(data,true)
+ }),'Create separate credentials and apply these clients together.');
+ wireValidity(form);
+ const {naming,start,prefix,postfix}=form.elements;
+ function preview(){
+  const method=naming.value;
+  for(const [input,shown] of [[start,method.includes('number')],[prefix,method!=='random'],[postfix,method==='number'||method.endsWith('postfix')]]){
+   input.disabled=input.parentElement.hidden=!shown;
+  }
+  const parts=[!prefix.disabled&&prefix.value,method.includes('random')&&'a1b2c3d4',!start.disabled&&start.value,!postfix.disabled&&postfix.value];
+  $('#nameExample').textContent='Example name · '+parts.filter(Boolean).join('');
  }
- network.onchange=protocol.onchange=options;
- options();
+ for(const control of [naming,start,prefix,postfix])control.oninput=preview;
+ preview();
+}
+function copyForm(row){
+ const sources=inventory.items.filter(r=>r.id!==row.id&&r.clients.length);
+ if(!sources.length)return dialog('Copy clients',hint('First add clients to another inbound.'));
+ const fields=pick('source','Copy from',sources[0].id,Object.fromEntries(sources.map(s=>[s.id,s.name])))+
+  '<div class="actions"><button type="button" class="btn small" id="selectAll">Select all</button><span class="muted" id="selection" role="status"></span></div>'+
+  '<div id="clientSelection" class="checklist"></div>';
+ const form=editor('Copy clients to '+row.name,fields,'Copy selected',data=>{
+  const clients=data.getAll('clients');
+  if(!clients.length)throw new Error('Choose at least one client.');
+  return {action:'copy-clients',id:row.id,source:data.get('source'),clients};
+ },'Copy access settings with fresh credentials and empty counters. Duplicate names cancel the whole copy.');
+ const source=form.elements.source,selection=$('#clientSelection'),all=$('#selectAll');
+ function summarize(){
+  const count=$$('input:checked',selection).length;
+  $('#selection').textContent=`${count} selected · ${500-row.clients.length} slots left`;
+  all.textContent=count===$$('input',selection).length?'Clear all':'Select all';
+ }
+ function update(){
+  selection.innerHTML=sources.find(s=>s.id===source.value).clients.map(c=>check('clients',c.name,false,`value="${esc(c.id)}"`)).join('');
+  summarize();
+ }
+ source.onchange=update;selection.onchange=summarize;
+ all.onclick=()=>{for(const c of $$('input',selection))c.checked=all.textContent==='Select all';summarize()};
+ update();
+}
+function cloneForm(row){
+ editor('Clone '+row.name,field('name','New inbound name',row.name.slice(0,59)+' copy','text','maxlength="64" required')+
+  field('port','New port',nextFreePort(row.port+1),'number','min="1024" max="65535" required')+check('withClients','Copy clients with new credentials'),
+  'Clone inbound',data=>({action:'clone-inbound',id:row.id,name:data.get('name'),port:Number(data.get('port')),withClients:data.has('withClients')}),
+  'Apply the copied access settings on a separate port with empty counters.');
+}
+function importForm(){
+ const form=editor('Import inbound',hint('Paste a Nodal inbound export or choose its JSON file. Review the name, port and enabled clients before importing.')+
+  '<input type="file" name="file" aria-label="Choose inbound export" accept=".json,application/json">'+area('inbound','Inbound JSON','','rows="10" class="code-view" required'),
+  'Import inbound',data=>({action:'import-inbound',inbound:jsonObject(data.get('inbound'))}),
+  'Apply the imported settings. Enabled clients get fresh credentials and start with empty counters.');
+ const file=form.elements.file;
+ file.onchange=async()=>{
+  const f=file.files[0];if(!f)return;
+  try{
+   if(f.size>2*1024*1024)throw new Error('Choose a JSON file under 2 MiB.');
+   const text=await f.text();
+   if(form.isConnected){form.elements.inbound.value=text;$('#editError',form).hidden=true}
+  }catch(e){if(form.isConnected)formError(form,e.message||'Could not read the file.')}
+ };
 }
 function preferences(xray){
  const p=inventory.prefs;
@@ -295,62 +522,85 @@ function preferences(xray){
   return obj;
  },xray?'Apply and restart Xray if needed.':'Save these settings for this console.');
 }
+
+function stamp(t){
+ return `<details class="fold"><summary>Activity and history</summary><div class="stat-list">
+ ${stat('Upload',bytes(t.up))}${stat('Download',bytes(t.down))}${stat('All-time usage',bytes(lifetime(t)))}
+ ${stat('Last traffic',dateTime(t.lastOnline))}${stat('First use',dateTime(t.firstUsed))}
+ ${stat('Next counter reset',t.nextReset?dateTime(t.nextReset):'Never')}
+ ${stat('Created',dateTime(t.createdAt))}${stat('Updated',dateTime(t.updatedAt))}${stat('Record ID',esc(t.id))}</div></details>`;
+}
+function clientRows(r,q=''){
+ const term=q.toLowerCase().trim();
+ const rows=r.clients.filter(c=>[c.name,c.comment].join(' ').toLowerCase().includes(term));
+ return rows.map(c=>`<button type="button" class="row-btn" data-action="${esc(codeFor('details',r,c))}">
+ <span>${esc(c.name)}<small>${esc(statusText(c))} · ${usage(c)} · ${esc(whenEnds(c))}</small></span>
+ ${isOnline(c)?'<span class="online">Online</span>':''}${icon('chevron')}</button>`).join('')||
+ hint(r.clients.length?'No matching clients.':'Add a client to start listening on this port.');
+}
 function inboundDetails(r){
- dialog(esc(r.name),`<div class="native-detail">
- <p>${r.protocol.toUpperCase()} · ${r.network.toUpperCase()} · TLS · ${r.port}</p>
- <div class="actions">${actionBtn('Add client','add',r,null,'primary')}${actionBtn('Edit inbound','inbound',r)}
- ${r.clients.length?'':actionBtn('Delete','delete-inbound',r,null,'danger')}</div>
- <h3>Clients · ${r.clients.length}</h3>
- ${r.clients.map(c=>`<button class="row-btn" data-action="${codeFor('details',r,c)}"><span>${esc(c.name)}
- <small>${statusText(c)} · ${usage(c)}</small></span>${icon('chevron')}</button>`).join('')||'<p>Add a client to start listening on this port.</p>'}</div>`);
+ const available=r.clients.length<500;
+ dialog(r.name,`<div class="native-detail">
+ ${hint(`${describe(r)} · TLS · Port ${r.port}`)}
+ <div class="actions">${actionBtn('Edit inbound','inbound',r)}${actionBtn('More actions','tools',r)}</div>
+ <div class="stat-list">${stat('State',statusBadge(r))}${stat('Traffic',usage(r))}${stat('Expires',r.expiry?dateTime(r.expiry):'Never')}</div>
+ ${stamp(r)}
+ <div class="section-title"><h3>Clients · ${r.clients.length}</h3>${available?actionBtn('Add client','add',r,null,'primary'):''}</div>
+ ${available?`<div class="actions">${actionBtn('Add in bulk','bulk',r)}${actionBtn('Copy from another','copy',r)}</div>`:''}
+ ${r.clients.length?'<input id="clientSearch" type="search" placeholder="Find by client name or comment" aria-label="Search clients">':''}
+ <div id="clientRows">${clientRows(r)}</div></div>`,true);
+ const search=$('#clientSearch');
+ if(search)search.oninput=()=>{$('#clientRows').innerHTML=clientRows(r,search.value)};
 }
 function clientDetails(r,c){
  const active=c.status==='Active'&&inventory.running;
- dialog(esc(c.name),`<div class="native-detail">${stat('Inbound',esc(r.name))}${stat('State',statusText(c))}${stat('Traffic',usage(c))}${stat('Expires',whenEnds(c))}
- <div class="actions">${active?actionBtn('Profile QR','profile',r,c,'primary'):''}${active&&inventory.subscriptions?actionBtn('Subscription QR','subscription',r,c):''}
- ${actionBtn('Edit','client',r,c)}${actionBtn('Rotate keys','rotate',r,c)}${actionBtn('Delete','delete-client',r,c,'danger')}</div></div>`);
+ dialog(c.name,`<div class="native-detail">
+ <div class="actions">${actionBtn('Back to inbound','row',r,null,'small')}${actionBtn('Edit client','client',r,c,'small')}</div>
+ ${c.comment?hint(c.comment):''}
+ <div class="stat-list">${stat('Inbound',esc(r.name))}${stat('Profile',esc(describe(r)))}${stat('State',statusBadge(c))}
+ ${stat('Traffic',usage(c))}${stat('Expires',c.expiry?dateTime(c.expiry):esc(whenEnds(c)))}
+ ${stat('Traffic in the last minute',isOnline(c)?'Online':'No activity')}</div>${stamp(c)}
+ ${active?`<h3>Share access</h3><div class="actions">${actionBtn('Profile QR','profile',r,c,'primary')}
+ ${inventory.subscriptions?actionBtn('Subscription QR','subscription',r,c):''}
+ ${actionBtn('Xray JSON','profile-json',r,c)}${inventory.subscriptions?actionBtn('JSON subscription','subscription-json',r,c):''}</div>`:
+ hint('Sharing is available while the client, inbound and Xray are active.')}
+ <div class="actions">${actionBtn('Reset traffic','reset-clients',r,c)}${actionBtn('Rotate keys','rotate',r,c)}
+ ${actionBtn('Delete','delete-client',r,c,'danger')}</div></div>`);
 }
-function showShare(data,subscription){
- const side=data.qr.length+8;
- const path=data.qr.map((line,y)=>Array.from(line,(v,x)=>v==='1'?`M${x+4} ${y+4}h1v1h-1z`:'').join('')).join('');
- dialog(subscription?'Subscription':'Client profile',`<div class="native-detail share-sheet">
- <svg role="img" aria-label="Scan to import" viewBox="0 0 ${side} ${side}" shape-rendering="crispEdges"><path fill="#000" d="${path}"/></svg>
- <p>Keep this private. Anyone with the link can use this client.</p>
- <textarea id="shareValue" aria-label="Private link" readonly>${esc(data.link)}</textarea>
- <div class="actions"><button id="copyLink" class="btn primary">Copy link</button>${btn('Done','close')}</div></div>`);
- const copy=$('#copyLink');
- copy.onclick=async()=>{
-  try{await navigator.clipboard.writeText(data.link);copy.textContent='Copied'}
-  catch{const input=$('#shareValue');if(input)input.select();copy.textContent='Select and copy'}
+function inboundTools(r){
+ const hasClients=(r?[r]:inventory.items).some(item=>item.clients.length);
+ dialog(r?r.name:'Inbound actions',`<div class="native-detail">
+ ${r?`<div class="actions">${actionBtn('Back to inbound','row',r,null,'small')}</div>`:hint('Actions here apply to all inbounds, including those hidden by filters.')}
+ <h3>Configuration</h3>
+ <div class="actions">${r?actionBtn('Clone','clone',r)+actionBtn('Export inbound','export-inbound',r):actionBtn('Import inbound','import')}</div>
+ ${hasClients?`<h3>Share enabled clients</h3>
+ <div class="actions">${actionBtn('Export profiles','links',r)}
+ ${inventory.subscriptions?actionBtn('Export subscriptions','subscriptions',r):''}</div>`:''}
+ ${r||inventory.items.length?`<h3>Usage and access</h3>
+ <div class="actions">${actionBtn('Reset inbound traffic','reset-inbounds',r)}
+ ${hasClients?actionBtn('Reset client traffic','reset-clients',r)+actionBtn('Delete depleted clients','delete-depleted',r,null,'danger'):''}
+ ${r&&!hasClients?actionBtn('Delete inbound','delete-inbound',r,null,'danger'):''}</div>`:''}</div>`);
+}
+function lifecycleAction(action,r,c){
+ const scope=c?c.name:r?r.name:'All inbounds';
+ const actions={
+  'delete-inbound':['Delete inbound','Permanently delete this empty inbound.'],
+  'delete-client':['Delete client','Revoke access and remove client history.'],
+  rotate:['Rotate keys','Replace profile credentials and revoke the current subscription URL.'],
+  restart:['Restart Xray','Disconnect active clients and restart the engine.'],
+  pause:['Stop Xray','Disconnect all clients and keep Xray stopped until it is resumed.'],
+  resume:['Start Xray','Start Xray and enable all eligible clients.'],
+  'reset-inbounds':['Reset inbound traffic','Clear inbound counters, leaving client counters and lifetime totals intact. This can restore access.'],
+  'reset-clients':['Reset client traffic','Clear the selected client counters, leaving inbound counters and lifetime totals intact. This can restore access.'],
+  'delete-depleted':['Delete depleted clients','Permanently delete expired clients and those at their own quota. Disabled clients meeting these conditions are included.'],
+  'export-inbound':['Export inbound','Reveal configuration and client metadata. The export omits keys and counters.']
  };
-}
-async function manage(payload,form){
- if(!token||saving)return;
- const key=token;saving=true;sequence++;
- if(form)form.querySelector('button[type=submit]').disabled=true;
- try{
-  const result=await request('manage',payload);
-  if(token!==key)return;
-  if(payload.action==='share'){if(!layer.open)showShare(result,payload.subscription);return}
-  if(form?.isConnected)closeSheet();
-  await refresh(true,true);
-  if(token!==key||layer.open||error)return;
-  if(['new-client','client','rotate','delete-client'].includes(payload.action)){
-   const row=inventory.items.find(r=>r.id===payload.id);
-   if(row)inboundDetails(row);
-  }else if(payload.action==='new-inbound'){
-   const row=inventory.items.find(r=>r.port===payload.port);
-   if(row)inboundDetails(row);
-  }
- }catch(e){
-  if(token!==key)return;
-  if(e.status===401)return lockConsole();
-  const msg=e.message||'Request interrupted. Refresh before trying again.';
-  if(form?.isConnected){
-   const warning=$('#editError');warning.hidden=false;warning.textContent=msg;
-   form.querySelector('button[type=submit]').disabled=false;
-  }else{error=msg;render()}
- }finally{if(token===key)saving=false}
+ const info=actions[action];
+ if(!info)return;
+ const count=action==='delete-depleted'?(r?[r]:inventory.items).reduce((n,row)=>n+row.clients.filter(depleted).length,0):null;
+ const message=['pause','resume','restart'].includes(action)?'Xray-core':scope;
+ editor(info[0],hint(message)+(count===null?'':hint(`${count} depleted at the last refresh. Nodal checks again on deletion.`)),info[0],
+  ()=>({action,id:r?.id,client:c?.id}),info[1]);
 }
 function editAction(a){
  if(saving||inventory.state!=='ready')return;
@@ -362,59 +612,441 @@ function editAction(a){
  if(action==='add'||action==='client')return recordForm(r,c,true);
  if(action==='row')return inboundDetails(r);
  if(action==='details')return clientDetails(r,c);
- if(action==='profile'||action==='subscription')return manage({action:'share',id,client,revision:inventory.revision,subscription:action==='subscription'});
- const info={'delete-inbound':['Delete inbound','Permanently delete this empty inbound.'],'delete-client':['Delete client','Revoke access and remove client history.'],rotate:['Rotate keys','Replace the profile credentials and revoke the existing subscription URL.'],restart:['Restart Xray','Interrupt active connections and restart the engine.']}[action];
- if(info)editor(info[0],'<p>'+esc(c?.name||r?.name||'Xray-core')+'</p>',info[0],()=>({action,id,client}),info[1]);
+ if(action==='tools')return inboundTools(r);
+ if(action==='bulk')return bulkForm(r);
+ if(action==='copy')return copyForm(r);
+ if(action==='clone')return cloneForm(r);
+ if(action==='import')return importForm();
+ if(['profile','subscription','profile-json','subscription-json'].includes(action)){
+  return manage({action:'share',id,client,revision:inventory.revision,subscription:action.startsWith('subscription'),format:action.endsWith('-json')?'xray':'uri'});
+ }
+ if(action==='links'||action==='subscriptions'){
+  const subscription=action==='subscriptions';
+  return editor(subscription?'Export subscription links':'Export client profiles',
+   hint(r?r.name:'All inbounds')+pick('format','Client format','uri',{uri:'Profile URL',xray:'Xray JSON'}),'Reveal export',
+   data=>({action:'export-links',id:r?.id,subscription,format:data.get('format')}),'Reveal private access for all eligible clients in this selection.');
+ }
+ return lifecycleAction(action,r,c);
 }
+async function manage(payload,form){
+ if(!token||saving)return;
+ const key=token,sheet=sheetCounter;
+ saving=true;sequence++;
+ if(form)form.querySelector('button[type=submit]').disabled=true;
+ try{
+  const result=await request('manage',payload);
+  if(token!==key)return;
+  const {action}=payload;
+  if(['share','export-links','export-inbound'].includes(action)){
+   if(sheet!==sheetCounter)return;
+   if(action==='share')return showShare(result,payload.subscription,payload.format);
+   if(action==='export-inbound')return textSheet('Inbound export',pretty(result.inbound),'Contains client metadata. Store this file privately.','nodal-inbound.json');
+   const json=!payload.subscription&&payload.format==='xray';
+   return textSheet(payload.subscription?'Subscription links':'Client profiles',
+    json?pretty(result.links.map(link=>JSON.parse(link))):result.links.join('\n'),
+    `${result.links.length} profiles. Anyone with these credentials can use the associated clients.`,json?'nodal-clients.json':'nodal-links.txt');
+  }
+  if(action==='routing')routingDraft=null;
+  if(form?.isConnected)closeSheet();
+  await refresh(true,true);
+  if(token!==key||layer.open||error)return;
+  if(['new-client','client','bulk-clients','copy-clients','rotate','delete-client','reset-clients','reset-inbounds','delete-depleted'].includes(action)&&payload.id){
+   const row=inventory.items.find(r=>r.id===payload.id);
+   if(row)inboundDetails(row);
+  }else if(['new-inbound','clone-inbound','import-inbound'].includes(action)){
+   const row=inventory.items.find(r=>r.port===(payload.port??payload.inbound?.port));
+   if(row)inboundDetails(row);
+  }else announce('Saved changes');
+ }catch(e){
+  if(token!==key)return;
+  if(e.status===401)return lockConsole();
+  const msg=e.message||'Request interrupted. Refresh before trying again.';
+  if(form?.isConnected)formError(form,msg);
+  else{error=msg;render()}
+ }finally{if(token===key)saving=false}
+}
+
 function stateMessage(){return '<div class="card live-card">Waiting for Nodal…</div>'}
 function table(rows){
  if(!rows.length)return '<div class="card live-card"><h3>'+(inventory.items.length?'No matching inbounds':'No inbounds yet')+'</h3>'+
-  (inventory.items.length?'<p>Try a different name, port or protocol.</p>':actionBtn('Create inbound','new',null,null,'primary'))+'</div>';
- return '<div class="card live-card data-table"><table><thead><tr>'+['Name','State','Transport','Port','Upload','Download','Limit','Expires'].map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+
- rows.map(r=>`<tr><td>${actionBtn(esc(r.name)+' '+icon('chevron'),'row',r,null,'ghost small')}<small>${r.clients.length} client${r.clients.length===1?'':'s'}</small></td>
- ${[statusText(r),r.protocol.toUpperCase()+' · '+r.network.toUpperCase(),r.port,bytes(r.up),bytes(r.down),r.limit?bytes(r.limit):'Unlimited',whenEnds(r)].map(s=>'<td>'+esc(s)+'</td>').join('')}</tr>`).join('')+'</tbody></table></div>';
+  (inventory.items.length?hint('Try another client name, port or protocol.'):actionBtn('Create inbound','new',null,null,'primary'))+'</div>';
+ const headings=['Inbound','State','Transport','Port','Traffic','All time','Expires'];
+ return `<div class="card live-card data-table"><table><thead><tr>${headings.map(x=>`<th scope="col">${x}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>{
+  const clients=r.clients.length,online=r.clients.filter(isOnline).length;
+  const details=[statusBadge(r),esc(describe(r)),r.port,usage(r),bytes(lifetime(r)),esc(whenEnds(r))];
+  return `<tr><td>${actionBtn(esc(r.name)+' '+icon('chevron'),'row',r,null,'ghost small')}
+   <small>${clients} client${clients===1?'':'s'}${online?` · ${online} online`:''}</small></td>
+   ${details.map((s,i)=>`<td data-label="${headings[i+1]}">${s}</td>`).join('')}</tr>`;
+ }).join('')}</tbody></table></div>`;
+}
+function matchInbound(r,term){
+ if(![r.name,r.port,describe(r),r.network,r.protocol].join(' ').toLowerCase().includes(term)&&
+    !r.clients.some(c=>[c.name,c.comment].join(' ').toLowerCase().includes(term)))return false;
+ switch(filter){
+  case 'enabled':return r.enabled;
+  case 'disabled':return !r.enabled;
+  case 'expired':return depleted(r)||r.clients.some(depleted);
+  case 'low':return [r,...r.clients].some(item=>['Expiring soon','Low quota'].includes(statusText(item)));
+  case 'online':return r.clients.some(isOnline);
+  default:return true;
+ }
 }
 function list(){
  if(inventory.state!=='ready')return stateMessage();
- const rows=inventory.items.filter(r=>(filter==='all'||r.enabled===(filter==='enabled'))&&[r.name,r.port,r.protocol].join(' ').toLowerCase().includes(query.toLowerCase().trim()));
+ const term=query.toLowerCase().trim(),rows=inventory.items.filter(r=>matchInbound(r,term));
  offset=Math.max(0,Math.min(offset,Math.floor((rows.length-1)/pageSize())*pageSize()));
- return table(rows.slice(offset,offset+pageSize()))+'<div class="pager"><button class="btn small" data-action="prev" '+(offset?'':'disabled')+'>Previous</button><span class="muted">'+(rows.length?offset+1:0)+'–'+Math.min(rows.length,offset+pageSize())+' of '+rows.length+'</span><button class="btn small" data-action="next" '+(offset+pageSize()<rows.length?'':'disabled')+'>Next</button></div>';
+ return table(rows.slice(offset,offset+pageSize()))+(rows.length>pageSize()?
+  `<div class="pager"><button type="button" class="btn small" data-action="prev" ${offset?'':'disabled'}>Previous</button>
+  <span class="muted">${offset+1}–${Math.min(rows.length,offset+pageSize())} of ${rows.length}</span>
+  <button type="button" class="btn small" data-action="next" ${offset+pageSize()<rows.length?'':'disabled'}>Next</button></div>`:'');
+}
+function inboundSummary(){
+ let up=0,down=0,all=0,clients=0,online=0;
+ for(const r of inventory.items){
+  up+=r.up;down+=r.down;all+=lifetime(r);clients+=r.clients.length;online+=r.clients.filter(isOnline).length;
+ }
+ const metric=(name,value,small)=>`<div><span>${name}</span><strong>${value}</strong><small>${small}</small></div>`;
+ return `<div class="card fleet-summary">${metric('Inbounds',inventory.items.length,`${inventory.items.filter(r=>r.enabled).length} enabled`)}
+ ${metric('Clients',clients,`${online} online · 60s`)}${metric('Traffic',bytes(up+down),`↑ ${bytes(up)} · ↓ ${bytes(down)}`)}
+ ${metric('All time',bytes(all),'Includes past resets')}</div>`;
 }
 function inboundView(){
- return pageHead('Inbounds',inventory.state==='ready'?'Updated '+when(inventory.timestamp):'Loading',btn(icon('refresh')+' Refresh','refresh')+(inventory.items?.length?actionBtn(icon('plus')+' New inbound','new',null,null,'primary'):''))+
- (inventory.state==='ready'?'<div class="live-tools"><input type="search" id="find" placeholder="Find by name, protocol or port" aria-label="Search inbounds" value="'+esc(query)+'"><select id="state" aria-label="State">'+['all','enabled','disabled'].map(f=>'<option value="'+f+'" '+(filter===f?'selected':'')+'>'+f[0].toUpperCase()+f.slice(1)+'</option>').join('')+'</select></div>':'')+
- '<div id="rows">'+list()+'</div>';
+ const ready=inventory.state==='ready';
+ const head=pageHead('Inbounds',ready?'Updated '+when(inventory.timestamp):'Loading',btn(icon('refresh')+' Refresh','refresh')+
+  (ready?actionBtn('Actions','tools')+actionBtn(icon('plus')+' New inbound','new',null,null,'primary'):''));
+ if(!ready)return head+stateMessage();
+ return head+inboundSummary()+`<div class="live-tools">
+ <input type="search" id="find" placeholder="Find an inbound, client, protocol or port" aria-label="Search inbounds" value="${esc(query)}">
+ <select id="state" aria-label="State">${options(filter,{all:'All states',enabled:'Enabled',disabled:'Disabled',expired:'Expired or depleted',low:'Expiring or low quota',online:'Online clients'})}</select>
+ <select id="refreshInterval" aria-label="Auto-refresh inbounds">${options(autoInbounds,{0:'Manual refresh',5:'Every 5s',15:'Every 15s',30:'Every 30s',60:'Every minute'})}</select></div>
+ <div id="rows">${list()}</div>`;
 }
+
+// Routing drafts stay in the unlocked tab. Capture the revision together with the
+// first edit so a concurrent change is never overwritten by a later refresh.
+const routeDefaults=()=>({dns:[],hosts:{},outbounds:[],rules:[],balancers:[]});
+const routes=()=>({...routeDefaults(),...(routingDraft?.value||inventory.routing)});
+const routeLabel={outbounds:'Outbound',rules:'Rule',balancers:'Balancer'};
+const outboundProtocols={freedom:'Direct',blackhole:'Block',socks:'SOCKS5',http:'HTTP'};
+const strategies={AsIs:'As is',UseIP:'Any IP',UseIPv4:'IPv4',UseIPv6:'IPv6'};
+const balanceMethods={random:'Random',roundRobin:'Round robin'};
+const splitList=v=>(v||'').split(/[\n,]+/).map(x=>x.trim()).filter(Boolean);
+function routeSummary(item,key){
+ if(key==='outbounds')return item.address?`${outboundProtocols[item.protocol]} · ${item.address} · ${item.port}`:item.protocol==='blackhole'?'Block':`Direct · ${strategies[item.strategy||'UseIP']}`;
+ if(key==='balancers')return `${balanceMethods[item.strategy||'random']} · ${item.selector.join(', ')}`;
+ const inbounds=(item.inboundTag||[]).map(tag=>inventory.items.find(r=>r.id===tag)?.name||tag);
+ return [inbounds.join(', '),(item.domain||[]).join(', '),(item.ip||[]).join(', '),item.port,item.network,(item.protocol||[]).join(', ')].filter(Boolean).join(' · ')||'All traffic';
+}
+function routingCard(key,label,description){
+ const items=routes()[key];
+ const row=(item,i)=>{
+  const name=key==='rules'?`${i+1} → ${item.outboundTag||item.balancerTag}`:item.tag;
+  return `<li><button class="route-item" data-action="route:${key}:${i}"><strong>${esc(name)}</strong><small>${esc(routeSummary(item,key))}</small></button>
+   <div class="actions">${key==='rules'?['up','down'].map((direction,j)=>`<button class="btn small icon-btn" aria-label="Move rule ${i+1} ${direction}" data-action="route:${direction}:${i}" ${i===(j?items.length-1:0)?'disabled':''}>${icon(direction)}</button>`).join(''):''}
+   <button class="btn small ghost danger" data-action="route:remove:${key}:${i}" aria-label="Remove ${esc(name)}">Remove</button></div></li>`;
+ };
+ return `<section class="card live-card"><div class="card-head"><h3>${label}</h3>${btn(icon('plus')+' Add','route:'+key,'small')}</div>
+ ${hint(description)}${items.length?`<ol class="route-list">${items.map(row).join('')}</ol>`:''}</section>`;
+}
+function routingView(){
+ const {dns,hosts}=routes();
+ const stale=routingDraft&&routingDraft.revision!==inventory.revision;
+ return `<div class="section-title"><h2>Routing and DNS</h2>${btn(icon('config')+' Edit JSON','route:raw','small')}</div>
+ ${routingDraft?`<section class="card live-card draft-bar"><div><h3>${stale?'Configuration changed':'Unapplied changes'}</h3>
+ ${hint(stale?'Copy your draft from Edit JSON, discard it and review it against the current configuration.':'This draft stays in this tab until you apply it or lock Nodal.')}</div>
+ <div class="actions">${btn('Discard','route:discard')}${stale?'':btn('Review changes','route:apply','primary')}</div></section>`:''}
+ <div class="panel-grid">
+ ${routingCard('outbounds','Outbounds','The built-in internet and deny routes are always available.')}
+ ${routingCard('balancers','Balancers','Distribute traffic across selected outbound tags.')}
+ <section class="card live-card"><div class="card-head"><h3>DNS</h3>${btn('Edit DNS','route:dns','small')}</div>
+ ${stat('Resolvers',dns.length?esc(dns.join(', ')):'System default')}${stat('Host overrides',Object.keys(hosts).length)}</section>
+ ${routingCard('rules','Routing rules','Rules run in order after the built-in private network block.')}</div>`;
+}
+function validateRouteShape(value){
+ if(!Array.isArray(value.dns)||!value.dns.every(x=>typeof x==='string')||!value.hosts||
+   typeof value.hosts!=='object'||Array.isArray(value.hosts)||Object.values(value.hosts).some(x=>typeof x!=='string'))
+  throw new Error('DNS must be a list of addresses. Hosts must map domain names to addresses.');
+ for(const key of Object.keys(routeLabel)){
+  if(!Array.isArray(value[key])||!value[key].every(x=>x&&typeof x==='object'&&!Array.isArray(x)))throw new Error(`${key} must be an array of objects.`);
+ }
+ if(!value.outbounds.every(o=>Object.hasOwn(outboundProtocols,o.protocol)&&typeof o.tag==='string'))throw new Error('Check outbound protocols and tags.');
+ if(!value.balancers.every(b=>Array.isArray(b.selector)&&b.selector.every(s=>typeof s==='string')&&typeof b.tag==='string'))throw new Error('Check balancer selectors and tags.');
+ for(const r of value.rules){
+  for(const key of ['domain','ip','inboundTag','protocol'])if(key in r&&(!Array.isArray(r[key])||!r[key].every(s=>typeof s==='string')))throw new Error(`Use an array of strings for ${key}.`);
+ }
+}
+function stageRoutes(value,revision){
+ validateRouteShape(value);
+ routingDraft={value,revision};
+ closeSheet();page='xray';render();
+ announce('Draft updated. Review to apply.');
+}
+function parseHosts(text){
+ const hosts=Object.create(null);
+ for(const line of text.split('\n').filter(s=>s.trim())){
+  const parts=line.trim().split(/\s+/);
+  if(parts.length!==2)throw new Error('Enter one domain and its IP address per line, separated by a space.');
+  if(Object.hasOwn(hosts,parts[0]))throw new Error('A domain appears twice. Keep one address for each host.');
+  hosts[parts[0]]=parts[1];
+ }
+ return hosts;
+}
+function outboundFields(item={}){
+ return field('tag','Unique tag',item.tag,'text','required')+pick('protocol','Protocol',item.protocol||'freedom',outboundProtocols)+
+ `<div id="strategyBox">${pick('strategy','Address strategy',item.strategy||'UseIP',strategies)}</div>
+ <div id="proxyBox">${pair(field('address','Public IP address',item.address,'text','required'),field('port','Port',item.port,'number','min="1" max="65535" required'))}
+ ${hint('Use a proxy that accepts connections from this host without a username or password.')}</div>`;
+}
+function setOutboundMode(form){
+ const {protocol,address,port,strategy}=form.elements;
+ function update(){
+  $('#proxyBox').hidden=address.disabled=port.disabled=!['socks','http'].includes(protocol.value);
+  $('#strategyBox').hidden=strategy.disabled=protocol.value!=='freedom';
+ }
+ protocol.onchange=update;
+ update();
+}
+function tagChecks(name,choices,selected=[]){
+ return `<div class="checklist">${choices.map(([value,label])=>check(name,label,selected.includes(value),`value="${esc(value)}"`)).join('')}</div>`;
+}
+function outboundOptions(data){
+ return ['internet','deny',...data.outbounds.map(o=>o.tag)];
+}
+function routeFields(key,t,data){
+ const tags=outboundOptions(data);
+ if(key==='outbounds')return outboundFields(t);
+ if(key==='balancers')return field('tag','Unique tag',t.tag,'text','required')+pick('strategy','Strategy',t.strategy||'random',balanceMethods)+
+  '<div><h3>Outbound selectors</h3>'+tagChecks('selector',tags.map(tag=>[tag,tag]),t.selector)+'</div>';
+ const targets=Object.fromEntries([...tags.map(tag=>['outboundTag:'+tag,`Outbound · ${tag}`]),...data.balancers.map(b=>['balancerTag:'+b.tag,`Balancer · ${b.tag}`])]);
+ const target=t.balancerTag?'balancerTag:'+t.balancerTag:'outboundTag:'+(t.outboundTag||'internet');
+ const choices=inventory.items.map(r=>[r.id,r.name]);
+ return pick('target','Send matching traffic to',target,targets)+
+  hint('Use commas or new lines between destinations. Leave unused conditions blank.')+
+  area('domain','Destination domains',(t.domain||[]).join('\n'),'rows="2" placeholder="domain:example.org"')+
+  area('ip','Destination IPs or networks',(t.ip||[]).join('\n'),'rows="2" placeholder="192.0.2.0/24"')+
+  pair(field('port','Destination ports',t.port,'text','placeholder="80,443"'),pick('network','Network',t.network||'',{'':'Any',tcp:'TCP',udp:'UDP','tcp,udp':'TCP and UDP'}))+
+  '<div><h3>Protocols</h3>'+tagChecks('protocol',[['http','HTTP'],['tls','TLS'],['quic','QUIC'],['bittorrent','BitTorrent']],t.protocol)+'</div>'+
+  (choices.length?'<div><h3>Limit to inbounds</h3>'+tagChecks('inboundTag',choices,t.inboundTag)+'</div>':'');
+}
+function routeRecord(key,d){
+ if(key==='rules'){
+  const target=d.get('target'),split=target.indexOf(':');
+  const rule={[target.slice(0,split)]:target.slice(split+1)};
+  for(const key of ['domain','ip','protocol','inboundTag']){
+   const values=key==='domain'||key==='ip'?splitList(d.get(key)):d.getAll(key);
+   if(values.length)rule[key]=values;
+  }
+  for(const key of ['network','port'])if(d.get(key)?.trim())rule[key]=d.get(key).trim();
+  if(Object.keys(rule).length===1)throw new Error('Specify at least one condition for the rule.');
+  return rule;
+ }
+ const tag=d.get('tag').trim();
+ if(!/^[a-zA-Z0-9_-]{1,48}$/.test(tag))throw new Error('Use up to 48 letters, digits, dashes or underscores for the tag.');
+ if(key==='balancers'){
+  const selector=d.getAll('selector');
+  if(!selector.length)throw new Error('Select an outbound for this balancer.');
+  return {tag,selector,strategy:d.get('strategy')};
+ }
+ const protocol=d.get('protocol');
+ if(protocol==='freedom')return {tag,protocol,strategy:d.get('strategy')};
+ if(protocol==='blackhole')return {tag,protocol};
+ return {tag,protocol,address:d.get('address').trim(),port:Number(d.get('port'))};
+}
+function routeAction(code){
+ if(saving||inventory.state!=='ready')return;
+ const [,key,index,pos]=code.split(':'),i=Number(index);
+ const data=JSON.parse(JSON.stringify(routes())),revision=routingDraft?.revision??inventory.revision;
+ const stage=()=>stageRoutes(data,revision);
+ if(key==='raw'){
+  const info='Edit the Nodal routing settings. The generated Xray configuration is available separately.';
+  return editForm('Routing JSON',hint(info)+area('routing','Routing settings',pretty(data),'class="code-view" rows="15" required'),
+   'Save draft',d=>stageRoutes(jsonObject(d.get('routing')),revision),'',true);
+ }
+ if(key==='apply'&&routingDraft){
+  const summary=`${data.outbounds.length} custom outbounds · ${data.balancers.length} balancers · ${data.rules.length} rules · ${data.dns.length} resolvers`;
+  return editor('Review routing',hint(summary)+area('preview','Proposed settings',pretty(data),'readonly class="code-view" rows="12"'),
+   'Apply routing',()=>({action:'routing',routing:data}),'Replace routing and DNS settings. Applying changes may disconnect clients.',revision);
+ }
+ if(key==='discard')return editForm('Discard routing draft?',hint('This removes the unsaved changes in this tab.'),'Discard draft',()=>{
+  routingDraft=null;closeSheet();render();
+ });
+ if(key==='dns'){
+  const hosts=Object.entries(data.hosts).map(([host,addr])=>`${host} ${addr}`).join('\n');
+  return editForm('DNS',area('dns','Resolver IP addresses',data.dns.join('\n'),'rows="4" placeholder="1.1.1.1"')+
+   hint('Use up to 16 public addresses, one per line. An empty list uses system DNS.')+area('hosts','Host overrides',hosts,'rows="5" placeholder="example.org 192.0.2.1"')+
+   hint('Enter one domain and IP address per line, separated by a space.'),'Save draft',d=>{
+   data.dns=splitList(d.get('dns'));data.hosts=parseHosts(d.get('hosts'));stage();
+  });
+ }
+ if(key==='remove'&&Object.hasOwn(routeLabel,index)){
+  data[index].splice(Number(pos),1);return stage();
+ }
+ if(['up','down'].includes(key)){
+  const next=i+(key==='up'?-1:1);
+  if(next<0||next>=data.rules.length)return;
+  [data.rules[i],data.rules[next]]=[data.rules[next],data.rules[i]];return stage();
+ }
+ if(!Object.hasOwn(routeLabel,key))return;
+ const existing=data[key][i],name=routeLabel[key].toLowerCase();
+ const form=editForm((existing?'Edit ':'New ')+name,routeFields(key,existing||{},data),'Save draft',d=>{
+  const t=routeRecord(key,d);
+  if(existing)data[key][i]=t;else data[key].push(t);stage();
+ });
+ if(key==='outbounds')setOutboundMode(form);
+}
+
 function overview(){
  const title=pageHead('Overview',host?'Local host · Updated '+when(host.sampled):'Local host',btn(icon('refresh')+' Refresh','refresh'));
  if(!host)return title+'<div class="card live-card">Host readings are unavailable. Check the Linux monitoring service.</div>';
  const x=inventory.running?(host.services.xray||{}):null;
  return title+`<div class="overview-bento">
   <article class="card node-banner"><div class="node-profile">${nodePicture()}<div class="node-state"><h3>Xray process</h3>
-  <span class="healthy ${x?'':'missing'}"><i></i>${x?'Running':'Stopped'}</span></div></div>
+  <span class="healthy ${x?'':'missing'}"><i></i>${processState()}</span></div></div>
   <div class="node-specs">${stat('Host uptime',duration(host.uptime))}${stat('Xray uptime',duration(x?.uptime))}${stat('Xray memory',bytes(x?.rss))}${stat('Nodal memory',bytes(host.services.nodal?.rss))}</div>
   <button class="btn node-menu" data-page="xray" aria-label="Process details">${icon('chevron')}</button></article>
   <article class="card traffic-card"><div class="card-head traffic-header"><h3>Network activity</h3>${chartRange()}</div>
    ${graph()}<div class="summary-row"><span>Interface counters</span><strong>${bytes(host.traffic)}</strong></div></article>
   <article class="card resource-card"><div class="card-head"><h3>System resources</h3>${btn('CPU history','cpu','small ghost')}</div>
    <div class="resource-stack">${vital('CPU usage','cpu',host.cpu==null?'—':host.cpu+'%',host.cores+' logical CPUs',host.cpu||0,'Host load')}${meter('Memory','memory')}${meter('Disk usage','disk')}${meter('Swap','swap')}</div></article>
+  ${shortcutStrip()}
   <section class="inbound-activity"><div class="section-title"><h2>Inbound activity</h2><button class="btn ghost small" data-page="inbounds">See all ${icon('chevron')}</button></div>
   ${inventory.state==='ready'?table(inventory.items.slice(0,3)):stateMessage()}</section></div>`;
 }
+
+function processState(){return inventory.running?'Running':inventory.paused?'Paused':'Stopped'}
 function processesView(){
- const x=host?.services.xray;
- return pageHead('Xray','Managed by Nodal',btn(icon('refresh')+' Refresh','refresh'))+
- '<div class="card live-card"><h3>Xray-core</h3>'+stat('Engine',inventory.running?'Running':'Stopped')+
- stat('Uptime',duration(x?.uptime))+stat('Memory',bytes(x?.rss))+stat('Log level',esc(inventory.prefs?.level))+
- stat('Domain strategy',esc(inventory.prefs?.strategy))+'<div class="actions">'+actionBtn('Configure','core',null,null,'primary')+actionBtn('Restart Xray','restart')+'</div></div>';
+ const x=inventory.running?host?.services.xray:null;
+ const head=pageHead('Xray','Engine and network settings',btn(icon('refresh')+' Refresh','refresh')+btn(icon('config')+' View config','config','primary'));
+ if(inventory.state!=='ready')return head+stateMessage();
+ return head+`<div class="panel-grid">
+ <section class="card live-card"><div class="card-head"><h3>Xray-core</h3><span class="state-label ${inventory.running?'ok':''}">${processState()}</span></div>
+ ${stat('Version',esc(statusInfo.xrayVersion||'Unavailable'))}${stat('Uptime',duration(x?.uptime))}${stat('Memory',bytes(x?.rss))}
+ <div class="actions">${inventory.paused?actionBtn('Start Xray','resume',null,null,'primary'):
+ actionBtn('Restart Xray','restart')+actionBtn('Stop Xray','pause',null,null,'danger')}</div></section>
+ <section class="card live-card"><h3>General</h3>${stat('Log level',esc(inventory.prefs.level))}
+ ${stat('Domain strategy',esc(inventory.prefs.strategy))}${stat('Configuration revision',inventory.revision)}
+ <div class="actions">${actionBtn('Configure','core')}${btn('Activity log','events')}</div></section>
+ </div>${routingView()}`;
+}
+function expiryText(role){
+ const seconds=statusInfo.certificates?.[role];
+ if(!seconds)return 'Unavailable';
+ const days=Math.ceil((seconds*1000-Date.now())/86400000);
+ return `<span class="${days<15?'warn':''}">${new Date(seconds*1000).toLocaleDateString()} · ${days<=0?'Expired':days+'d left'}</span>`;
 }
 function settingsView(){
- return pageHead('Settings','Nodal · 0.3.1')+'<div class="card live-card"><h3>Appearance</h3><div class="actions">'+['light','dark','oled'].map(x=>btn(x==='oled'?'OLED':x[0].toUpperCase()+x.slice(1),'theme-'+x,x===document.documentElement.dataset.theme?'primary':'')).join('')+'</div></div>'+
- '<div class="card live-card"><h3>Session</h3><p>Locks after 15 minutes. Reloading also locks the console.</p>'+btn('Lock now','lock')+'</div>'+
- '<div class="card live-card"><h3>Server</h3>'+stat('Domain',esc(inventory.domain||'TLS setup required'))+
- stat('Inbound access',inventory.listen==='0.0.0.0'?'Public listener':'Loopback only')+
- stat('HTTPS subscriptions',inventory.subscriptions?'Enabled':'Off')+'<div class="actions">'+actionBtn('Display preferences','prefs')+'</div></div>';
+ const head=pageHead('Settings','Nodal'+(statusInfo.version?' · '+esc(statusInfo.version):''),btn(icon('refresh')+' Refresh','refresh')+btn(icon('server')+' Server commands','guide','primary'));
+ if(inventory.state!=='ready')return head+stateMessage();
+ const panel=statusInfo.panel,publicAccess=inventory.listen==='0.0.0.0';
+ return head+`<div class="panel-grid">
+ <section class="card live-card"><h3>Console access</h3>
+ ${stat('This session',statusInfo.secure?'HTTPS':'Local HTTP')}
+ ${stat('HTTPS panel',esc(panel||'Off'))}
+ ${panel?stat('Certificate expires',expiryText('panel')):''}
+ ${stat('Recovery address','127.0.0.1:8765')}
+ <div class="actions">${btn(panel?'Manage HTTPS':'Set up HTTPS','guide:panel')}</div></section>
+ <section class="card live-card"><h3>Client access</h3>
+ ${stat('TLS domain',esc(inventory.domain||'Setup required'))}
+ ${inventory.domain?stat('Certificate expires',expiryText('clients')):''}
+ ${stat('Listener policy',publicAccess?'Public':'Loopback only')}
+ ${stat('HTTPS subscriptions',inventory.subscriptions?'Port '+inventory.subscriptionPort:'Off')}
+ <div class="actions">${btn('TLS and subscriptions','guide:clients')}</div></section>
+ <section class="card live-card"><h3>Appearance</h3><div class="actions">${['light','dark','oled'].map(x=>btn(x==='oled'?'OLED':x[0].toUpperCase()+x.slice(1),'theme-'+x,x===document.documentElement.dataset.theme?'primary':'')).join('')}</div>
+ ${stat('Inbounds per page',pageSize())}${stat('Expiration warning',inventory.prefs.expireDiff?inventory.prefs.expireDiff+' days':'Off')}
+ ${stat('Low traffic warning',inventory.prefs.trafficDiff?inventory.prefs.trafficDiff+' GiB':'Off')}
+ <div class="actions">${actionBtn('Display preferences','prefs')}</div></section>
+ <section class="card live-card"><h3>Session</h3>
+ ${stat('Automatic lock',deadline?when(deadline/1000):'—')}
+ ${hint('Reloading also locks the console. Locking clears private links and unsaved routing changes.')}
+ <div class="actions">${btn(icon('lock')+' Lock now','lock')}${btn('Reset PIN','guide:security')}</div>
+ <div class="actions">${btn('Backup and restore','guide:backup','ghost small')}${btn('Activity log','events','ghost small')}</div></section>
+ </div>`;
 }
+function hostDetails(){
+ if(!host)return dialog('Host details',hint('Host readings are unavailable.'));
+ const info=[['Kernel',esc(host.kernel||'—')],['Logical CPUs',host.cores],['Load · 1, 5, 15 min',host.load?.map(v=>v.toFixed(2)).join(' / ')||'—'],
+  ['TCP sockets',host.tcp??'—'],['UDP sockets',host.udp??'—'],['Received',bytes(host.received)],['Sent',bytes(host.sent)],
+  ['Nodal uptime',duration(host.services.nodal?.uptime)],['Nodal threads',host.threads??'—'],['Nodal memory',bytes(host.services.nodal?.rss)]];
+ dialog('Host details',`<div class="native-detail"><div class="stat-list">${info.map(s=>stat(...s)).join('')}</div>
+ ${hint('Interface counters exclude loopback. Virtual interfaces can count the same traffic more than once.')}
+ <div class="actions">${btn('CPU history','cpu')}${btn('Activity log','events')}</div></div>`);
+}
+function guide(which){
+ const sections=[
+ ['panel','HTTPS panel','Replace DOMAIN, FULLCHAIN and KEY with the host name and certificate paths. ADMIN_IP must be the IPv4 address you connect from. Keep SSH access open while changing the allowlist.',[
+   'sudo nodal panel DOMAIN FULLCHAIN KEY --allow ADMIN_IP --port 54321',
+   'sudo nodal allow ADMIN_IP','sudo nodal port 54321','sudo nodal panel-off']],
+ ['clients','Client TLS and subscriptions','Choose a port for feeds, or use 0 to turn them off. Local mode accepts loopback connections. Public mode exposes active listeners and feeds on the host.',[
+   'sudo nodal clients DOMAIN FULLCHAIN KEY 9443 local','sudo nodal subscriptions 9443','sudo nodal visibility public']],
+ ['certs','Certificate management','Certbot requests require a reachable port 80 and DNS pointing to this host. Requesting a certificate means accepting the certificate authority’s terms.',[
+   'sudo nodal certbot panel DOMAIN --allow ADMIN_IP --port 54321 --email EMAIL',
+   'sudo nodal certbot clients DOMAIN --sub-port 9443 --visibility local --email EMAIL',
+   'sudo nodal certs','sudo nodal renew']],
+ ['security','PIN and recovery','Reset the PIN at the hidden prompt on the host. For recovery, run the SSH command on your computer and open http://127.0.0.1:8765.',[
+   'sudo nodal reset-pin','ssh -N -L 8765:127.0.0.1:8765 USER@HOST']],
+ ['backup','Backup and restore','Keep backups private. A restore replaces the PIN, credentials, settings and data. Use the server menu to review the restore before confirming.',[
+   'sudo nodal backup','sudo nodal']],
+ ['service','Service and logs','Check the service and the system journal on the host. Logs can contain sensitive information.',[
+   'sudo nodal status','sudo nodal doctor','sudo nodal logs -n 100','sudo nodal restart-xray']]
+ ];
+ dialog('Server commands',`<div class="native-detail">${hint('Run sudo nodal on the server for the interactive menu. Replace uppercase placeholders before using any command. Network changes may restart Nodal.')}
+ ${sections.map(([id,title,note,commands])=>`<details class="fold" ${id===which?'open':''}><summary>${title}</summary><div>${hint(note)}
+ ${commands.map(cmd=>`<code class="command-line">${esc(cmd)}</code>`).join('')}</div></details>`).join('')}</div>`,true);
+}
+function eventRows(events){
+ return events.map(e=>`<li><span>${esc(e.action.replaceAll('-',' '))}<small>${dateTime(e.time*1000)}</small></span>
+ <strong class="${e.ok?'ok':'warn'}">${e.ok?'Success':'Failed'}</strong></li>`).join('')||'<li>No matching activity.</li>';
+}
+function eventsView(events){
+ dialog('Activity log',`<div class="native-detail">
+ ${hint('Recent console actions since Nodal started. Use Server commands for the full service journal.')}
+ <div class="event-filters"><select id="eventLimit" aria-label="Maximum entries">${options(20,{10:'10 entries',20:'20 entries',50:'50 entries',100:'100 entries',500:'500 entries'})}</select>
+ <select id="eventFilter" aria-label="Action result">${options('all',{all:'All results',ok:'Success',failed:'Failed'})}</select></div>
+ <ul id="events" class="event-list">${eventRows(events.slice(0,20))}</ul>
+ <div class="actions">${btn(icon('refresh')+' Refresh','events')}<button class="btn" id="downloadEvents">Download</button>${btn('Service journal','guide:service','ghost')}</div></div>`,true);
+ const filter=$('#eventFilter'),limit=$('#eventLimit'),save=$('#downloadEvents');
+ const selected=()=>events.filter(e=>filter.value==='all'||e.ok===(filter.value==='ok')).slice(0,Number(limit.value));
+ if(filter&&limit&&save){
+  filter.onchange=limit.onchange=()=>{$('#events').innerHTML=eventRows(selected())};
+  save.onclick=()=>download('nodal-events.json',pretty(selected()));
+ }
+}
+function configView(config){
+ const info='Generated from saved settings. Credentials are redacted. This file is for inspection and does not include unapplied drafts.';
+ dialog('Generated configuration',`<div class="native-detail share-sheet">${hint(info)}
+ <select id="configSection" aria-label="Configuration section">${options('all',{all:'All settings',inbounds:'Inbounds',outbounds:'Outbounds',routing:'Routing',...(config.dns?{dns:'DNS'}:{})})}</select>
+ <textarea class="code-view" id="shareValue" aria-label="Generated Xray configuration" spellcheck="false" readonly>${esc(pretty(config))}</textarea>
+ ${copyAndDownload('nodal-config-redacted.json')}</div>`,true);
+ const section=$('#configSection');
+ if(section)section.onchange=()=>{
+  $('#shareValue').value=pretty(section.value==='all'?config:config[section.value]);
+  $('#copyLink').textContent='Copy';
+ };
+ wireCopy();
+}
+async function inspect(path){
+ const session=token;
+ dialog(path==='events'?'Activity log':'Generated configuration','<p role="status">Loading…</p>');
+ const sheet=sheetCounter;
+ try{
+  const data=await request(path);
+  if(token!==session||sheet!==sheetCounter)return;
+  if(path==='events')eventsView(data.events);else configView(data);
+ }catch(e){
+  if(token!==session)return;
+  if(e.status===401)return lockConsole();
+  if(sheet!==sheetCounter)return;
+  dialog('Could not load details',hint(e.message||'Check the server connection and retry.')+btn('Retry',path));
+ }
+}
+function announce(message){
+ const region=$('#feedback');
+ if(!region)return;
+ region.textContent=message;region.hidden=false;
+ clearTimeout(announce.timeout);
+ announce.timeout=setTimeout(()=>{region.hidden=true;region.textContent=''},3200);
+}
+
 function render(){
  if(consoleLocked)return;
  const message=error||inventory.warning||(!inventory.domain&&inventory.state==='ready'?'Set up TLS on the server before enabling clients.':inventory.listen==='127.0.0.1'&&page==='inbounds'?'Local access only. Enable public listeners on the host to connect remotely.':'');
@@ -438,7 +1070,9 @@ async function refresh(manual=false,includeInbounds=true){
  try{
   const [status,data]=await Promise.all([request('status'),includeInbounds?request('inbounds'):null]);
   if(id!==sequence||consoleLocked)return;
-  host=status.host;if(data)inventory=data;error='';
+  host=status.host;statusInfo=status;
+  if(data)inventory=data;
+  lastPoll=Date.now();error='';
  }catch(e){
   if(id!==sequence||consoleLocked)return;
   if(e.status===401){lockConsole();return}
@@ -448,7 +1082,9 @@ async function refresh(manual=false,includeInbounds=true){
 }
 function lockConsole(){
  const old=token;sequence++;token='';deadline=0;clearInterval(timer);clearTimeout(expiry);
- if(layer.open)layer.close();layer.innerHTML='';screenEl.innerHTML='';
+ closeSheet();screenEl.innerHTML='';
+ statusInfo={};routingDraft=null;autoInbounds=0;lastPoll=0;
+ const feedback=$('#feedback');if(feedback){feedback.hidden=true;feedback.textContent='';clearTimeout(announce.timeout)}
  host=null;inventory={state:'off'};page='overview';error='';saving=false;query='';filter='all';offset=0;
  consoleLocked=true;finishUnlockSweep(false);resetPIN(true);window.scrollTo(0,0);
  if(old)request('lock',{},old).catch(()=>{});
@@ -458,7 +1094,11 @@ function startSession(session){
  finishOpening();const origin=unlockOrigin();consoleLocked=false;resetPIN();window.scrollTo(0,0);
  expiry=setTimeout(lockConsole,session.seconds*1000);
  
- timer=setInterval(()=>{if(Date.now()>=deadline)return lockConsole();if(!document.hidden&&!busy&&!saving&&!layer.open&&!unlockSweepActive&&['overview','xray'].includes(page))refresh(false,true)},5000);
+ timer=setInterval(()=>{
+  if(Date.now()>=deadline)return lockConsole();
+  if(document.hidden||busy||saving||layer.open||unlockSweepActive)return;
+  if(['overview','xray'].includes(page)||(page==='inbounds'&&autoInbounds&&Date.now()-lastPoll>=autoInbounds*1000-500))refresh(false,true);
+ },5000);
  screenEl.innerHTML='<p role="status">Reading host counters…</p>';
  if(!startUnlockSweep(origin))applyGate();
  refresh(true);
@@ -479,11 +1119,9 @@ function initAuth(){
   if(session)startSession(session);
  };
 }
-function dialog(title,body){
- layer.innerHTML='<div class="card-head"><h2 id="dialog-title">'+title+'</h2><button class="btn icon-btn" data-action="close" aria-label="Close">×</button></div>'+body;
- layer.setAttribute('aria-labelledby','dialog-title');layer.showModal();
-}
-const choices=[['New inbound','edit:new','plus'],['Overview','overview','overview'],['Inbounds','inbounds','inbounds'],['Xray','xray','xray'],['Settings','settings','settings'],['CPU history','cpu','history'],['Refresh','refresh','refresh'],['Appearance','theme','sun'],['Lock console','lock','lock']];
+const choices=[['Host details','host','server'],['Activity log','events','logs'],['Generated configuration','config','config'],
+ ['Server commands','guide','menu'],['Backup and restore','guide:backup','backup'],['Set up HTTPS','guide:panel','lock'],['Import inbound','edit:import','plus'],
+ ['New inbound','edit:new','plus'],['Overview','overview','overview'],['Inbounds','inbounds','inbounds'],['Xray','xray','xray'],['Settings','settings','settings'],['CPU history','cpu','history'],['Refresh','refresh','refresh'],['Appearance','theme','sun'],['Lock console','lock','lock']];
 function commands(q=''){
  return choices.filter(([label])=>label.toLowerCase().includes(q.toLowerCase())).map(([label,key,glyph])=>'<button class="row-btn" data-action="'+key+'">'+icon(glyph)+label+'</button>').join('')||'<p>No matches</p>';
 }
@@ -494,9 +1132,13 @@ function act(a){
  if(a.startsWith('theme-')){setTheme(a.slice(6));render();return}
  if(consoleLocked||unlockSweepActive)return;
  if(a.startsWith('edit:'))return editAction(a);
+ if(a.startsWith('route:'))return routeAction(a);
+ if(a==='host')return hostDetails();
+ if(a==='events'||a==='config')return inspect(a);
+ if(a==='guide'||a.startsWith('guide:'))return guide(a.split(':')[1]);
  if(Object.hasOwn(names,a)){
   page=a;render();window.scrollTo(0,0);
-  if(a!=='settings')refresh(false,true);
+  refresh(a==='settings',true);
   return
  }
  if(a==='lock')return lockConsole();
@@ -505,9 +1147,14 @@ function act(a){
   dialog(a==='command'?'Search':'Operations',(a==='command'?'<input type="search" id="commands" placeholder="Search commands" aria-label="Commands">':'')+'<div id="search-results">'+commands()+'</div>');
   $('#commands')?.focus();return
  }
- if(a==='cpu'){dialog('CPU history',graph('cpu')+'<p class="hint">Up to '+range+' of observed host CPU use.</p>');initCharts(layer);return}
+ if(a==='cpu')return cpuDetails();
  if(a==='next'||a==='prev'){offset+=a==='next'?pageSize():-pageSize();$('#rows').innerHTML=list()}
 }
+document.addEventListener('change',e=>{
+ if(e.target.id==='cpuRange'){cpuRange=e.target.value;$('#cpuPlot').innerHTML=graph('cpu');initCharts(layer)}
+ if(e.target.id==='networkRange'){range=e.target.value;render()}
+ if(e.target.id==='refreshInterval'){autoInbounds=Number(e.target.value);if(autoInbounds)refresh(true)}
+});
 document.addEventListener('input',e=>{
  if(e.target.id==='commands')$('#search-results').innerHTML=commands(e.target.value);
  if(e.target.id==='find'||e.target.id==='state'){
@@ -517,7 +1164,6 @@ document.addEventListener('input',e=>{
 document.addEventListener('click',e=>{
  const b=e.target.closest('button');
  if(!b)return;
- if(b.dataset.range){range=b.dataset.range;render();return}
  const a=b.dataset.page||b.dataset.action;
  if(a)act(a);
 });
@@ -527,5 +1173,6 @@ document.addEventListener('keydown',e=>{
 });
 window.addEventListener('pagehide',()=>{if(!consoleLocked)lockConsole()});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!consoleLocked&&Date.now()>=deadline)lockConsole()});
-layer.oncancel=()=>{layer.innerHTML=''};
+layer.oncancel=()=>{sheetCounter++;layer.innerHTML=''};
 restoreAppearance();initAuth();initOpening();
+
