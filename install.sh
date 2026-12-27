@@ -42,7 +42,7 @@ if [[ ! -f /etc/nodal/pin ]]; then
   CREDENTIALS_DIRECTORY="$tmp" /usr/bin/python3 -EsB server.py set-pin
 fi
 install -d -m 0755 /opt/nodal /opt/nodal/web
-touch /opt/nodal/.standalone
+install -m 0600 /dev/null /opt/nodal/.standalone
 if ! getent passwd nodal >/dev/null; then
   useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin nodal
 fi

@@ -44,7 +44,8 @@ def owned(path, *, directory=False):
     info = path.lstat()
     expected = stat.S_ISDIR if directory else stat.S_ISREG
     require(expected(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022
-            and path.resolve() == path, f'Unverified path: {path}')
+            and path.resolve() == path,
+            f'Unverified path: {path} (uid={info.st_uid}, mode={info.st_mode:o})')
 
 
 def account():
@@ -84,7 +85,11 @@ def plan():
     owned(APP, directory=True)
     legacy = (APP / '.nodal-monitor').is_file()
     marker = APP / ('.nodal-monitor' if legacy else '.standalone')
-    owned(marker)
+    # Older installers used touch. The empty marker can inherit ACL mask bits from
+    # /opt. It is never read or executed. Verify its identity inside the trusted dir.
+    info = marker.lstat()
+    require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1,
+            f'Unverified Nodal marker: {marker} (uid={info.st_uid}, mode={info.st_mode:o})')
     paths = [ETC, EXPORT] if legacy else [ETC, RUNTIME, STATE, BACKUPS]
     check_trees([*paths, APP])
     units = []

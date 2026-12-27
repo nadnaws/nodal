@@ -47,8 +47,23 @@ class Removal(unittest.TestCase):
         with patch('builtins.input',return_value='UNINSTALL'):
             self.assertEqual(cli.menu_args('uninstall'),['uninstall','--yes'])
 
+    def fake_marker(self,path):
+        info=path.stat(follow_symlinks=False)
+        if path!=self.marker:
+            return info
+        from types import SimpleNamespace
+        return SimpleNamespace(st_mode=info.st_mode,st_uid=0,st_nlink=info.st_nlink)
+
     def test_refuse_wrong_installation(self):
-        self.assertEqual(purge.plan()[2],[self.unit])
+        self.marker.chmod(0o660)
+        with patch.object(Path,'lstat',autospec=True,side_effect=self.fake_marker):
+            self.assertEqual(purge.plan()[2],[self.unit])
+        self.marker.unlink()
+        self.marker.symlink_to(self.unit)
+        with self.assertRaises(ValueError):
+            purge.plan()
+        self.marker.unlink()
+        self.marker.touch()
         self.unit.write_text('ExecStart=/opt/different\n')
         with self.assertRaises(ValueError):
             purge.plan()
