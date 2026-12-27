@@ -994,6 +994,7 @@ def review(args, baseline):
 
 def client_scope(args, *, subscriptions=False):
     args.sub_port = subscription_port() if subscriptions else '0'
+    print(color('Choose y for remote devices, n for loopback only.', 33))
     print('Public access binds client inbounds and any enabled subscription feed to all IPv4 interfaces.')
     args.visibility = 'public' if confirm('Allow public IPv4 clients?') else 'local'
 
@@ -1070,7 +1071,10 @@ def setup_identity(p, settings):
             print('Choose skip for a private console with separate client TLS.')
             source = certificate_source(['certbot', 'import', 'skip'])
             if source != 'skip':
-                settings = review(p.parse_args(tls_args('panel', source=source)), settings)
+                args = p.parse_args(tls_args('panel', source=source, initial=fresh))
+                if fresh:
+                    args.port = selected_port
+                settings = review(args, settings)
                 if settings is None:
                     return None
         else:
@@ -1164,7 +1168,10 @@ def setup(p):
             print(f'VLESS uses loopback TCP {port}. For remote clients, review the firewall and run sudo nodal visibility public.')
     if settings['DOMAIN'] and settings['SUB_PORT'] == '0' and settings['PANEL_PORT'] != '9443':
         print('Optional HTTPS subscriptions can be enabled with sudo nodal subscriptions 9443.')
-    print('Run sudo nodal setup to resume or sudo nodal for the management menu.')
+    if os.getenv('NODAL_INSTALL_SUMMARY') == '1':
+        command_guide()
+    else:
+        print('Run sudo nodal setup to resume or sudo nodal for the management menu.')
 
 
 def menu_args(command):
@@ -1210,6 +1217,23 @@ def banner(title):
     print(color('═' * 43))
     print(color(title.center(43)))
     print(color('═' * 43))
+
+
+def command_guide():
+    print()
+    print('┌' + '─'*55 + '┐')
+    print('│  ' + color('Nodal control menu usages (subcommands):'.ljust(53), 34) + '│')
+    print('│' + ' '*55 + '│')
+    for command, description in (
+            ('', 'Admin Management Script'), ('start', 'Start'), ('stop', 'Stop'),
+            ('restart', 'Restart'), ('status', 'Current Status and Settings'),
+            ('setup', 'Panel and Client Setup'), ('enable', 'Enable Autostart on OS Startup'),
+            ('disable', 'Disable Autostart on OS Startup'), ('logs', 'Check Logs'),
+            ('certs', 'Check SSL Certificates'), ('doctor', 'Check Service Health'),
+            ('backup', 'Create Backup'), ('--help', 'All Commands')):
+        label = ('sudo nodal ' + command).rstrip()
+        print('│  ' + color(label.ljust(20), 34) + '- ' + description.ljust(31) + '│')
+    print('└' + '─'*55 + '┘')
 
 
 def installation_summary(settings, failed):

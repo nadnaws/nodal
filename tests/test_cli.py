@@ -246,6 +246,10 @@ class CommandTests(unittest.TestCase):
         lines = self.output.getvalue().strip().splitlines()
         panel = lines[:lines.index('')]
         self.assertTrue(all(len(row)==50 for row in panel))
+        self.output.truncate(0)
+        self.output.seek(0)
+        cli.command_guide()
+        self.assertTrue(all(len(row)==57 for row in self.output.getvalue().strip().splitlines()))
         self.assertEqual(len(cli.MENU), 27)
         self.assertEqual(cli.MENU[19][1], 'ssl')
         self.assertIn('Panel state: Running', lines)
