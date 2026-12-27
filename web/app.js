@@ -1223,7 +1223,7 @@ function clientTLSGuide(){
  ${hint(panel?'Choose y to reuse the HTTPS panel’s hostname and certificate for clients, including renewals. Choose advanced to use a separate certificate.':
   'Choose Let’s Encrypt for a domain, Cloudflare DNS or an existing certificate. The panel and clients can share one certificate. Choose Advanced Setup for separate domains.')}
  ${hint('The standard Let’s Encrypt option needs DNS pointing to the server and public TCP port 80 for issuance and renewal.')}
- ${hint('Choose public access for remote devices or local access for this server only. The panel keeps its PIN and IP allowlist.')}
+ ${hint('Choose public access for remote devices or local access for this server only. The panel has separate IP settings and always requires a PIN.')}
  ${hint('On an empty server, setup can create the first VLESS client. After setup, unlock the console again. Open Profile QR, choose Quick create or enable a saved client in Inbounds.')}`:
  `${hint('Client TLS is configured for '+inventory.domain+'. The HTTPS panel keeps its own access rules.')}
  <strong>Allow remote clients</strong>
@@ -1240,9 +1240,9 @@ function clientTLSGuide(){
 function guide(which){
  if(which==='clients')return dialog('Client TLS and subscriptions',clientTLSGuide(),true);
  const sections=[
- ['panel','HTTPS panel','Replace DOMAIN, FULLCHAIN and KEY with the host name and certificate paths. ADMIN_IP must be the IPv4 address you connect from. Keep SSH access open while changing the allowlist. SLUG must be 8–48 letters, digits, hyphens or underscores. Use / to reset the panel path. The private recovery address stays unchanged.',[
+ ['panel','HTTPS panel','Replace DOMAIN, FULLCHAIN and KEY with the host name and certificate paths. Use any for access from all IPv4 addresses or replace ADMIN_IP with your trusted address. With any, everyone who can reach the port can try the PIN. Check the host and provider firewall rules. SLUG must be 8–48 letters, digits, hyphens or underscores. Use / to reset the panel path. The private recovery address stays unchanged.',[
    'sudo nodal setup','sudo nodal panel DOMAIN FULLCHAIN KEY --allow ADMIN_IP --port 54321',
-   'sudo nodal allow ADMIN_IP','sudo nodal port 54321','sudo nodal base-path SLUG','sudo nodal base-path /','sudo nodal panel-off']],
+   'sudo nodal allow any','sudo nodal allow ADMIN_IP','sudo nodal port 54321','sudo nodal base-path SLUG','sudo nodal base-path /','sudo nodal panel-off']],
  ['clients','Client TLS and subscriptions'],
  ['certs','Certificate management','The Certbot commands below require a reachable port 80 and DNS pointing to this host. Requesting a certificate means accepting the certificate authority’s terms.',[
    'sudo nodal certbot panel DOMAIN --allow ADMIN_IP --port 54321 --email EMAIL',

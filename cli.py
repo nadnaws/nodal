@@ -116,8 +116,8 @@ def validate(settings, state):
     if panel:
         settings['PANEL_DOMAIN'] = domain_name(settings['PANEL_DOMAIN'])
         ranges = allowed_networks(settings['PANEL_ALLOW'])
-        settings['PANEL_ALLOW'] = ','.join(str(n.network_address) if n.prefixlen == 32 else str(n)
-                                           for n in ranges)
+        settings['PANEL_ALLOW'] = 'any' if ranges[0].prefixlen == 0 else ','.join(
+            str(n.network_address) if n.prefixlen == 32 else str(n) for n in ranges)
     else:
         check(not settings['PANEL_DOMAIN'] and not settings['PANEL_ALLOW']
               and settings['PANEL_ACME'] == '0', 'Panel settings require an HTTPS port.')
@@ -454,7 +454,7 @@ def update_settings(args, baseline=None):
         check(settings['PANEL_PORT'] != '0', 'Set up panel HTTPS first with sudo nodal setup.')
         settings['PANEL_PATH'] = '' if args.slug == '/' else args.slug
     elif command in ('port', 'allow'):
-        check(settings['PANEL_PORT'] != '0', 'Configure panel HTTPS with sudo nodal panel first.')
+        check(settings['PANEL_PORT'] != '0', 'Configure panel HTTPS with sudo nodal setup first.')
         if command == 'port':
             settings['PANEL_PORT'] = str(port_number(args.port))
         else:
@@ -510,11 +510,18 @@ def configure(args, baseline=None):
         return settings
 
 
+def access_label(settings):
+    return 'Any IPv4 address' if settings['PANEL_ALLOW'] == 'any' else settings['PANEL_ALLOW']
+
+
 def describe(settings):
     print(f'Private console   http://127.0.0.1:{PRIVATE}/  (SSH forwarding)')
     if settings['PANEL_PORT'] != '0':
         print(f"HTTPS panel       https://{settings['PANEL_DOMAIN']}:{settings['PANEL_PORT']}{panel_path(settings['PANEL_PATH'])}")
-        print(f"Allowed peers     {settings['PANEL_ALLOW']}  (PIN required)")
+        print('Allowed peers    ', access_label(settings), '(PIN required)')
+        if settings['PANEL_ALLOW'] == 'any':
+            print('Public login     ', 'Anyone who can reach this port can attempt the PIN.')
+            print('Firewall         ', 'Check provider rules and host rules. Nodal menu 22 manages active UFW.')
         print('Panel TLS        ', 'Certbot' if settings['PANEL_ACME'] == '1' else 'manual import')
     else:
         print('HTTPS panel       off')
@@ -590,10 +597,11 @@ Nodal {VERSION} · Host administration
     http://127.0.0.1:{PRIVATE}/
 
   Set up HTTPS for administrators with a DNS name, certificate and your
-  trusted source IPv4 address. The IP check runs before TLS. A PIN is
+  source IPv4 address or any to accept all IPv4 addresses. A PIN is
   required on both consoles. Nodal leaves the host firewall unchanged.
     sudo nodal panel --help
     sudo nodal certbot panel --help
+    sudo nodal allow any
     sudo nodal panel-off
 
   Option 19 → 2 can reuse panel TLS or set up a separate client domain.
@@ -734,7 +742,12 @@ def geo(args):
 def run(args):
     command = args.command
     if command == 'setup':
-        setup(parser())
+        p = parser()
+        if args.any_ip and current()['PANEL_PORT'] != '0':
+            # Existing panel: change access only, without prompting for other setup steps.
+            run(p.parse_args(['allow', 'any']))
+        else:
+            setup(p, any_ip=args.any_ip)
     elif command == 'guide':
         guide()
     elif command == 'backups':
@@ -819,7 +832,10 @@ def parser():
         ('renew', 'Renew due Nodal certificates through Certbot'),
         ('deploy', 'Apply a matching Certbot renewal hook')
     ):
-        commands.add_parser(name, help=help_text)
+        command = commands.add_parser(name, help=help_text)
+        if name == 'setup':
+            command.add_argument('--any-ip', action='store_true',
+                                 help='Allow any IPv4 source on the PIN-protected HTTPS panel')
     commands.add_parser('base-path', help='Change the HTTPS web base path or reset with /').add_argument('slug')
     logs = commands.add_parser('logs', help='Read the service journal')
     logs.add_argument('-n', '--lines', type=int, default=60)
@@ -844,7 +860,7 @@ def parser():
     for sub in (upgrade, remove, install_geo, remove_geo):
         sub.add_argument('--yes', action='store_true', help='Confirm the operation')
     commands.add_parser('port', help='Change the HTTPS panel port').add_argument('port')
-    commands.add_parser('allow', help='Replace the panel IPv4 allowlist').add_argument('allow')
+    commands.add_parser('allow', help='Set HTTPS panel access to any or a list of IPv4 addresses/CIDRs').add_argument('allow')
     commands.add_parser('visibility', help='Set client and feed visibility').add_argument(
         'visibility', choices=('local', 'public'))
     commands.add_parser('subscriptions', help='Set HTTPS feed port or 0 to turn off').add_argument('sub_port')
@@ -866,7 +882,7 @@ def parser():
             else:
                 sub.add_argument('--email', required=True)
             if role == 'panel':
-                sub.add_argument('--allow', required=True, help='Comma-separated IPv4 addresses or CIDRs')
+                sub.add_argument('--allow', required=True, help='any or comma-separated IPv4 addresses or CIDRs')
                 sub.add_argument('--port', default=DEFAULT_PANEL, help=f'HTTPS port (default {DEFAULT_PANEL})')
             elif sub is manual:
                 sub.add_argument('sub_port', help='HTTPS feed port or 0 to disable')
@@ -930,11 +946,11 @@ def subscription_port():
 
 def admin_address(value):
     networks = allowed_networks(value)
-    check(len(networks) == 1 and networks[0].prefixlen == 32,
-          'Enter one admin IPv4 address. Use advanced for multiple IPs or networks.')
+    check(len(networks) == 1 and networks[0].prefixlen in (0, 32),
+          'Enter any or one admin IPv4 address. Use advanced for multiple IPs or networks.')
 
 
-def tls_args(role, *, source='', domain='', quick=False, initial=False):
+def tls_args(role, *, source='', domain='', quick=False, initial=False, any_ip=False):
     settings = current()
     if not source:
         options = ['certbot', 'import']
@@ -950,11 +966,15 @@ def tls_args(role, *, source='', domain='', quick=False, initial=False):
         else:
             parts = [role, domain, prompt('Full chain PEM path'), prompt('Private key PEM path')]
     if role == 'panel':
-        peer = ssh_source()
-        if peer:
-            print('Verify that the SSH address below is also your browser’s source address.')
-        allow = prompt('Allowed admin IPv4' if quick else 'Allowed admin IPv4 addresses or CIDRs, comma-separated',
-                       peer, admin_address if quick else allowed_networks)
+        if any_ip:
+            allow = 'any'
+        else:
+            peer = ssh_source()
+            if peer:
+                print('Verify that the SSH address below is also your browser’s source address.')
+            print('Type any to reach the HTTPS panel from any IPv4 address. The PIN is still required.')
+            allow = prompt('Allowed admin IPv4 or any' if quick else 'Allowed admin IPv4 addresses, CIDRs or any',
+                           peer, admin_address if quick else allowed_networks)
         parts += ['--allow', allow]
         if not quick and not initial:
             parts += ['--port', prompt('HTTPS panel port', str(DEFAULT_PANEL), port_number)]
@@ -1037,7 +1057,7 @@ def cloudflare_options(domain):
             '--dns-cloudflare-propagation-seconds', '30']
 
 
-def setup_identity(p, settings):
+def setup_identity(p, settings, *, any_ip=False):
     if settings['PANEL_PORT'] == '0':
         selected_port = str(DEFAULT_PANEL)
         fresh = os.getenv('NODAL_INITIAL_SETUP') == '1'
@@ -1055,7 +1075,7 @@ def setup_identity(p, settings):
             print(color(f'{i}.'), label)
         print(color('Note:', 34), 'Option 1 requires DNS pointing here and open TCP 80.')
         if not settings['DOMAIN']:
-            print('The panel and clients can share one certificate. Admin access requires an allowed IP and PIN.')
+            print('The panel and clients can share one certificate. Admin access always requires a PIN.')
         while True:
             answer = input('Choose an option or enter a DNS hostname [0-4, Enter for SSH]: ').strip().lower()
             if answer in ('', '0', 'skip', 'n', 'no'):
@@ -1075,7 +1095,7 @@ def setup_identity(p, settings):
             print('Choose skip for a private console with separate client TLS.')
             source = certificate_source(['certbot', 'import', 'skip'])
             if source != 'skip':
-                args = p.parse_args(tls_args('panel', source=source, initial=fresh))
+                args = p.parse_args(tls_args('panel', source=source, initial=fresh, any_ip=any_ip))
                 if fresh:
                     args.port = selected_port
                 settings = review(args, settings)
@@ -1084,7 +1104,7 @@ def setup_identity(p, settings):
         else:
             quick = answer != 'import'
             args = p.parse_args(tls_args('panel', source='certbot' if quick else 'import',
-                                         domain=answer if quick else '', quick=quick, initial=fresh))
+                                         domain=answer if quick else '', quick=quick, initial=fresh, any_ip=any_ip))
             args.cloudflare = cloudflare
             if quick or fresh:
                 args.port = selected_port
@@ -1141,14 +1161,14 @@ def first_vless(settings):
     return port
 
 
-def setup(p):
+def setup(p, *, any_ip=False):
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         print('Run sudo nodal setup in an interactive terminal.')
         return
     port = None
     failed = False
     try:
-        settings = setup_identity(p, current())
+        settings = setup_identity(p, current(), any_ip=any_ip)
         if settings and settings['DOMAIN']:
             port = first_vless(settings)
     except (KeyboardInterrupt, EOFError):
@@ -1164,7 +1184,7 @@ def setup(p):
     if settings['PANEL_PORT'] == '0':
         print(f'On your computer, run ssh -N -L 127.0.0.1:{PRIVATE}:127.0.0.1:{PRIVATE} user@server')
     else:
-        print('Open the HTTPS panel from an allowed address and enter your PIN.')
+        print('Open the HTTPS panel and enter your PIN.')
     if port:
         if settings['PUBLIC'] == '1':
             print(f"VLESS uses {settings['DOMAIN']} on TCP {port}. Allow that port for remote clients.")
@@ -1209,7 +1229,7 @@ def menu_args(command):
                 parts += [prompt('Local .dat file'), '--sha256', prompt('Published SHA-256')]
             parts.append('--yes')
     elif command in ('allow', 'port', 'subscriptions', 'visibility'):
-        parts.append(prompt({'allow': 'Replacement IPv4 allowlist', 'port': 'Panel port',
+        parts.append(prompt({'allow': 'Panel access (any or comma-separated IPv4 addresses/CIDRs)', 'port': 'Panel port',
                              'visibility': 'Client visibility (local/public)',
                              'subscriptions': 'Subscription port (0 disables)'}[command]))
     return parts
@@ -1257,7 +1277,7 @@ def installation_summary(settings, failed):
     print(color('═' * 43))
     if online:
         print(color('SSL Certificate: Enabled and configured', 33))
-        print('Allowed peers:', settings['PANEL_ALLOW'])
+        print('Allowed peers:', access_label(settings))
     else:
         print(color('Private console only. HTTPS is off.', 33))
 
@@ -1381,7 +1401,8 @@ def menu_action(p, title, command):
         review(p.parse_args(menu_args(command)), baseline)
         return
     if command == 'allow':
-        print('Panel IP allowlist (admin access only):', current()['PANEL_ALLOW'] or 'HTTPS off')
+        print('Panel access:', access_label(current()) or 'HTTPS off')
+        print('Type any to make the PIN screen reachable from every IPv4 address.')
     if command in ('menu-update', 'legacy'):
         if command == 'legacy':
             print('Use an older, compatible Nodal installer. Older versions may not understand newer data.')

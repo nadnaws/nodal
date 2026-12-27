@@ -4,6 +4,10 @@ set -euo pipefail
 cd "$(dirname "$0")"
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bin:/snap/bin
 umask 077
+if (( $# > 1 )) || [[ $# == 1 && $1 != --any-ip ]]; then
+  echo 'Usage: sudo bash install.sh [--any-ip]' >&2
+  exit 2
+fi
 [[ $EUID == 0 ]] || { echo 'Run sudo ./install.sh'; exit 1; }
 [[ -d /run/systemd/system && -e /proc/net/dev ]] || { echo 'Use an Ubuntu Server host with systemd.'; exit 1; }
 [[ $(systemctl --version | awk 'NR==1{print $2}') -ge 249 ]] || { echo 'systemd 249 or newer required.'; exit 1; }
@@ -77,7 +81,7 @@ assert r.status==200 and b"Nodal" in r.read()
 c.request("GET","/api/inbounds")
 assert c.getresponse().status==401' 2>/dev/null && { /usr/bin/python3 -IsB -c 'import json; raise SystemExit(0 if json.load(open("/var/lib/nodal/state.json")).get("paused") else 1)' 2>/dev/null || /opt/nodal/xray api statsquery --server=127.0.0.1:18765 -timeout 1 >/dev/null 2>&1; }; then
     if [[ -t 0 && -t 1 && ${NODAL_SKIP_SETUP:-0} != 1 ]]; then
-      NODAL_INSTALL_SUMMARY=1 /usr/local/bin/nodal setup
+      NODAL_INSTALL_SUMMARY=1 /usr/local/bin/nodal setup "$@"
     else
       echo 'Nodal is ready. Private console on this server at http://127.0.0.1:8765/'
       echo 'Use sudo nodal setup for HTTPS and clients or sudo nodal for the menu.'

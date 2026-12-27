@@ -72,6 +72,36 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(ask.call_count, len(answers), self.errors.getvalue())
         return [item.args[0] for item in ask.call_args_list]
 
+    def test_any_ip_setup_and_restore(self):
+        self.setup_fixtures()
+        with patch('builtins.input', side_effect=['panel.example.org','me@example.org','n','yes','n']) as ask:
+            self.command('setup','--any-ip')
+        self.assertFalse(any('Allowed admin' in item.args[0] for item in ask.call_args_list))
+        initial_settings = cli.current()
+        self.assertEqual(initial_settings['PANEL_ALLOW'],'any')
+        self.assertEqual(initial_settings['PUBLIC'],'0')
+        self.assertIn('Any IPv4 address',self.output.getvalue())
+        self.command('allow','198.51.100.17')
+        self.assertEqual(cli.current()['PANEL_ALLOW'], '198.51.100.17')
+        with patch('builtins.input',side_effect=AssertionError('Existing HTTPS setup must not prompt')):
+            self.command('setup','--any-ip')
+        self.assertEqual(cli.current(),initial_settings)
+        self.issue.assert_called_once()
+        with patch('builtins.input',return_value='ANY'):
+            self.command(*cli.menu_args('allow'))
+        self.assertEqual(cli.current(),initial_settings)
+        self.command('allow','192.0.2.1')
+        self.assertEqual(cli.current(),dict(initial_settings,PANEL_ALLOW='192.0.2.1'))
+
+    def test_setup_accepts_any_in_place_of_address(self):
+        self.setup_fixtures()
+        self.wizard('panel.example.org','me@example.org','any','','y','')
+        self.assertEqual(cli.current()['PANEL_ALLOW'],'any')
+        for bad in ('','*','0.0.0.0/0','any,127.0.0.1','127.0.0.1,any'):
+            with self.assertRaises(ValueError):
+                self.command('allow',bad)
+        self.assertEqual(cli.current()['PANEL_ALLOW'],'any')
+
     def test_guided_single_certificate_and_first_vless(self):
         self.setup_fixtures()
         os.environ['SSH_CONNECTION'] = '192.0.2.13 55222 198.51.100.1 22'

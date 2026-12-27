@@ -3,6 +3,10 @@
 nodal_install_main() (
   set -euo pipefail
   umask 077
+  if (( $# > 1 )) || [[ $# == 1 && $1 != --any-ip ]]; then
+    echo 'Usage: bash get.sh [--any-ip]' >&2
+    exit 2
+  fi
   if ! ( : </dev/tty ) 2>/dev/null; then
     echo 'Open an interactive SSH session for PIN and TLS setup.' >&2
     exit 1
@@ -25,6 +29,6 @@ nodal_install_main() (
   tar -xzf "$tmp/nodal.tar.gz" -C "$tmp/source" --strip-components=1 --no-same-owner
   cd "$tmp/source"
   bash -n install.sh
-  "${elevate[@]}" /bin/bash ./install.sh </dev/tty
+  "${elevate[@]}" /bin/bash ./install.sh "$@" </dev/tty
 )
-nodal_install_main
+nodal_install_main "$@"

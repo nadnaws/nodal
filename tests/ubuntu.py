@@ -71,17 +71,17 @@ def tty(args,answers):
         print(pending.decode(errors='replace').replace(pin,'***').split('vless://')[0])
         raise AssertionError('Interactive command failed')
 
-def install(first=True):
+def install(first=True,any_ip=False):
     prompts=[(b'Nodal PIN:',pin),(b'Confirm PIN:',pin),
              (b'customize the Panel Port', ''),(b'Choose an option or enter', '0')]
-    if first:
+    if first or any_ip:
         # Exercise the public bootstrap against this exact branch, without fetching the old main.
         with tempfile.TemporaryDirectory() as tmp:
             curl=Path(tmp)/'curl'
             curl.write_text('#!/bin/sh\nset -eu\nwhile [ "$1" != "-o" ]; do shift; done\ncp /tmp/nodal-source.tar.gz "$2"\n')
             curl.chmod(0o700)
             script=repo/'get.sh'
-            tty(['/usr/bin/env','PATH='+tmp+':'+os.environ['PATH'],'/bin/bash',str(script)],prompts)
+            tty(['/usr/bin/env','PATH='+tmp+':'+os.environ['PATH'],'/bin/bash',str(script)]+(['--any-ip'] if any_ip else []),prompts if first else [])
     else:
         tty(['/bin/bash','/tmp/nodal-install.sh'],[])
     assert 'certbot' in run('certbot','--version').lower()
@@ -91,7 +91,7 @@ def install(first=True):
     assert run('systemctl','is-enabled','nodal')=='enabled'
     assert run('stat','-c','%a:%U','/etc/nodal/pin')=='600:root'
     assert run('stat','-c','%a:%U','/etc/nodal/nodal.conf')=='600:root'
-    assert '0.4.2' in run(cli,'version')
+    assert '0.4.3' in run(cli,'version')
     run(cli,'status')
 
 def dns_fixture():
@@ -134,10 +134,17 @@ def api(path,body=None,status=200,port=54321,source=local,name=host):
     finally:
         connection.close()
 
-def login(port=54321):
+def login(port=54321,source=local):
     global token
-    token=api('/api/unlock',dict(pin=pin),port=port)['token']
-    return api('/api/status',port=port)
+    token=api('/api/unlock',dict(pin=pin),port=port,source=source)['token']
+    return api('/api/status',port=port,source=source)
+
+def assert_panel_denied(source):
+    try:
+        api('/',source=source)
+    except OSError:
+        return
+    raise AssertionError('Unexpected HTTPS access from excluded address')
 
 def manage(action,**fields):
     revision=api('/api/inbounds')['revision']
@@ -192,12 +199,8 @@ with tempfile.TemporaryDirectory() as tmp:
     run(cli,'panel-off',ok=False)
     token=''
     api('/api/status',status=401)
-    try:
-        api('/',source='127.0.0.2')
-    except OSError:
-        pass
-    else:
-        raise AssertionError('Unexpected HTTPS access from excluded address')
+    peer='127.0.0.2'
+    assert_panel_denied(peer)
     info=login()
     assert info['secure'] and info['panel']=='https://'+host+':54321'
     assert info['certificates']['panel']>time.time() and info['xrayVersion']
@@ -210,6 +213,14 @@ with tempfile.TemporaryDirectory() as tmp:
     assert urlsplit(manage('share',id=shared,client=uid)['link']).hostname==host
     tty([cli,'setup'],[])
     assert len(api('/api/inbounds')['items'])==1
+    install(first=False,any_ip=True)
+    token=''
+    api('/api/status',status=401,source=peer)
+    assert login(source=peer)['secure']
+    assert api('/api/inbounds',source=peer)['items'][0]['id']==shared
+    run(cli,'allow',local)
+    assert login()['secure']
+    assert_panel_denied(peer)
     manage('delete-client',id=shared,client=uid)
     manage('delete-inbound',id=shared)
     assert info['host']['threads'] and len(info['host']['load'])==3
@@ -225,7 +236,23 @@ with tempfile.TemporaryDirectory() as tmp:
     run(cli,'port','54322')
     login(54322)
     run(cli,'port','54321')
+    print('Checking unrestricted HTTPS access, PIN protection and restored IP filtering',flush=True)
+    run(cli,'allow','any')
+    for source in (local,peer):
+        token=''
+        assert api('/',source=source)
+        api('/api/status',status=401,source=source)
+        api('/api/unlock',dict(pin=new_pin(pin)),status=401,source=source)
+        assert login(source=source)['secure']
+    assert not login(8765)['secure']
+    try:
+        with socket.create_connection((peer,8765),timeout=5):
+            raise AssertionError('Private listener is reachable beyond 127.0.0.1')
+    except ConnectionRefusedError:
+        pass
     run(cli,'allow','127.0.0.1,192.0.2.5')
+    assert login()['secure']
+    assert_panel_denied(peer)
     with socket.socket() as busy:
         busy.bind((local,0))
         busy.listen()

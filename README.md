@@ -1,4 +1,4 @@
-# Nodal Standalone 0.4.2
+# Nodal Standalone 0.4.3
 
 Nodal manages one Ubuntu host. The PIN console, client records, traffic accounting, HTTPS subscriptions, TLS setup and service controls are native Nodal components. A bundled Xray-core process handles network traffic. No external dashboard or database server is required.
 
@@ -10,8 +10,8 @@ From an interactive Ubuntu SSH session, use the following command when the GitHu
 curl -fsSL https://raw.githubusercontent.com/nadnaws/nodal/main/get.sh | bash
 ```
 
-1. Set your PIN on first install. Press Enter to keep port 54321. Choose **1** or type the domain directly. Enter a contact email. Confirm your admin IPv4 address. Public TCP 80 must be available during certificate issuance and renewal. For an existing certificate choose **3**. For separate domains choose **4**. Leave the domain blank to keep private SSH access.
-2. Review the plan. Only enable public clients when you intend remote access. Panel access uses HTTPS on TCP 54321, the IP allowlist and the PIN. The wizard can use a single certificate for both the panel and client traffic. Active client ports remain separate from the panel.
+1. Set your PIN on first install. Press Enter to keep port 54321. Choose **1** or type the domain directly. Enter a contact email. Enter `any` for all IPv4 addresses or confirm a trusted address. Public TCP 80 must be available during certificate issuance and renewal. For an existing certificate choose **3**. For separate domains choose **4**. Leave the domain blank to keep private SSH access.
+2. Review the plan. Only enable public clients when you intend remote access. Panel access uses HTTPS on TCP 54321, your selected IP access policy and the PIN. The wizard can use a single certificate for both the panel and client traffic. Active client ports remain separate from the panel.
 3. Accept the certificate terms only if you agree. Choose first client creation to receive a private VLESS link in the terminal. The first profile uses TCP 8443 with TLS and Vision. Allow that port for remote users. The dashboard can also create a VLESS inbound and its first client together, then show a QR code.
 4. If the panel is already installed and client TLS is missing, rerun `sudo nodal setup` to reuse the existing panel certificate. The installer does not change firewall rules. Avoid sharing a full client link or QR code in logs or screenshots.
 
@@ -27,7 +27,7 @@ Run `sudo nodal`. The menu shows live service, autostart and Xray status. The pr
 | 11–18 | Control the service, restart Xray, check status and logs, manage autostart. |
 | 19 | Set up panel or client TLS, inspect or renew certificates, disable panel HTTPS or resume guided setup. |
 | 20 | Use a Cloudflare DNS challenge. The Ubuntu Certbot plugin stores a DNS edit token in a root-only file under `/etc/letsencrypt/nodal-dns` for renewal. Restrict the token to the relevant zone. Keep the panel record DNS-only so the allowlist sees the real peer. |
-| 21–23 | Replace the admin IP allowlist, manage Nodal TCP rules in active UFW or generate an SSH forwarding command. Option 21 controls panel access only. |
+| 21–23 | Choose any IPv4 address or a specific allowlist, manage Nodal TCP rules in active UFW or generate an SSH forwarding command. Option 21 controls panel access only. |
 | 24–26 | Try BBR until reboot, manage verified Geo files or run the Ookla CLI if installed. |
 
 ### Connection options
@@ -39,12 +39,12 @@ Leave advanced fields blank to use the configured domain. **Address** is the DNS
 Use an interactive shell on Ubuntu Server 22.04 or 24.04 with systemd 249+, tar, gzip, Bash and coreutils. The installer prepares Python 3, OpenSSL, CA certificates and Certbot before PIN setup. If packages are missing it needs access to Ubuntu mirrors. It enables Universe if APT cannot find Certbot. The Ubuntu Certbot timer is enabled for automatic renewal. An existing Certbot installation is reused. The installer contains Linux AMD64 and ARM64 builds. Check the SHA-256 digest against a trusted copy before running with administrator privileges.
 
 ```bash
-sudo bash nodal-install-0.4.2.sh
+sudo bash nodal-install-0.4.3.sh
 ```
 
-From an extracted source archive, use `sudo bash install.sh` instead. To check a self-contained package without installing it, use `bash nodal-install-0.4.2.sh --verify-only`. This tests integrity, not publisher identity. The first installation prompts twice for a six-digit PIN. An upgrade of a marked standalone installation reuses the verifier, settings, client credentials and usage records. Back up before upgrading. A fresh installation starts the service and enables autostart.
+From an extracted source archive, use `sudo bash install.sh` instead. To check a self-contained package without installing it, use `bash nodal-install-0.4.3.sh --verify-only`. This tests integrity, not publisher identity. The first installation prompts twice for a six-digit PIN. An upgrade of a marked standalone installation reuses the verifier, settings, client credentials and usage records. Back up before upgrading. A fresh installation starts the service and enables autostart.
 
-After the startup check, the installer offers setup for missing HTTPS and client TLS identities. Rerun `sudo nodal setup` at any time. The panel uses its own allowlist and PIN. Clients use their own ports, even when both services share a certificate. Declining client TLS leaves clients disabled until setup is complete.
+After the startup check, the installer offers setup for missing HTTPS and client TLS identities. Rerun `sudo nodal setup` at any time. The panel has its own IP access policy and PIN. Clients use their own ports, even when both services share a certificate. Declining client TLS leaves clients disabled until setup is complete.
 
 Run `sudo nodal` to open the menu. Use `sudo nodal doctor` for a health check or `sudo nodal logs -n 40` if the panel fails to start. The on-disk PIN verifier stays root-owned at mode 0600. Systemd passes a read-only credential to the service user.
 
@@ -56,9 +56,23 @@ The private recovery endpoint is `http://127.0.0.1:8765/` on the server. For a r
 ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:9876:127.0.0.1:8765 user@server
 ```
 
-For HTTPS, point the panel domain's A record directly at the server. Replace all example values, especially the administrator's public IPv4 address. Allow TCP 54321 only from trusted addresses in your provider and host firewalls. Nodal checks the actual peer before the TLS handshake and ignores forwarding headers. Avoid shared proxy or CDN addresses. Keep an SSH session available until you have verified the allowlist.
+For HTTPS, point the panel domain's A record directly at the server. Use a trusted address for restricted access or `any` for public IPv4 access. Nodal checks the actual peer before the TLS handshake and ignores forwarding headers. Avoid shared proxy or CDN addresses. Keep an SSH session available until you have verified the allowlist.
 
-Use **one** of these two methods.
+### Allow any IP on the HTTPS panel
+
+On an existing HTTPS installation with version 0.4.3 or later run `sudo nodal allow any`. Menu 21 accepts the same keyword. To install or upgrade in one step and choose public panel access, run the following in an interactive SSH terminal.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/nadnaws/nodal/main/get.sh | bash -s -- --any-ip
+```
+
+On a fresh server this skips the admin IP prompt during HTTPS setup. With an existing HTTPS panel it replaces the source restriction without changing the domain, port, base path, PIN or client settings. A normal upgrade retains existing access settings. A restart ends active panel sessions and may briefly interrupt traffic.
+
+Anyone who can reach the HTTPS port can try the six-digit PIN and trigger a temporary login lockout. Keep the PIN private and difficult to guess. Access still depends on the host and provider firewall. If necessary use menu 22 to add the panel TCP port on active UFW. Nodal does not open ports automatically. To restrict access again, run `sudo nodal allow 192.0.2.74` with your own address. The private recovery console stays on loopback.
+
+### Configure HTTPS manually
+
+Use **one** of these two methods. For public access substitute `--allow any` for the example address.
 
 - Import an existing trusted PEM certificate and unencrypted matching key.
 

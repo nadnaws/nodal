@@ -4,7 +4,7 @@ import re
 import ssl
 from pathlib import Path
 
-VERSION = '0.4.2'
+VERSION = '0.4.3'
 DEFAULT_PANEL = 54321
 PRIVATE = 8765
 STATS = 18765
@@ -32,6 +32,9 @@ def port_number(value, optional=False):
 
 
 def allowed_networks(text):
+    # Only the explicit keyword enables all sources. Empty/invalid settings fail closed.
+    if text.strip().lower() == 'any':
+        return (ipaddress.IPv4Network('0.0.0.0/0'),)
     result=[]
     for part in text.split(','):
         try:
@@ -39,7 +42,7 @@ def allowed_networks(text):
         except ValueError:
             raise ValueError('Use comma-separated IPv4 addresses or CIDR networks such as 192.0.2.0/24.') from None
         if net.prefixlen<8 or net.network_address.is_unspecified or net.is_multicast:
-            raise ValueError('Use specific admin addresses or networks of /8 or narrower. Open access is disabled.')
+            raise ValueError('Use specific admin addresses or networks of /8 or narrower. Use any alone to accept all IPv4 addresses.')
         if net not in result:
             result.append(net)
     return tuple(result)

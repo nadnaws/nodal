@@ -69,6 +69,9 @@ class HostUtilities(unittest.TestCase):
             conf['PUBLIC'] = '0'
             self.assertEqual(set(menu.tcp_rules()), {(54321, '192.0.2.8'), (54321, '198.51.100.0/28')})
 
+            conf['PANEL_ALLOW']='any'
+            self.assertEqual(menu.tcp_rules(), {(54321, menu.PUBLIC): 'HTTPS panel'})
+
     def test_ufw_never_enables_or_changes_ssh_or_unmanaged_rules(self):
         self.query.return_value = 'Status: inactive'
         self.choose('firewall')
