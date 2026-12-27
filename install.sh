@@ -1,16 +1,12 @@
 #!/usr/bin/env bash
-# Install only Nodal's own files. Verify the bundled executable before installation.
+# Check the bundled executable before preparing packages or replacing the service.
 set -euo pipefail
 cd "$(dirname "$0")"
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bin:/snap/bin
 umask 077
 [[ $EUID == 0 ]] || { echo 'Run sudo ./install.sh'; exit 1; }
 [[ -d /run/systemd/system && -e /proc/net/dev ]] || { echo 'Use an Ubuntu Server host with systemd.'; exit 1; }
-/usr/bin/python3 -EsB -c 'import sys, ssl, hashlib; assert sys.version_info >= (3,10) and hasattr(hashlib,"scrypt")'
 [[ $(systemctl --version | awk 'NR==1{print $2}') -ge 249 ]] || { echo 'systemd 249 or newer required.'; exit 1; }
-command -v openssl >/dev/null && [[ -s /etc/ssl/certs/ca-certificates.crt ]] || {
-  echo 'Install dependencies with sudo apt-get install openssl ca-certificates first.' >&2
-  exit 1
-}
 if [[ -e /usr/local/bin/nodal || -L /usr/local/bin/nodal ]]; then
   [[ -f /opt/nodal/.standalone && -f /opt/nodal/cli.py && ! -L /usr/local/bin/nodal ]] || {
     echo 'Existing /usr/local/bin/nodal command. Move it before installing.' >&2; exit 1
@@ -26,6 +22,10 @@ if [[ ! -f /opt/nodal/.standalone ]]; then
     if [[ -e $file || -L $file ]]; then echo "Existing path $file. Use a fresh host or back up and relocate the old installation first."; exit 1; fi
   done
   if getent passwd nodal >/dev/null || getent group nodal >/dev/null; then echo 'Account name nodal is in use.'; exit 1; fi
+fi
+printf '%s  %s\n' "$sha" "dist/xray-$cpu" | sha256sum --check -
+/bin/bash ./prerequisites.sh
+if [[ ! -f /opt/nodal/.standalone ]]; then
   /usr/bin/python3 -IsB -c 'import socket
 for port in (8765,18765):
     with socket.socket() as s:
@@ -33,9 +33,10 @@ for port in (8765,18765):
 fi
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
-printf '%s  %s\n' "$sha" "dist/xray-$cpu" | sha256sum --check -
-/usr/bin/python3 -EsB -c 'import server,engine,metrics,qrcodegen,routing,access,cli'
+/usr/bin/python3 -EsB -c 'import hostmenu,control,server,engine,metrics,qrcodegen,routing,access,cli'
 if [[ ! -f /etc/nodal/pin ]]; then
+  export NODAL_INITIAL_SETUP=1
+  /usr/bin/python3 -EsB -c "import cli; cli.banner('Panel Account Setup')"
   CREDENTIALS_DIRECTORY="$tmp" /usr/bin/python3 -EsB server.py set-pin
 fi
 install -d -m 0755 /opt/nodal /opt/nodal/web
@@ -52,8 +53,9 @@ chown root:root /etc/nodal/nodal.conf /etc/nodal/pin
 chmod 0600 /etc/nodal/nodal.conf /etc/nodal/pin
 [[ -d /usr/local/bin ]] || install -d -m 0755 /usr/local/bin
 install -m 0755 nodal /usr/local/bin/nodal
+install -m 0755 prerequisites.sh /opt/nodal/prerequisites.sh
 install -m 0755 configure-tls.sh /opt/nodal/configure-tls.sh
-install -m 0644 access.py routing.py cli.py server.py engine.py metrics.py qrcodegen.py /opt/nodal/
+install -m 0644 hostmenu.py control.py access.py routing.py cli.py server.py engine.py metrics.py qrcodegen.py /opt/nodal/
 install -m 0644 web/index.html web/app.js web/style.css /opt/nodal/web/
 install -m 0755 "dist/xray-$cpu" /opt/nodal/xray.next
 mv -f /opt/nodal/xray.next /opt/nodal/xray
@@ -72,9 +74,12 @@ r=c.getresponse()
 assert r.status==200 and b"Nodal" in r.read()
 c.request("GET","/api/inbounds")
 assert c.getresponse().status==401' 2>/dev/null && { /usr/bin/python3 -IsB -c 'import json; raise SystemExit(0 if json.load(open("/var/lib/nodal/state.json")).get("paused") else 1)' 2>/dev/null || /opt/nodal/xray api statsquery --server=127.0.0.1:18765 -timeout 1 >/dev/null 2>&1; }; then
-    echo 'Nodal is ready. The private console is http://127.0.0.1:8765/ on this server.'
-    echo 'For remote access run sudo nodal and choose 11 to set up HTTPS on port 54321 with an IP allowlist.'
-    echo 'Choose 15 to configure client TLS separately. Choose 23 for the SSH access guide.'
+    if [[ -t 0 && -t 1 && ${NODAL_SKIP_SETUP:-0} != 1 ]]; then
+      /usr/local/bin/nodal setup
+    else
+      echo 'Nodal is ready. Private console on this server at http://127.0.0.1:8765/'
+      echo 'Use sudo nodal setup for HTTPS and clients or sudo nodal for the menu.'
+    fi
     exit 0
   fi
   sleep 1

@@ -1,6 +1,7 @@
 """Integration with a real Xray binary. All sockets and credentials are disposable."""
-import sys, tempfile, ssl, socket, subprocess, json, time, threading, http.client, base64
+import sys, tempfile, ssl, socket, subprocess, json, time, threading, http.client, base64, os
 from pathlib import Path
+from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from engine import Store, Core, Invalid, PROTOCOLS, NETWORKS
 from server import FeedServer
@@ -19,7 +20,7 @@ def free():
 
 def round_trip(store,folder,proto,net):
     # Replace the outbound only in this ephemeral test process. No remote destinations.
-    import hashlib,copy
+    import copy
     state=store.data['items'][0]
     server=store.core
     server_cfg=copy.deepcopy(server.applied)
@@ -29,16 +30,26 @@ def round_trip(store,folder,proto,net):
     fixture=folder/'client'
     fixture.mkdir(exist_ok=True)
     client=Core(server.binary,fixture,free())
-    # Exercise the exact outbound in the JSON subscription. Only the address and
-    # test certificate pin differ from a normal installation.
+    # Trust the disposable fixture through SSL_CERT_FILE with full hostname checks.
     token=state['clients'][0]['token']
     config=json.loads(store.subscription(token,'xray'))
     outbound=config['outbounds'][0]
-    outbound['settings']['address']='127.0.0.1'
-    tls=outbound['streamSettings']['tlsSettings']
-    assert tls['serverName']=='localhost' and 'certificates' not in tls
-    der=ssl.PEM_cert_to_DER_cert((folder/'fullchain.pem').read_text())
-    tls['pinnedPeerCertSha256']=hashlib.sha256(der).hexdigest()
+    if state['address']:
+        assert outbound['settings']['address']==state['address']=='127.0.0.1'
+    else:
+        assert outbound['settings']['address']=='localhost'
+        outbound['settings']['address']='127.0.0.1'  # avoid IPv6 resolution on IPv4-only listeners
+    stream=outbound['streamSettings']
+    tls=stream['tlsSettings']
+    assert tls['serverName']==(state['sni'] or 'localhost') and 'certificates' not in tls
+    assert 'allowInsecure' not in tls and 'pinnedPeerCertSha256' not in tls
+    tls['useSystemCA']=True
+    if state['host']:
+        assert stream[net+'Settings']['host']==state['host']
+        assert server_cfg['inbounds'][0]['streamSettings'][net+'Settings']['host']==state['host']
+    if state['authority']:
+        assert stream['grpcSettings']['authority']==state['authority']
+        assert stream['grpcSettings']['multiMode']
     with socket.socket() as echo:
         echo.bind(('127.0.0.1',0))
         echo.listen()
@@ -70,7 +81,8 @@ def round_trip(store,folder,proto,net):
 
 def test(folder,core):
     subprocess.run(['openssl','req','-new','-x509','-newkey','rsa:2048','-nodes','-days','1',
-                    '-subj','/CN=localhost','-addext','subjectAltName=DNS:localhost','-keyout',str(folder/'privkey.pem'),
+                    '-subj','/CN=localhost','-addext','subjectAltName=DNS:localhost,DNS:alias.example.test',
+                    '-keyout',str(folder/'privkey.pem'),
                     '-out',str(folder/'fullchain.pem')],capture_output=True,check=True)
     store=Store(folder,core,'localhost',folder,free())
     ctx=ssl.create_default_context(cafile=str(folder/'fullchain.pem'))
@@ -80,11 +92,12 @@ def test(folder,core):
     assert core.running(),store.warning
     common=dict(enabled=True,limit=0,expiry=0)
     port=free()
-    change('new-inbound',name='Private',protocol='vless',port=port,network='tcp',**common)
+    created=change('quick-create',name='Private',clientName='Test',port=port)
     row=store.data['items'][0]
-    rid=row['id']
-    change('new-client',id=rid,name='Test',**common)
-    uid=store.data['items'][0]['clients'][0]['id']
+    rid,uid=created['id'],created['client']
+    assert row['id']==rid and row['clients'][0]['id']==uid and row['vision']
+    round_trip(store,folder,'vless','tcp')
+    print('PASS: one-step VLESS creation, default TLS identity, Vision and client traffic')
     with FeedServer(store) as feed:
         threading.Thread(target=feed.serve_forever,daemon=True).start()
         def fetch(path):
@@ -122,8 +135,19 @@ def test(folder,core):
             uid=store.data['items'][0]['clients'][0]['id']
         for net in networks:
             print('Testing',proto,net,flush=True)
+            overrides=dict(address='',sni='')
+            if proto=='vless' and net in ('tcp','ws','httpupgrade','xhttp','grpc'):
+                overrides.update(address='127.0.0.1',sni='alias.example.test',fingerprint='chrome',
+                                 rejectUnknownSni=True)
+                if net=='tcp':
+                    overrides.update(alpn='h2,http/1.1')
+                elif net=='grpc':
+                    overrides.update(authority='rpc.example.test',multiMode=True)
+                else:
+                    overrides.update(host='transport.example.test')
             change('inbound',id=rid,name='Private',protocol=proto,port=port,network=net,
-                   vision=proto=='vless' and net=='tcp',path='connect' if net=='grpc' else '/connect',**common)
+                   vision=proto=='vless' and net=='tcp',path='connect' if net=='grpc' else '/connect',
+                   **overrides,**common)
             if net not in ('kcp','hysteria'):
                 with socket.create_connection(('127.0.0.1',port),timeout=3) as raw:
                     with ctx.wrap_socket(raw,server_hostname='localhost') as sock:
@@ -138,6 +162,14 @@ def test(folder,core):
     with socket.socket() as reserved:
         reserved.bind(('127.0.0.1',0))
         reserved.listen()
+        revision=store.data['revision']
+        for net in ('tcp','grpc'):
+            try:
+                change('quick-create',name='Busy',network=net,port=reserved.getsockname()[1])
+                raise AssertionError('quick creation left a partial record after port collision')
+            except Invalid as exc:
+                assert exc.code==503 and core.running() and store.data['revision']==revision
+                assert len(store.data['items'])==len(core.applied['inbounds'])==1
         try:
             change('inbound',id=rid,name='Collision',protocol='trojan',port=reserved.getsockname()[1],network='tcp',**common)
             raise AssertionError('port collision did not roll back')
@@ -151,6 +183,7 @@ if __name__=='__main__':
     with tempfile.TemporaryDirectory() as tmp:
         core=Core(sys.argv[1],tmp,free())
         try:
-            test(Path(tmp),core)
+            with patch.dict(os.environ,SSL_CERT_FILE=str(Path(tmp)/'fullchain.pem')):
+                test(Path(tmp),core)
         finally:
             core.stop()

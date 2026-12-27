@@ -4,7 +4,7 @@ import re
 import ssl
 from pathlib import Path
 
-VERSION = '0.4.0'
+VERSION = '0.4.1'
 DEFAULT_PANEL = 54321
 PRIVATE = 8765
 STATS = 18765
@@ -51,3 +51,11 @@ def tls_context(folder):
     ctx.set_alpn_protocols(['http/1.1'])
     ctx.load_cert_chain(*(Path(folder)/name for name in TLS_NAMES),password='')
     return ctx
+
+
+def panel_path(slug):
+    if not slug:
+        return '/'
+    if not re.fullmatch(r'[a-zA-Z0-9_-]{8,48}',slug):
+        raise ValueError('Use 8–48 letters, numbers, underscores or hyphens in the web base path.')
+    return f'/{slug}/'

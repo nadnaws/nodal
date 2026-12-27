@@ -21,6 +21,8 @@ from access import tls_context, port_number, domain_name
 PROTOCOLS = ('vless','vmess','trojan','shadowsocks','http','mixed','hysteria')
 NETWORKS = ('tcp','ws','grpc','httpupgrade','xhttp','kcp','hysteria')
 PATH_NETWORKS = ('ws','httpupgrade','xhttp')
+FINGERPRINTS = ('','chrome','firefox','safari','ios','edge')
+TCP_ALPNS = ('http/1.1','h2','h2,http/1.1')
 CIPHERS = ('aes-256-gcm','aes-128-gcm','chacha20-ietf-poly1305')
 INTERVALS = ('never','hourly','daily','weekly','monthly')
 STRATEGIES = ('AsIs','IPIfNonMatch','IPOnDemand')
@@ -37,6 +39,7 @@ COMMON = {'id','name','enabled','expiry','limit','resetInterval'}
 CLIENT_FIELDS = COMMON | {'comment','startDays'}
 INBOUND_FIELDS = COMMON | {'port','protocol','network','path','vision','sniff','clients',
                            'listen','tlsMin','rejectUnknownSni','method','udpIdleTimeout',
+                           'address','sni','host','authority','multiMode','alpn','fingerprint',
                            'sniffProtocols','sniffExcludedDomains','sniffExcludedIps','sniffMetadata','sniffRouteOnly'}
 USAGE = {'up','down','totalUp','totalDown','firstUsed','lastOnline','createdAt','updatedAt','nextReset'}
 
@@ -195,6 +198,42 @@ def alpn(network):
     return 'http/1.1'
 
 
+def endpoint_name(value,field,ipv6=False):
+    """A profile contains a bare host. Ports, URL syntax and header values stay separate."""
+    if value=='':
+        return ''
+    error=f'Enter a DNS name or {"IP" if ipv6 else "IPv4"} address for {field}, without a port.'
+    require(isinstance(value,str) and value.isascii() and value.isprintable() and '%' not in value,error)
+    try:
+        ip=ipaddress.ip_address(value)
+    except ValueError:
+        try:
+            return domain_name(value)
+        except ValueError:
+            raise Invalid(error) from None
+    require((ipv6 or ip.version==4) and not ip.is_unspecified and not ip.is_multicast and
+            str(ip)!='255.255.255.255',error)
+    return str(ip)
+
+
+def profile_names(row,domain):
+    sni=row.get('sni') or domain
+    # HTTPS proxy URLs have one hostname for both dialing and TLS verification.
+    default=sni if row['protocol'] in ('http','mixed') else domain
+    return row.get('address') or default,sni
+
+
+def verify_sni(chain,name):
+    """Check an extra TLS identity with the same system trust store used during setup."""
+    try:
+        result=subprocess.run(['openssl','verify','-purpose','sslserver','-verify_hostname',name,
+                               '-untrusted',str(chain),str(chain)],capture_output=True,timeout=8)
+    except (OSError,subprocess.SubprocessError):
+        raise Invalid('Could not verify the client certificate. Check the TLS files and OpenSSL.') from None
+    require(result.returncode==0,
+            f'The trusted client certificate must cover {name}. Use a covered DNS name or leave SNI blank.')
+
+
 def sniff_settings(row,b):
     protocols=b.get('sniffProtocols',row.get('sniffProtocols',['http','tls']))
     require(isinstance(protocols,list) and len(protocols)<=3 and
@@ -220,14 +259,25 @@ def sniff_settings(row,b):
                sniffRouteOnly=boolean(b.get('sniffRouteOnly',row.get('sniffRouteOnly',True))))
 
 
-def stream_settings(row):
+def stream_settings(row,server_name=None):
     net=row['network']
-    tls=dict(minVersion=row.get('tlsMin','1.2'),alpn=[alpn(net)])
+    tls=dict(minVersion=row.get('tlsMin','1.2'),alpn=(row.get('alpn') or alpn(net)).split(','))
+    if server_name is not None:
+        tls['serverName']=server_name
+        if row.get('fingerprint'):
+            tls['fingerprint']=row['fingerprint']
     stream=dict(network=net,security='tls',tlsSettings=tls)
     if net in PATH_NETWORKS:
         stream[net+'Settings']=dict(path=row['path'])
+        # Bind an explicit Host on both ends. Keep old server listeners unrestricted by default.
+        if row.get('host') or server_name:
+            stream[net+'Settings']['host']=row.get('host') or server_name
     elif net=='grpc':
         stream['grpcSettings']=dict(serviceName=row['path'])
+        if row.get('multiMode'):
+            stream['grpcSettings']['multiMode']=True
+        if server_name is not None:
+            stream['grpcSettings']['authority']=row.get('authority') or server_name
     elif net=='kcp':
         stream['kcpSettings']={}
     elif net=='hysteria':
@@ -238,9 +288,9 @@ def stream_settings(row):
 def xray_profile(row, user, domain):
     """Build a standalone loopback client without any server-side keys or paths."""
     proto=row['protocol']
-    stream=stream_settings(row)
-    stream['tlsSettings']['serverName']=domain
-    settings=dict(address=domain,port=row['port'])
+    address,sni=profile_names(row,domain)
+    stream=stream_settings(row,sni)
+    settings=dict(address=address,port=row['port'])
     if proto=='hysteria':
         settings['version']=2
         stream['hysteriaSettings']['auth']=user['secret']
@@ -259,6 +309,8 @@ def xray_profile(row, user, domain):
 
 def clash_supported(row):
     protocol,net=row['protocol'],row['network']
+    if net=='grpc' and (row.get('authority') or row.get('multiMode')):
+        return False
     if protocol in ('http','mixed','hysteria'):
         return True
     return (protocol in ('vless','vmess','trojan') and net in ('tcp','ws','httpupgrade','grpc')
@@ -267,34 +319,38 @@ def clash_supported(row):
 
 def clash_profile(row,user,domain):
     """One locally bound Mihomo profile. JSON flow values safely quote labels in YAML."""
-    require(clash_supported(row),'This protocol and transport require an Xray profile.')
+    require(clash_supported(row),'These connection settings require an Xray profile.')
     protocol,net=row['protocol'],row['network']
     name=row['name']+' · '+user['name']
-    proxy=dict(name=name,type=protocol,server=domain,port=row['port'])
+    address,sni=profile_names(row,domain)
+    host=row.get('host') or sni
+    proxy=dict(name=name,type=protocol,server=address,port=row['port'])
     proxy['skip-cert-verify']=False
     if protocol in ('http','mixed'):
-        proxy.update(type='http',username=client_email(user),password=user['secret'],tls=True,sni=domain)
+        proxy.update(type='http',username=client_email(user),password=user['secret'],tls=True,sni=sni)
     elif protocol=='hysteria':
-        proxy.update(type='hysteria2',password=user['secret'],sni=domain,alpn=['h3'])
+        proxy.update(type='hysteria2',password=user['secret'],sni=sni,alpn=['h3'])
     else:
-        proxy.update(network=net,alpn=[alpn(net)],udp=True)
+        proxy.update(network=net,alpn=(row.get('alpn') or alpn(net)).split(','),udp=True)
+        if row.get('fingerprint'):
+            proxy['client-fingerprint']='iOS' if row['fingerprint']=='ios' else row['fingerprint']
         if protocol=='trojan':
-            proxy.update(password=user['secret'],sni=domain)
+            proxy.update(password=user['secret'],sni=sni)
         else:
-            proxy.update(uuid=user['secret'],tls=True,servername=domain)
+            proxy.update(uuid=user['secret'],tls=True,servername=sni)
             if protocol=='vmess':
                 proxy.update(alterId=0,cipher='auto')
             if row['vision']:
                 proxy['flow']='xtls-rprx-vision'
         if net in ('ws','httpupgrade'):
             proxy['network']='ws'
-            proxy['ws-opts']=dict(path=row['path'],headers=dict(Host=domain))
+            proxy['ws-opts']=dict(path=row['path'],headers=dict(Host=host))
             if net=='httpupgrade':
                 proxy['ws-opts']['v2ray-http-upgrade']=True
         elif net=='grpc':
             proxy['grpc-opts']={'grpc-service-name':row['path']}
         elif net=='xhttp':
-            proxy['xhttp-opts']=dict(path=row['path'],host=domain,mode='stream-up')
+            proxy['xhttp-opts']=dict(path=row['path'],host=host,mode='stream-up')
     group=dict(name='Nodal',type='select',proxies=[name])
     return ('mixed-port: 7890\nallow-lan: false\nbind-address: "127.0.0.1"\nmode: rule\n'
             'proxies:\n  - '+json.dumps(proxy,ensure_ascii=False)+'\n'
@@ -313,18 +369,31 @@ def profile(row, client, domain, format='uri'):
     protocol=row['protocol']
     secret=client['secret']
     path=row['path']
-    endpoint=f"{domain}:{row['port']}"
+    address,sni=profile_names(row,domain)
+    host=row.get('host') or sni
+    authority=row.get('authority') or sni
+    mode='multi' if row.get('multiMode') else 'gun'
+    negotiated=row.get('alpn') or alpn(network)
+    endpoint=(f'[{address}]' if ':' in address else address)+f":{row['port']}"
     suffix='#'+quote(name,safe='')
     if protocol=='vmess':
-        data=dict(v='2',ps=name,add=domain,port=str(row['port']),id=secret,aid='0',scy='auto',
-                  net=network,type='gun' if network=='grpc' else 'none',host=domain if network in PATH_NETWORKS else '',
-                  path=path,tls='tls',sni=domain,alpn=alpn(network))
+        data=dict(v='2',ps=name,add=address,port=str(row['port']),id=secret,aid='0',scy='auto',
+                  net=network,type=mode if network=='grpc' else 'none',host=host if network in PATH_NETWORKS else '',
+                  path=path,tls='tls',sni=sni,alpn=negotiated)
+        if network=='grpc':
+            data['authority']=authority
+        if row.get('fingerprint'):
+            data['fp']=row['fingerprint']
         return 'vmess://'+encode(json.dumps(data,separators=(',',':'),ensure_ascii=False))
     if protocol in ('http','mixed'):
         return f"https://{quote(client_email(client),safe='')}:{secret}@{endpoint}{suffix}"
     if protocol=='hysteria':
-        return f"hysteria2://{secret}@{endpoint}/?sni={domain}&alpn=h3{suffix}"
-    args=dict(security='tls',sni=domain,type=network)
+        return f"hysteria2://{secret}@{endpoint}/?sni={sni}&alpn=h3{suffix}"
+    args=dict(security='tls',sni=sni,type=network)
+    if row.get('fingerprint'):
+        args['fp']=row['fingerprint']
+    if row.get('alpn') or network in PATH_NETWORKS or network=='grpc':
+        args['alpn']=negotiated
     if protocol=='shadowsocks':
         protocol='ss'
         secret=base64.urlsafe_b64encode((row['method']+':'+secret).encode()).decode().rstrip('=')
@@ -333,11 +402,11 @@ def profile(row, client, domain, format='uri'):
     if row['vision']:
         args['flow']='xtls-rprx-vision'
     if network in PATH_NETWORKS:
-        args.update(host=domain,path=path,alpn=alpn(network))
+        args.update(host=host,path=path)
         if network=='xhttp':
             args['mode']='auto'
     if network=='grpc':
-        args.update(serviceName=path,mode='gun',alpn='h2')
+        args.update(serviceName=path,authority=authority,mode=mode)
     return f"{protocol}://{secret}@{endpoint}?{urlencode(args)}{suffix}"
 
 
@@ -388,9 +457,16 @@ class Core:
 
     def launch(self,config):
         atomic(self.file,config)
-        with socket.socket() as probe:
-            probe.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
-            probe.bind(('127.0.0.1',self.port))
+        # Xray binds gRPC in a goroutine. A failed listen can otherwise leave the
+        # stats API healthy while a newly created profile is unreachable.
+        listeners=[('127.0.0.1',self.port)]
+        listeners.extend((item['listen'],item['port']) for item in config.get('inbounds',[])
+                         if item.get('streamSettings',{}).get('network')=='grpc')
+        for address in listeners:
+            with socket.socket() as probe:
+                probe.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+                probe.bind(address)
+                probe.listen(1)
         self.child=subprocess.Popen([self.binary,'run','-c',str(self.file)],stdin=subprocess.DEVNULL,
                                     stdout=None if self.journal else subprocess.DEVNULL,stderr=subprocess.STDOUT)
         for tick in range(30):
@@ -442,6 +518,9 @@ class Store:
             atomic(self.path,initial())
         self.data=json.loads(self.path.read_bytes())
         self._check_state(self.data)
+        # The CLI checks the primary name at setup. Only custom aliases need extra checks.
+        for name in {r['sni'] for r in self.data['items'] if r['sni'] and r['sni']!=self.domain}:
+            verify_sni(self.tls/'fullchain.pem',name)
 
     def _settings(self,core,domain,tls,sub_port,panel_port):
         self.core=core
@@ -541,6 +620,38 @@ class Store:
                 first=record['firstUsed']
                 require(record['expiry']==(first+days*DAY if first else 0),'Invalid first-use expiration.')
 
+    def _profile_settings(self,row,b,protocol,net):
+        proxy=protocol in ('http','mixed')
+        same=row.get('network')==net and row.get('protocol')==protocol
+        previous=row if same else {}
+        address=endpoint_name(b.get('address',row.get('address','') if not proxy else previous.get('address','')),
+                              'the server address',ipv6=True)
+        sni=b.get('sni',row.get('sni',''))
+        require(isinstance(sni,str) and sni.isascii() and (not sni or sni.isprintable()),
+                'Enter a DNS name for SNI or leave it blank.')
+        if sni:
+            try:
+                sni=domain_name(sni) if sni!=self.domain else sni
+            except ValueError:
+                raise Invalid('Enter a DNS name for SNI without a URL, wildcard, IP address or port.') from None
+            require(self.domain,'Configure client TLS before choosing an SNI name.')
+        require(not proxy or not address or address==(sni or self.domain),
+                'HTTP and Mixed require the same address and SNI in HTTPS links.')
+        host=endpoint_name(b.get('host',previous.get('host','')),'Host')
+        authority=endpoint_name(b.get('authority',previous.get('authority','')),'gRPC authority')
+        multi=boolean(b.get('multiMode',previous.get('multiMode',False)))
+        require(not host or net in PATH_NETWORKS,'Host requires WebSocket, HTTPUpgrade or XHTTP.')
+        require(not (authority or multi) or net=='grpc','Authority and multi mode require gRPC.')
+        fingerprint=b.get('fingerprint',previous.get('fingerprint',''))
+        require(fingerprint in FINGERPRINTS,'Choose a supported TLS client fingerprint.')
+        require(not fingerprint or not proxy and net not in ('kcp','hysteria'),
+                'This connection does not support a TLS client fingerprint.')
+        selected=b.get('alpn',previous.get('alpn',''))
+        allowed=TCP_ALPNS if net=='tcp' and not proxy else (alpn(net),)
+        require(selected=='' or selected in allowed,'Choose an ALPN compatible with this transport.')
+        row.update(address=address,sni=sni,host=host,authority=authority,multiMode=multi,
+                   fingerprint=fingerprint,alpn=selected)
+
     def _connection(self,row,b):
         port=integer(b.get('port'),1024,65535)
         require(port not in (8765,18765,self.core.port,self.sub_port,self.panel_port),'Port is reserved by Nodal.')
@@ -553,7 +664,7 @@ class Store:
             require(isinstance(path,str) and re.fullmatch(r'/[a-zA-Z0-9._/-]{0,95}',path),
                     'Use a transport path beginning with /.')
         elif net=='grpc':
-            require(isinstance(path,str) and re.fullmatch(r'[a-zA-Z0-9_-]{1,64}',path),'Enter a gRPC service name.')
+            require(isinstance(path,str) and re.fullmatch(r'[a-zA-Z0-9_.-]{1,64}',path),'Enter a gRPC service name.')
         else:
             path=''
         vision=boolean(b.get('vision',False))
@@ -574,6 +685,7 @@ class Store:
         method=b.get('method',row.get('method',CIPHERS[0]))
         require(method in CIPHERS,'Choose a supported Shadowsocks method.')
         timeout=integer(b.get('udpIdleTimeout',row.get('udpIdleTimeout',60)),2,600)
+        self._profile_settings(row,b,protocol,net)
         row.update(port=port,network=net,protocol=protocol,path=path,vision=vision,listen=listen,tlsMin=tls_min,
                    method=method,udpIdleTimeout=timeout,sniff=boolean(b.get('sniff',False)),
                    rejectUnknownSni=boolean(b.get('rejectUnknownSni',row.get('rejectUnknownSni',False))))
@@ -598,7 +710,7 @@ class Store:
             users=[account(row,user) for user in row['clients'] if reason(user,now)=='Active']
             if not users:
                 continue
-            require(self.domain,'Configure TLS on the host before enabling clients.')
+            require(self.domain,'Run sudo nodal setup on the server and configure client TLS. Panel HTTPS alone does not enable clients.')
             require(row['port'] not in (self.sub_port,self.core.port,8765,18765,self.panel_port),'Port is reserved by Nodal.')
             protocol=row['protocol']
             settings=dict(clients=users)
@@ -718,7 +830,7 @@ class Store:
     def _link(self,row,user,b):
         fmt=b.get('format','uri')
         require(fmt in ('uri','xray','clash'),'Unknown profile format.')
-        require(fmt!='clash' or clash_supported(row),'This protocol and transport require an Xray profile.')
+        require(fmt!='clash' or clash_supported(row),'These connection settings require an Xray profile.')
         if boolean(b.get('subscription',False)):
             require(self.sub_port,'Enable HTTPS subscriptions on the host first.')
             suffix='/'+fmt if fmt!='uri' else ''
@@ -782,6 +894,7 @@ class Store:
                 return dict(links=links)
             self.collect()
             candidate=copy.deepcopy(self.data)
+            created={}
             if action=='prefs':
                 candidate['prefs']=preferences({**candidate['prefs'],**b})
             elif action=='routing':
@@ -791,6 +904,9 @@ class Store:
                 candidate['paused']=action=='pause'
             elif action=='restart':
                 require(not candidate['paused'],'Resume the engine before restarting.')
+            elif action=='quick-create':
+                require(not candidate['paused'],'Resume the engine before creating a shareable profile.')
+                created=self._quick_create(candidate['items'],b)
             else:
                 self.edit(candidate['items'],b,action)
             candidate['revision']+=1
@@ -802,7 +918,7 @@ class Store:
                 raise
             self.data=candidate
             self.warning=''
-            return dict(revision=candidate['revision'])
+            return dict(revision=candidate['revision'],**created)
 
     @staticmethod
     def _details(target,b,now,client):
@@ -847,6 +963,8 @@ class Store:
             if other is not row:
                 require(row['port']!=other['port'],'Port is already assigned.')
                 require(row['name'].casefold()!=other['name'].casefold(),'Inbound name already exists.')
+        if row['sni'] and row['sni']!=self.domain:
+            verify_sni(self.tls/'fullchain.pem',row['sni'])
 
     def _new_inbound(self,rows,entry,clients,now):
         require(len(rows)<MAX_INBOUNDS,'Maximum of 128 inbounds.')
@@ -854,6 +972,47 @@ class Store:
         self._set_inbound(rows,row,entry,now)
         self._add_clients(row,clients,now)
         rows.append(row)
+        return row
+
+    def _free_port(self,rows,network):
+        # Include inactive listeners and ports held by Nodal outside Xray.
+        reserved={8765,18765,self.core.port,self.sub_port,self.panel_port}
+        reserved.update(r['port'] for r in rows)
+        kind=socket.SOCK_DGRAM if network in ('kcp','hysteria') else socket.SOCK_STREAM
+        try:
+            for _ in range(16):
+                with socket.socket(socket.AF_INET,kind) as probe:
+                    probe.bind((self.core.listen,0))
+                    port=probe.getsockname()[1]
+                    if port>=1024 and port not in reserved:
+                        return port
+        except OSError:
+            pass
+        raise Invalid('Could not select a free port. Enter an unused port and try again.')
+
+    def _quick_create(self,rows,b):
+        """Create both records on the candidate state. Only change() may apply or persist them."""
+        require(self.domain,'Run sudo nodal setup on the server and configure client TLS first.')
+        fields=(INBOUND_FIELDS-{'id','clients'})|{'action','revision','confirmed','clientName','client'}
+        require(b.keys()<=fields,'Use one inbound and one client for quick creation.')
+        client=b.get('client',{})
+        require(isinstance(client,dict) and client.keys()<=CLIENT_FIELDS-{'id','name'},
+                'Use clientName and valid client settings without credentials.')
+        now=now_ms()
+        defaults=dict(enabled=True,limit=0,expiry=0)
+        entry={**defaults,**b}
+        protocol=entry.setdefault('protocol','vless')
+        net=entry.setdefault('network','hysteria' if protocol=='hysteria' else 'tcp')
+        entry.setdefault('vision',protocol=='vless' and net=='tcp')
+        entry.setdefault('path','connect' if net=='grpc' else '/')
+        if integer(entry.get('port',0),0,65535)==0:
+            entry['port']=self._free_port(rows,net)
+        first=dict(defaults,name=b.get('clientName','Client 1'),**client)
+        row=self._new_inbound(rows,entry,[first],now)
+        user=row['clients'][0]
+        require(reason(row,now)==reason(user,now)=='Active',
+                'Enable both records and use a future expiry to create a shareable profile.')
+        return dict(id=row['id'],client=user['id'],port=row['port'])
 
     @staticmethod
     def _bulk(b):

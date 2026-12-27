@@ -2,4 +2,11 @@
 set -eu
 umask 077
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bin:/snap/bin
+case "${1:-menu}" in
+  menu|setup|certbot|renew)
+    if [ "$(id -u)" = 0 ] && { ! command -v certbot >/dev/null || ! command -v openssl >/dev/null || [ ! -x /usr/bin/python3 ] || [ ! -s /etc/ssl/certs/ca-certificates.crt ]; }; then
+      /bin/bash /opt/nodal/prerequisites.sh
+    fi
+    ;;
+esac
 exec /usr/bin/python3 -EsB /opt/nodal/cli.py "$@"

@@ -1128,3 +1128,42 @@ a.btn{display:inline-flex;align-items:center}
 @media(prefers-reduced-transparency:reduce),(forced-colors:active) {
  #consoleApp .primary-nav {background:var(--surface);backdrop-filter:none}
 }
+
+/* First profile, client TLS and sharing */
+.profile-start,.client-tls {display:flex;flex-wrap:wrap;align-items:center;gap:14px 20px;justify-content:space-between}
+.card.profile-start {border:0;box-shadow:var(--card-shadow);border-radius:22px;margin-bottom:20px;padding:20px 24px;background:var(--surface)}
+.profile-start>div:first-child {flex:1 1 290px;min-width:0;overflow-wrap:anywhere}
+.profile-start h2 {font:620 19px/1.3 var(--display);letter-spacing:-.03em;margin:0}
+.profile-start .hint {font-size:14px;line-height:1.45;margin:4px 0 0}
+.client-tls {line-height:1.5;gap:10px 14px}
+.client-tls>span {flex:1 1 240px;min-width:0;overflow-wrap:anywhere}
+.client-tls code {font:560 13px/1.55 var(--ui-mono);user-select:all}
+.client-tls .btn {flex:none}
+#layer .client-tls {margin:0;padding:14px}
+#clientTLSHelp {flex:1 0 100%;min-width:0;border-top:1px solid var(--line);padding-top:14px}
+.client-instructions {display:grid;grid-template-columns:minmax(0,1fr);gap:12px;font-size:15px;line-height:1.45}
+.client-instructions .hint {margin:0}
+#networkOptions {grid-template-columns:minmax(0,1fr)}
+#connectionOptions .native-pair>label:first-child[hidden]+label,
+#connectionOptions .native-pair>label:first-child:has(+ label[hidden]) {grid-column:1/-1}
+#layer .share-formats {border-top:1px solid var(--line);padding-top:12px}
+#layer .share-sheet>p:first-child {text-align:center;overflow-wrap:anywhere}
+#layer .share-sheet svg {max-height:40dvh;border-radius:10px}
+.data-table .btn.profile-shortcut {font-size:13px;white-space:nowrap}
+@media(max-width:820px) {
+ .data-table tbody td:first-child {flex-wrap:wrap;column-gap:12px}
+ .data-table td:first-child .profile-shortcut {margin-left:auto}
+}
+@media(max-width:680px) {
+ .card.profile-start {padding:16px 18px;margin-bottom:16px}
+ .profile-start .actions {flex-wrap:wrap}
+ .profile-start .btn,.client-tls .btn {min-height:40px}
+ .client-tls {padding:14px 16px}
+ .page-head .actions {max-width:100%}
+ #layer .share-sheet .actions {gap:6px}
+ #layer .share-sheet .btn {font-size:13px;padding-inline:11px}
+}
+@media(min-width:350px) and (max-width:680px) {
+ #layer .quick-create>.native-pair {grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+ #layer .quick-create>.native-pair :is(input,select) {padding-inline:9px}
+}

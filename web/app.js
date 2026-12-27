@@ -331,17 +331,53 @@ function textSheet(title,text,description,name){
  <textarea class="code-view" id="shareValue" aria-label="${esc(title)}" readonly spellcheck="false">${esc(text)}</textarea>${copyAndDownload(name)}</div>`,true);
  wireCopy();
 }
-function showShare(data,subscription,format){
+function shareActions(r,c,current=''){
+ const choices=[['profile','Profile QR'],['subscription','Subscription QR'],
+  ['profile-json','Xray JSON'],['subscription-json','JSON subscription'],
+  ['profile-clash','Mihomo YAML'],['subscription-clash','Mihomo subscription']];
+ return choices.filter(([key])=>key!==current&&(!key.startsWith('subscription')||inventory.subscriptions)&&
+  (!key.endsWith('clash')||r.clash))
+  .map(([key,title])=>actionBtn(title,key,r,c,key==='profile'?'primary':'')).join('');
+}
+function showShare(data,subscription,format,r,c){
  const json=!subscription&&format==='xray',yaml=!subscription&&format==='clash';
- if(!data.qr?.length)return textSheet('Client configuration',data.link,'Keep this private. Anyone with the file can use this client.','nodal-client.json');
- const side=data.qr.length+8;
- const path=data.qr.map((line,y)=>Array.from(line,(v,x)=>v==='1'?`M${x+4} ${y+4}h1v1h-1z`:'').join('')).join('');
- dialog(subscription?'Subscription':json?'Xray client JSON':yaml?'Mihomo YAML':'Client profile',`<div class="native-detail share-sheet">
- <svg role="img" aria-label="Scan to import" viewBox="0 0 ${side} ${side}" shape-rendering="crispEdges"><path fill="#000" d="${path}"/></svg>
+ const current=(subscription?'subscription':'profile')+(format==='xray'?'-json':format==='clash'?'-clash':'');
+ let qr='';
+ if(data.qr?.length){
+  const side=data.qr.length+8;
+  const path=data.qr.map((line,y)=>Array.from(line,(v,x)=>v==='1'?`M${x+4} ${y+4}h1v1h-1z`:'').join('')).join('');
+  qr=`<svg role="img" aria-label="Scan to import" viewBox="0 0 ${side} ${side}" shape-rendering="crispEdges"><path fill="#000" d="${path}"/></svg>`;
+ }
+ const local=(subscription?inventory.listen:r.listen||inventory.listen)?.startsWith('127.');
+ const title=subscription?(format==='xray'?'JSON subscription':format==='clash'?'Mihomo subscription':'Subscription'):
+  json?'Xray client JSON':yaml?'Mihomo YAML':'Client profile';
+ dialog(title,`<div class="native-detail share-sheet">
+ ${hint(`${c.name} · ${r.name} · ${describe(r)} · Port ${subscription?inventory.subscriptionPort:r.port}`)}
+ ${qr||hint('This configuration is too long for a QR code. Copy it or download the file.')}
  <p>Keep this private. Anyone with this profile can use the client.</p>
  <textarea id="shareValue" aria-label="Private profile" spellcheck="false" readonly>${esc(data.link)}</textarea>
- ${yaml?copyAndDownload('nodal-client.yaml','Copy YAML'):json?copyAndDownload('nodal-client.json','Copy JSON'):copyAndDownload('nodal-link.txt','Copy link')}</div>`);
+ ${yaml?copyAndDownload('nodal-client.yaml','Copy YAML'):json?copyAndDownload('nodal-client.json','Copy JSON'):copyAndDownload('nodal-link.txt','Copy link')}
+ ${local?clientTLSNotice('Local access only. Other devices cannot reach this port.',true):''}
+ <div class="actions share-formats">${shareActions(r,c,current)}${actionBtn('Client details','details',r,c)}</div></div>`);
  wireCopy();
+}
+async function presentShare(payload,created=false){
+ const r=inventory.items.find(row=>row.id===payload.id),c=r?.clients.find(user=>user.id===payload.client);
+ if(!c)return dialog('Profile unavailable',hint('Refresh Inbounds and check the client before sharing.')+btn('Refresh','refresh'));
+ dialog(created?'Profile created':'Client profile','<p role="status">Preparing your profile…</p>');
+ const session=token,sheet=sheetCounter;
+ try{
+  const data=await request('manage',payload);
+  if(session!==token||sheet!==sheetCounter)return;
+  showShare(data,payload.subscription,payload.format,r,c);
+ }catch(e){
+  if(session!==token)return;
+  if(e.status===401)return lockConsole();
+  if(sheet!==sheetCounter)return;
+  dialog(created?'Profile saved':'Profile unavailable',`<div class="native-detail">
+   ${hint(e.message||'Could not load the profile. Refresh Inbounds and reopen it from the client.')}
+   <div class="actions">${actionBtn('Client details','details',r,c)}${btn('Refresh','refresh')}</div></div>`);
+ }
 }
 
 function sniffFields(t){
@@ -361,7 +397,21 @@ function sniffPayload(data){
   sniffRouteOnly:data.has('sniffRouteOnly'),sniffExcludedDomains:splitList(data.get('sniffExcludedDomains')),
   sniffExcludedIps:splitList(data.get('sniffExcludedIps'))};
 }
-function accessFields(t,asClient){
+function needsClientTLS(){
+ return inventory.state==='ready'&&!inventory.domain;
+}
+function wouldListen(record){
+ return record?.enabled&&!depleted(record);
+}
+function clientTLSNotice(message,inline=false){
+ return `<div class="notice client-tls"><span>${esc(message)}${needsClientTLS()?' Run <code>sudo nodal setup</code> on the server.':''}</span>
+ <button type="button" class="btn small" data-action="guide:clients" ${inline?'aria-expanded="false" aria-controls="clientTLSHelp"':''}>${needsClientTLS()?'Set up client TLS':'Remote access'}</button>
+ ${inline?'<div id="clientTLSHelp" hidden></div>':''}</div>`;
+}
+function accessFields(t,asClient,row){
+ const blocked=needsClientTLS()&&(asClient?(!row||wouldListen(row)):t.clients?.some(wouldListen));
+ const warning=blocked?(asClient?'Save disabled clients now. Set up client TLS before enabling them.':
+  'This inbound has enabled clients. Set up client TLS before enabling the inbound.'):'';
  return (asClient?field('comment','Comment',t.comment,'text','maxlength="256"'):'')+
   pair(field('limit','Quota in GiB · 0 for unlimited',(t.limit||0)/GiB,'number','min="0" step="any" required'),
    pick('resetInterval','Reset counters · UTC',t.resetInterval||'never',intervalOptions))+
@@ -369,7 +419,8 @@ function accessFields(t,asClient){
   `<div id="fixedExpiry">${field('expiry','Expires at · local time, optional',localDate(t.expiry),'datetime-local','step="1"')}</div>`+
   (asClient?`<div id="relativeExpiry">${field('startDays','Days from first use',t.startDays||30,'number','min="1" max="36500" required')}
     ${hint(t.firstUsed?'First used '+dateTime(t.firstUsed)+'. The countdown keeps its original start.':'The first recorded traffic starts the countdown.')}</div>`:'')+
-  check('enabled','Enabled',t.enabled??true);
+  (blocked?clientTLSNotice(warning,true):'')+
+  check('enabled','Enabled',blocked?false:(t.enabled??true),blocked?'disabled':'');
 }
 function wireValidity(form){
  const validity=form.elements.validity;
@@ -382,11 +433,14 @@ function wireValidity(form){
  validity.onchange=update;
  update();
 }
-function accessPayload(data,asClient){
+function accessPayload(data,asClient,row){
  const relative=asClient&&data.get('validity')==='days';
  const result={enabled:data.has('enabled'),limit:Math.round(Number(data.get('limit'))*GiB),
   expiry:relative||!data.get('expiry')?0:new Date(data.get('expiry')).getTime(),resetInterval:data.get('resetInterval')};
  if(asClient)Object.assign(result,{comment:data.get('comment')||'',startDays:relative?Number(data.get('startDays')):0});
+ if(needsClientTLS()&&result.enabled&&(asClient?(!row||wouldListen(row)):row?.clients?.some(wouldListen))){
+  throw new Error('Set up client TLS first, or save with Enabled off.');
+ }
  return result;
 }
 function networksFor(protocol){
@@ -395,39 +449,90 @@ function networksFor(protocol){
  return transports;
 }
 function nextFreePort(start=8443){
- const reserved=new Set([8765,18765,inventory.subscriptionPort,Number(statusInfo.panel?.split(':').at(-1)),...inventory.items.map(i=>i.port)]);
+ const reserved=new Set([8765,18765,inventory.subscriptionPort,Number(statusInfo.panel?.match(/:(\d+)(?:\/|$)/)?.[1]),...inventory.items.map(i=>i.port)]);
  let port=start;
  while(reserved.has(port)||port>65535)port=port>=65535?1024:port+1;
  return port;
 }
-function inboundFields(t){
- return pair(pick('protocol','Protocol',t.protocol||'vless',protocols),field('port','Port',t.port||nextFreePort(),'number','min="1024" max="65535" required'))+
-  pair(pick('network','Transport',t.network||'tcp',networksFor(t.protocol)),pick('tlsMin','Minimum TLS',t.tlsMin||'1.2',{'1.2':'TLS 1.2','1.3':'TLS 1.3'}))+
-  '<div id="networkOptions"></div>'+
-  `<details class="fold"><summary>Listener and TLS</summary><div>${field('listen','Listen on IPv4',t.listen,'text','placeholder="Use host policy"')}
-  ${hint(`Host default is ${inventory.listen}. ${inventory.listen==='127.0.0.1'?'Only loopback addresses are available.':''}`)}
-  ${check('rejectUnknownSni','Reject unknown SNI',t.rejectUnknownSni)}</div></details>`+sniffFields(t);
+const hostNetworks=['ws','httpupgrade','xhttp'];
+const tcpAlpn={'':'Automatic','http/1.1':'HTTP/1.1',h2:'h2','h2,http/1.1':'h2, HTTP/1.1'};
+function connectionMode(protocol,network){
+ const shared=['http','mixed'].includes(protocol),hysteria=protocol==='hysteria';
+ return {shared,hysteria,host:hostNetworks.includes(network),grpc:network==='grpc',
+  vision:protocol==='vless'&&network==='tcp',fingerprint:!shared&&!hysteria&&network!=='kcp',
+  fixedAlpn:hysteria?'h3':['grpc','xhttp'].includes(network)?'h2':network==='tcp'&&!shared?'':'http/1.1'};
+}
+function inboundFields(t,quick=false){
+ const dns='maxlength="253" autocomplete="off" autocapitalize="none" spellcheck="false"';
+ const domain=esc(inventory.domain||'example.org');
+ const endpoint=(key,title)=>field(key,title,t[key],'text',dns+' placeholder="'+domain+'"');
+ return pair(pick('protocol','Protocol',t.protocol||'vless',protocols),pick('network','Transport',t.network||'tcp',networksFor(t.protocol)))+
+  pair(field('port','Port',t.port||nextFreePort(),'number','min="1024" max="65535" '+(quick?'placeholder="Automatic"':'required')),
+   pick('tlsMin','Minimum TLS',t.tlsMin||'1.2',{'1.2':'TLS 1.2','1.3':'TLS 1.3'}))+
+  `<div id="networkOptions">
+  ${check('vision','XTLS Vision',t.vision??quick)}
+  <div class="native-pair" id="pathOptions">
+   ${field('path','Path',t.path,'text','required autocapitalize="none" spellcheck="false"')}
+   ${endpoint('host','Host')}${endpoint('authority','gRPC authority')}
+  </div>
+  ${check('multiMode','gRPC multi mode',t.multiMode)}
+  ${pick('method','Encryption',t.method||'aes-256-gcm',{'aes-256-gcm':'AES-256-GCM','aes-128-gcm':'AES-128-GCM','chacha20-ietf-poly1305':'ChaCha20-IETF-Poly1305'})}
+  ${field('udpIdleTimeout','UDP idle timeout in seconds',t.udpIdleTimeout||60,'number','min="2" max="600" required')}
+  <p id="networkHint" class="hint"></p></div>
+  <details class="fold" id="connectionOptions"><summary>Address, SNI and TLS</summary><div>
+  ${pair(endpoint('address','Server address'),endpoint('sni','TLS server name (SNI)'))}
+  <p class="hint" id="endpointHint"></p>
+  ${pair(pick('alpn','ALPN',t.alpn||'',tcpAlpn),
+    pick('fingerprint','TLS fingerprint',t.fingerprint||'',{'':'Client default',chrome:'Chrome',firefox:'Firefox',safari:'Safari',ios:'iOS',edge:'Edge'}))}
+  ${check('rejectUnknownSni','Reject unknown SNI',t.rejectUnknownSni)}
+  ${field('listen','Listen on IPv4',t.listen,'text',dns+' placeholder="'+esc(inventory.listen)+'"')}
+  ${hint(inventory.listen==='127.0.0.1'?'Only loopback addresses are available in local mode.':'Leave blank to follow the server’s listener policy.')}
+  </div></details>`+(quick?'':sniffFields(t));
 }
 function wireTransport(form,t){
- const {protocol,network,tlsMin}=form.elements;
+ const f=form.elements,{protocol,network,tlsMin,alpn}=f;
  protocol.disabled=Boolean(t.clients?.length);
+ f.sni.disabled=needsClientTLS();
+ if(f.sni.disabled)f.sni.placeholder='Set up TLS first';
+ // Keep every typed value in this form. Disabled fields stay out of FormData.
+ let lastNetwork='',tcpChoice=t.alpn||'',tlsChoice=t.tlsMin||'1.2';
+ const paths={[t.network]:t.path};
+ const show=(input,on)=>{input.disabled=input.parentElement.hidden=!on};
+ const placeholders=()=>{f.host.placeholder=f.authority.placeholder=f.sni.value.trim()||inventory.domain||'example.org'};
+ f.sni.oninput=placeholders;
  const update=()=>{
-  const net=network.value,proto=protocol.value;
-  let fields='';
-  if(proto==='vless'&&net==='tcp')fields=check('vision','XTLS Vision',t.vision);
-  if(['ws','xhttp','httpupgrade','grpc'].includes(net)){
-   const grpc=net==='grpc';
-   fields=field('path',grpc?'gRPC service':transports[net]+' path',net===t.network?t.path:(grpc?'connect':'/connect'),'text',grpc?'maxlength="64" required':'maxlength="96" required');
-   if(['ws','grpc'].includes(net))fields+=hint('Compatibility transport. Confirm support in your client before switching.');
+  const net=network.value,proto=protocol.value,mode=connectionMode(proto,net);
+  const hasPath=mode.host||mode.grpc,ss=proto==='shadowsocks';
+  show(f.vision,mode.vision);show(f.path,hasPath);show(f.host,mode.host);show(f.authority,mode.grpc);
+  show(f.multiMode,mode.grpc);
+  show(f.method,ss);show(f.udpIdleTimeout,mode.hysteria);
+  show(f.address,!mode.shared);show(f.fingerprint,mode.fingerprint);
+  $('#pathOptions').hidden=!hasPath;
+  if(lastNetwork)paths[lastNetwork]=f.path.value;
+  lastNetwork=net;
+  if(hasPath){
+   f.path.parentElement.firstChild.textContent=mode.grpc?'gRPC service name':transports[net]+' path';
+   f.path.maxLength=mode.grpc?64:96;
+   f.path.value=paths[net]??(mode.grpc?'connect':'/connect');
   }
-  if(proto==='shadowsocks')fields+=pick('method','Encryption',t.method||'aes-256-gcm',{'aes-256-gcm':'AES-256-GCM','aes-128-gcm':'AES-128-GCM','chacha20-ietf-poly1305':'ChaCha20-IETF-Poly1305'});
-  if(proto==='shadowsocks')fields+=hint('The client must read TLS and transport parameters in profile URLs. Choose Xray JSON for clients that ignore them.');
-  if(proto==='hysteria')fields+=field('udpIdleTimeout','UDP idle timeout in seconds',t.udpIdleTimeout||60,'number','min="2" max="600" required');
-  if(proto==='mixed')fields+=hint('Accepts SOCKS5 and HTTP with authentication over TLS.');
-  if(net==='kcp'||proto==='hysteria')fields+=hint('Allow the selected UDP port to accept remote traffic.');
-  tlsMin.disabled=proto==='hysteria';
-  if(tlsMin.disabled)tlsMin.value='1.3';
-  $('#networkOptions').innerHTML=fields;
+  placeholders();
+  $('#endpointHint').textContent=(mode.shared?'The server address follows SNI. ':'Enter a DNS name or IP for the server address. ')+
+   (f.sni.disabled?'You can set SNI after configuring client TLS.':'SNI must match the client certificate. Leave fields blank to use the client TLS domain.');
+  const notes=[];
+  if(hasPath)notes.push((mode.grpc?'Authority':'Host')+' defaults to SNI. Enter a hostname without a port.');
+  if(mode.grpc)notes.push('Custom authority and multi mode require an Xray client.');
+  if(ss)notes.push('Use Xray JSON if your client ignores TLS or transport settings in profile links.');
+  if(proto==='mixed')notes.push('Accepts SOCKS5 and HTTP with authentication over TLS.');
+  if(net==='kcp'||mode.hysteria)notes.push('Allow the selected UDP port for remote connections.');
+  $('#networkHint').textContent=notes.join(' ');
+  $('#networkHint').hidden=!notes.length;
+  $('#networkOptions').hidden=!mode.vision&&!hasPath&&!ss&&!notes.length;
+  if(!tlsMin.disabled)tlsChoice=tlsMin.value;
+  tlsMin.disabled=mode.hysteria;
+  tlsMin.value=mode.hysteria?'1.3':tlsChoice;
+  if(!alpn.disabled)tcpChoice=alpn.value;
+  alpn.disabled=Boolean(mode.fixedAlpn);
+  alpn.innerHTML=mode.fixedAlpn?options(mode.fixedAlpn,{[mode.fixedAlpn]:mode.fixedAlpn+' · required'}):options(tcpChoice,tcpAlpn);
  };
  protocol.onchange=()=>{
   network.innerHTML=options(network.value,networksFor(protocol.value));
@@ -436,38 +541,67 @@ function wireTransport(form,t){
  network.onchange=update;
  update();
 }
+function transportPayload(data,row){
+ const protocol=data.get('protocol')||row?.protocol,network=data.get('network');
+ const mode=connectionMode(protocol,network);
+ const value=key=>data.get(key)?.trim()||'';
+ const result={protocol,network,port:Number(data.get('port')),path:mode.host||mode.grpc?value('path'):'',
+  vision:mode.vision&&data.has('vision'),listen:value('listen'),rejectUnknownSni:data.has('rejectUnknownSni'),
+  tlsMin:mode.hysteria?'1.3':data.get('tlsMin'),address:mode.shared?'':value('address'),sni:value('sni'),
+  host:mode.host?value('host'):'',authority:mode.grpc?value('authority'):'',multiMode:mode.grpc&&data.has('multiMode'),
+  alpn:mode.fixedAlpn?'':value('alpn'),fingerprint:mode.fingerprint?value('fingerprint'):''};
+ if(protocol==='shadowsocks')result.method=data.get('method');
+ if(mode.hysteria)result.udpIdleTimeout=Number(data.get('udpIdleTimeout'));
+ return result;
+}
 function recordPayload(data,row,user,asClient){
  const existing=asClient?user:row;
- const result={...accessPayload(data,asClient),action:(existing?'':'new-')+(asClient?'client':'inbound'),id:row?.id,client:user?.id,name:data.get('name')};
- if(!asClient){
-  const protocol=data.get('protocol')||row?.protocol;
-  Object.assign(result,{protocol,network:data.get('network'),port:Number(data.get('port')),path:data.get('path')||'',
-   ...sniffPayload(data),vision:data.has('vision'),listen:data.get('listen')?.trim()||'',rejectUnknownSni:data.has('rejectUnknownSni'),
-   tlsMin:protocol==='hysteria'?'1.3':data.get('tlsMin')});
-  if(protocol==='shadowsocks')result.method=data.get('method');
-  if(protocol==='hysteria')result.udpIdleTimeout=Number(data.get('udpIdleTimeout'));
- }
+ const result={...accessPayload(data,asClient,row),action:(existing?'':'new-')+(asClient?'client':'inbound'),id:row?.id,client:user?.id,name:data.get('name')};
+ if(!asClient)Object.assign(result,transportPayload(data,row),sniffPayload(data));
  return result;
+}
+function quickPayload(data){
+ return {action:'quick-create',name:data.get('name').trim(),clientName:data.get('clientName').trim(),...transportPayload(data)};
+}
+function quickForm(){
+ if(needsClientTLS())return guide('clients');
+ if(inventory.paused)return lifecycleAction('resume');
+ const used=new Set(inventory.items.map(r=>r.name.toLowerCase()));
+ let number=1;
+ while(used.has('inbound '+number))number++;
+ const fields=pair(field('name','Inbound name','Inbound '+number,'text','required maxlength="64"'),
+  field('clientName','Client name','Client 1','text','required maxlength="64"'))+
+  inboundFields({},true)+
+  hint('Creates one enabled inbound and one client with no quota or expiry. You can edit limits later.')+
+  (inventory.listen==='127.0.0.1'?clientTLSNotice('Only this server can reach the listener in local mode.',true):
+   hint('Allow the selected port through your firewall for remote connections.'));
+ const form=editor('Quick create',fields,'Create and show QR',quickPayload,'');
+ form.classList.add('quick-create');
+ wireTransport(form,{});
 }
 function recordForm(row,user,asClient){
  const t=(asClient?user:row)||{},type=asClient?'client':'inbound';
+ const disabled=asClient&&needsClientTLS()&&wouldListen(row);
+ const tlsHelp=needsClientTLS()&&!asClient&&!t.clients?.some(wouldListen)?
+  clientTLSNotice('You can save this inbound now. Clients need TLS to connect.',true):'';
  const fields=field('name',asClient?'Client name':'Inbound name',t.name,'text','required maxlength="64"')+
-  (asClient?'':inboundFields(t))+accessFields(t,asClient);
- const form=editor((t.id?'Edit ':'New ')+type,fields,t.id?'Save changes':'Create '+type,
+  (asClient?'':inboundFields(t))+tlsHelp+accessFields(t,asClient,row);
+ const form=editor((t.id?'Edit ':'New ')+type,fields,t.id?'Save changes':disabled?'Create disabled client':'Create '+type,
    data=>recordPayload(data,row,user,asClient),
-   asClient&&!t.id?'Create credentials and apply this client to the inbound.':'Apply changes. Active connections may be interrupted.');
+   disabled?'Save this client with access disabled.':asClient&&!t.id?'Create credentials and apply this client to the inbound.':'Apply changes. Active connections may be interrupted.');
  if(asClient)wireValidity(form);else wireTransport(form,t);
 }
 function bulkForm(row){
  const remaining=500-row.clients.length;
+ const disabled=needsClientTLS()&&wouldListen(row);
  const fields=pair(field('count','Number of clients',Math.min(5,remaining),'number',`min="1" max="${remaining}" required`),
   pick('naming','Naming method','number',{random:'Random','prefix-random':'Prefix + random','prefix-random-number':'Prefix + random + number','prefix-random-number-postfix':'Prefix + random + number + suffix',number:'Prefix + number + suffix'}))+
   `<div class="naming-fields">${field('prefix','Prefix','client-','text','maxlength="32"')}${field('start','First number',1,'number','min="0" max="999999" required')}${field('postfix','Suffix','','text','maxlength="32"')}</div>
-  <p id="nameExample" class="hint"></p>`+accessFields({},true);
- const form=editor('Add clients to '+row.name,fields,'Create clients',data=>({
+  <p id="nameExample" class="hint"></p>`+accessFields({},true,row);
+ const form=editor('Add clients to '+row.name,fields,disabled?'Create disabled clients':'Create clients',data=>({
   action:'bulk-clients',id:row.id,count:Number(data.get('count')),naming:data.get('naming'),
-  prefix:data.get('prefix')||'',postfix:data.get('postfix')||'',start:Number(data.get('start')||1),...accessPayload(data,true)
- }),'Create separate credentials and apply these clients together.');
+  prefix:data.get('prefix')||'',postfix:data.get('postfix')||'',start:Number(data.get('start')||1),...accessPayload(data,true,row)
+ }),disabled?'Save these clients with access disabled.':'Create separate credentials and apply these clients together.');
  wireValidity(form);
  const {naming,start,prefix,postfix}=form.elements;
  function preview(){
@@ -611,10 +745,7 @@ function clientDetails(r,c){
  <div class="stat-list">${stat('Inbound',esc(r.name))}${stat('Profile',esc(describe(r)))}${stat('State',statusBadge(c))}
  ${stat('Traffic',usage(c))}${stat('Expires',c.expiry?dateTime(c.expiry):esc(whenEnds(c)))}
  ${stat('Traffic in the last minute',isOnline(c)?'Online':'No activity')}</div>${stamp(c)}
- ${active?`<h3>Share access</h3><div class="actions">${actionBtn('Profile QR','profile',r,c,'primary')}
- ${inventory.subscriptions?actionBtn('Subscription QR','subscription',r,c):''}
- ${actionBtn('Xray JSON','profile-json',r,c)}${inventory.subscriptions?actionBtn('JSON subscription','subscription-json',r,c):''}
- ${r.clash?actionBtn('Mihomo YAML','profile-clash',r,c)+(inventory.subscriptions?actionBtn('Mihomo subscription','subscription-clash',r,c):''):''}</div>`:
+ ${active?`<h3>Share access</h3><div class="actions">${shareActions(r,c)}</div>`:
  hint('Sharing is available while the client, inbound and Xray are active.')}
  <div class="actions">${actionBtn('Reset traffic','reset-clients',r,c)}${actionBtn('Rotate keys','rotate',r,c)}
  ${actionBtn('Delete','delete-client',r,c,'danger')}</div></div>`);
@@ -660,6 +791,7 @@ function editAction(a){
  const r=inventory.items.find(x=>x.id===id),c=r?.clients.find(x=>x.id===client);
  if((id&&!r)||(client&&!c))return refresh(true);
  if(['prefs','core','session','feeds'].includes(action))return preferences(action);
+ if(action==='quick')return quickForm();
  if(action==='new'||action==='inbound')return recordForm(r,null,false);
  if(action==='add'||action==='client')return recordForm(r,c,true);
  if(action==='row')return inboundDetails(r);
@@ -682,6 +814,7 @@ function editAction(a){
 }
 async function manage(payload,form){
  if(!token||saving)return;
+ if(payload.action==='share')return presentShare(payload);
  const key=token,sheet=sheetCounter;
  saving=true;sequence++;
  if(form)form.querySelector('button[type=submit]').disabled=true;
@@ -689,9 +822,8 @@ async function manage(payload,form){
   const result=await request('manage',payload);
   if(token!==key)return;
   const {action}=payload;
-  if(['share','export-links','export-inbound'].includes(action)){
+  if(['export-links','export-inbound'].includes(action)){
    if(sheet!==sheetCounter)return;
-   if(action==='share')return showShare(result,payload.subscription,payload.format);
    if(action==='export-inbound')return textSheet('Inbound export',pretty(result.inbound),'Contains client metadata. Store this file privately.','nodal-inbound.json');
    const json=!payload.subscription&&payload.format==='xray',yaml=!payload.subscription&&payload.format==='clash';
    return textSheet(payload.subscription?'Subscription links':'Client profiles',
@@ -699,9 +831,16 @@ async function manage(payload,form){
     `${result.links.length} profiles. Anyone with these credentials can use the associated clients.`,yaml?'nodal-clients.yaml':json?'nodal-clients.json':'nodal-links.txt');
   }
   if(action==='routing')routingDraft=null;
+  const showProfile=action==='quick-create'&&sheet===sheetCounter;
   if(form?.isConnected)closeSheet();
+  const afterSave=sheetCounter;
   await refresh(true,true);
-  if(token!==key||layer.open||error)return;
+  if(token!==key||layer.open||afterSave!==sheetCounter)return;
+  if(showProfile){
+   if(error)return dialog('Profile saved',hint('Refresh Inbounds to open the new profile.')+btn('Refresh','refresh'));
+   return presentShare({action:'share',id:result.id,client:result.client,revision:result.revision,subscription:false,format:'uri'},true);
+  }
+  if(error)return;
   if(['new-client','client','bulk-clients','copy-clients','rotate','delete-client','reset-clients','reset-inbounds','delete-depleted'].includes(action)&&payload.id){
    const row=inventory.items.find(r=>r.id===payload.id);
    if(row)inboundDetails(row);
@@ -718,6 +857,28 @@ async function manage(payload,form){
  }finally{if(token===key)saving=false}
 }
 
+function quickButton(){
+ return actionBtn(icon('plus')+' Quick create','quick',null,null,'primary');
+}
+function profileStart(){
+ if(inventory.state!=='ready'||needsClientTLS())return '';
+ const rows=inventory.items.filter(r=>r.clients.length);
+ const card=(title,description,buttons)=>`<section class="card profile-start">
+ <div><h2>${esc(title)}</h2>${hint(description)}</div><div class="actions">${buttons}</div></section>`;
+ if(inventory.paused)return card('Xray is paused','Start Xray to create or share an active profile.',
+  actionBtn('Start Xray','resume',null,null,'primary'));
+ if(!rows.length)return card('Create your first profile','Set up a VLESS inbound and its first client together, then scan the QR code or copy the link.',
+  quickButton());
+ const r=rows[0],c=r.clients[0];
+ if(rows.length!==1||r.clients.length!==1)return '';
+ const summary=`${r.name} · ${describe(r)} · Port ${r.port}`;
+ if(c.status==='Active'&&inventory.running)return card(c.name,summary,
+  actionBtn('Profile QR','profile',r,c,'primary')+actionBtn('Client details','details',r,c));
+ return card(c.name,summary+' · '+statusText(c),actionBtn('Client details','details',r,c));
+}
+function quickShortcut(){
+ return inventory.state==='ready'&&inventory.domain&&!inventory.paused&&inventory.items.some(r=>r.clients.length)?quickButton():'';
+}
 function stateMessage(){return '<div class="card live-card">Waiting for Nodal…</div>'}
 function table(rows){
  if(!rows.length)return '<div class="card live-card"><h3>'+(inventory.items.length?'No matching inbounds':'No inbounds yet')+'</h3>'+
@@ -725,14 +886,16 @@ function table(rows){
  const headings=['Inbound','State','Transport','Port','Traffic','All time','Expires'];
  return `<div class="card live-card data-table"><table><thead><tr>${headings.map(x=>`<th scope="col">${x}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>{
   const clients=r.clients.length,online=r.clients.filter(isOnline).length;
+  const only=clients===1&&inventory.running&&r.clients[0].status==='Active'&&inventory.items.length>1;
   const details=[statusBadge(r),esc(describe(r)),r.port,usage(r),bytes(lifetime(r)),esc(whenEnds(r))];
   return `<tr><td>${actionBtn(esc(r.name)+' '+icon('chevron'),'row',r,null,'ghost small')}
-   <small>${clients} client${clients===1?'':'s'}${online?` · ${online} online`:''}</small></td>
+   <small>${clients} client${clients===1?'':'s'}${online?` · ${online} online`:''}</small>
+   ${only?actionBtn('Profile QR','profile',r,r.clients[0],'small ghost profile-shortcut'):''}</td>
    ${details.map((s,i)=>`<td data-label="${headings[i+1]}">${s}</td>`).join('')}</tr>`;
  }).join('')}</tbody></table></div>`;
 }
 function matchInbound(r,term){
- if(![r.name,r.port,describe(r),r.network,r.protocol].join(' ').toLowerCase().includes(term)&&
+ if(![r.name,r.port,describe(r),r.network,r.protocol,r.address,r.sni,r.host,r.authority].join(' ').toLowerCase().includes(term)&&
     !r.clients.some(c=>[c.name,c.comment].join(' ').toLowerCase().includes(term)))return false;
  switch(filter){
   case 'enabled':return r.enabled;
@@ -765,10 +928,10 @@ function inboundSummary(){
 function inboundView(){
  const ready=inventory.state==='ready';
  const head=pageHead('Inbounds',ready?'Updated '+when(inventory.timestamp):'Loading',btn(icon('refresh')+' Refresh','refresh')+
-  (ready?actionBtn('Actions','tools')+actionBtn(icon('plus')+' New inbound','new',null,null,'primary'):''));
+  (ready?actionBtn('Actions','tools')+actionBtn(icon('plus')+' New inbound','new')+quickShortcut():''));
  if(!ready)return head+stateMessage();
- return head+inboundSummary()+`<div class="live-tools">
- <input type="search" id="find" placeholder="Find an inbound, client, protocol or port" aria-label="Search inbounds" value="${esc(query)}">
+ return head+profileStart()+inboundSummary()+`<div class="live-tools">
+ <input type="search" id="find" placeholder="Find an inbound, client, host or port" aria-label="Search inbounds" value="${esc(query)}">
  <select id="state" aria-label="State">${options(filter,{all:'All states',enabled:'Enabled',disabled:'Disabled',expired:'Expired or depleted',low:'Expiring or low quota',online:'Online clients'})}</select>
  <select id="refreshInterval" aria-label="Auto-refresh inbounds">${options(autoInbounds,{0:'Manual refresh',5:'Every 5s',15:'Every 15s',30:'Every 30s',60:'Every minute'})}</select></div>
  <div id="rows">${list()}</div>`;
@@ -966,7 +1129,7 @@ function routeAction(code){
 }
 
 function overview(){
- const title=pageHead('Overview',host?'Local host · Updated '+when(host.sampled):'Local host',btn(icon('refresh')+' Refresh','refresh'));
+ const title=pageHead('Overview',host?'Local host · Updated '+when(host.sampled):'Local host',btn(icon('refresh')+' Refresh','refresh')+quickShortcut())+profileStart();
  if(!host)return title+'<div class="card live-card">Host readings are unavailable. Check the Linux monitoring service.</div>';
  const x=inventory.running?(host.services.xray||{}):null;
  return title+`<div class="overview-bento">
@@ -1052,14 +1215,36 @@ function hostDetails(){
  ${hint('Interface counters exclude loopback. Virtual interfaces can count the same traffic more than once.')}
  <div class="actions">${btn('CPU history','cpu')}${btn('Activity log','events')}</div></div>`);
 }
+function clientTLSGuide(){
+ const panel=statusInfo.panel,missing=needsClientTLS();
+ return `<div class="client-instructions">
+ ${missing?`<strong>Run this on the server over SSH</strong>
+ <code class="command-line">sudo nodal setup</code>
+ ${hint(panel?'Choose y to reuse the HTTPS panel’s hostname and certificate for clients, including renewals. Choose advanced to use a separate certificate.':
+  'Choose Let’s Encrypt for a domain, Cloudflare DNS or an existing certificate. The panel and clients can share one certificate. Choose Advanced Setup for separate domains.')}
+ ${hint('The standard Let’s Encrypt option needs DNS pointing to the server and public TCP port 80 for issuance and renewal.')}
+ ${hint('Choose public access for remote devices or local access for this server only. The panel keeps its PIN and IP allowlist.')}
+ ${hint('On an empty server, setup can create the first VLESS client. After setup, unlock the console again. Open Profile QR, choose Quick create or enable a saved client in Inbounds.')}`:
+ `${hint('Client TLS is configured for '+inventory.domain+'. The HTTPS panel keeps its own access rules.')}
+ <strong>Allow remote clients</strong>
+ <code class="command-line">sudo nodal visibility public</code>
+ ${hint('This exposes listeners using the default address and any enabled subscriptions. Allow only the intended ports through the firewall. A listener set to loopback stays local.')}`}
+ <details class="fold"><summary>Other server commands</summary><div>
+ ${panel&&missing?`<code class="command-line">sudo nodal clients-from-panel</code>
+ ${hint('Reuse the panel certificate with local access and subscriptions off.')}`:''}
+ ${hint('Replace DOMAIN, FULLCHAIN and KEY to import a separate certificate. These commands may restart Nodal and lock the console.')}
+ <code class="command-line">sudo nodal clients DOMAIN FULLCHAIN KEY 0 local</code>
+ ${hint('Choose an unused HTTPS port for subscriptions, or 0 to turn them off.')}
+ <code class="command-line">sudo nodal subscriptions 9443</code></div></details></div>`;
+}
 function guide(which){
+ if(which==='clients')return dialog('Client TLS and subscriptions',clientTLSGuide(),true);
  const sections=[
- ['panel','HTTPS panel','Replace DOMAIN, FULLCHAIN and KEY with the host name and certificate paths. ADMIN_IP must be the IPv4 address you connect from. Keep SSH access open while changing the allowlist.',[
-   'sudo nodal panel DOMAIN FULLCHAIN KEY --allow ADMIN_IP --port 54321',
-   'sudo nodal allow ADMIN_IP','sudo nodal port 54321','sudo nodal panel-off']],
- ['clients','Client TLS and subscriptions','Choose a port for feeds, or use 0 to turn them off. Local mode accepts loopback connections. Public mode exposes active listeners and feeds on the host.',[
-   'sudo nodal clients DOMAIN FULLCHAIN KEY 9443 local','sudo nodal subscriptions 9443','sudo nodal visibility public']],
- ['certs','Certificate management','Certbot requests require a reachable port 80 and DNS pointing to this host. Requesting a certificate means accepting the certificate authority’s terms.',[
+ ['panel','HTTPS panel','Replace DOMAIN, FULLCHAIN and KEY with the host name and certificate paths. ADMIN_IP must be the IPv4 address you connect from. Keep SSH access open while changing the allowlist. SLUG must be 8–48 letters, digits, hyphens or underscores. Use / to reset the panel path. The private recovery address stays unchanged.',[
+   'sudo nodal setup','sudo nodal panel DOMAIN FULLCHAIN KEY --allow ADMIN_IP --port 54321',
+   'sudo nodal allow ADMIN_IP','sudo nodal port 54321','sudo nodal base-path SLUG','sudo nodal base-path /','sudo nodal panel-off']],
+ ['clients','Client TLS and subscriptions'],
+ ['certs','Certificate management','The Certbot commands below require a reachable port 80 and DNS pointing to this host. Requesting a certificate means accepting the certificate authority’s terms.',[
    'sudo nodal certbot panel DOMAIN --allow ADMIN_IP --port 54321 --email EMAIL',
    'sudo nodal certbot clients DOMAIN --sub-port 9443 --visibility local --email EMAIL',
    'sudo nodal certs','sudo nodal renew']],
@@ -1073,8 +1258,8 @@ function guide(which){
    'sudo nodal status','sudo nodal doctor','sudo nodal logs -n 100','sudo nodal restart-xray','sudo nodal update --help']]
  ];
  dialog('Server commands',`<div class="native-detail">${hint('Run sudo nodal on the server for the interactive menu. Replace uppercase placeholders before using any command. Network changes may restart Nodal.')}
- ${sections.map(([id,title,note,commands])=>`<details class="fold" ${id===which?'open':''}><summary>${title}</summary><div>${hint(note)}
- ${commands.map(cmd=>`<code class="command-line">${esc(cmd)}</code>`).join('')}</div></details>`).join('')}</div>`,true);
+ ${sections.map(([id,title,note,commands])=>`<details class="fold" ${id===which?'open':''}><summary>${title}</summary>
+ ${id==='clients'?clientTLSGuide():'<div>'+hint(note)+commands.map(cmd=>`<code class="command-line">${esc(cmd)}</code>`).join('')+'</div>'}</details>`).join('')}</div>`,true);
 }
 function eventRows(events){
  return events.map(e=>`<li><span>${esc(e.action.replaceAll('-',' '))}<small>${dateTime(e.time*1000)}</small></span>
@@ -1132,8 +1317,12 @@ function announce(message){
 
 function render(){
  if(consoleLocked)return;
- const message=error||inventory.warning||(!inventory.domain&&inventory.state==='ready'?'Set up TLS on the server before enabling clients.':inventory.listen==='127.0.0.1'&&page==='inbounds'?'Local access only. Enable public listeners on the host to connect remotely.':'');
- screenEl.innerHTML=(message?'<div class="notice" role="status">'+esc(message)+'</div>':'')+({overview,inbounds:inboundView,xray:processesView,settings:settingsView})[page]();
+ const message=error||inventory.warning;
+ const access=needsClientTLS()?clientTLSNotice(statusInfo.panel?
+  'Reuse the panel certificate to enable clients.':
+  'Set up a certificate to enable clients.'):
+  inventory.listen==='127.0.0.1'&&page==='inbounds'?clientTLSNotice('Client listeners are local only. Allow remote access on the server to connect from other devices.'):'';
+ screenEl.innerHTML=(message?'<div class="notice" role="status">'+esc(message)+'</div>':'')+access+({overview,inbounds:inboundView,xray:processesView,settings:settingsView})[page]();
  $$('#nav button').forEach(b=>{b.classList.toggle('active',b.dataset.page===page);if(b.dataset.page===page)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
  initCharts(screenEl);
 }
@@ -1143,7 +1332,7 @@ async function request(path,body,key=token){
  if(body)headers['Content-Type']='application/json';
  const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),20000);
  try{
-  const response=await fetch('/api/'+path,{method:body?'POST':'GET',headers,body:body?JSON.stringify(body):undefined,cache:'no-store',signal:controller.signal});
+  const response=await fetch('api/'+path,{method:body?'POST':'GET',headers,body:body?JSON.stringify(body):undefined,cache:'no-store',signal:controller.signal});
   if(!response.ok){const info=await response.json().catch(()=>({}));throw Object.assign(new Error(info.message||''),{status:response.status})}
   return await response.json();
  }finally{clearTimeout(timeout)}
@@ -1203,13 +1392,21 @@ function initAuth(){
  };
 }
 const choices=[['Host details','host','server'],['Activity log','events','logs'],['Generated configuration','config','config'],
- ['Server commands','guide','menu'],['Backup and restore','guide:backup','backup'],['Set up HTTPS','guide:panel','lock'],['Import inbound','edit:import','plus'],
+ ['Server commands','guide','menu'],['Backup and restore','guide:backup','backup'],['Set up panel HTTPS','guide:panel','lock'],['Set up client TLS','guide:clients','lock'],['Import inbound','edit:import','plus'],
  ['Subscription settings','edit:feeds','settings'],['Session length','edit:session','lock'],
- ['New inbound','edit:new','plus'],['Overview','overview','overview'],['Inbounds','inbounds','inbounds'],['Xray','xray','xray'],['Settings','settings','settings'],['CPU history','cpu','history'],['Refresh','refresh','refresh'],['Appearance','theme','sun'],['Lock console','lock','lock']];
+ ['Quick create','edit:quick','plus'],['New inbound','edit:new','plus'],['Overview','overview','overview'],['Inbounds','inbounds','inbounds'],['Xray','xray','xray'],['Settings','settings','settings'],['CPU history','cpu','history'],['Refresh','refresh','refresh'],['Appearance','theme','sun'],['Lock console','lock','lock']];
 function commands(q=''){
  return choices.filter(([label])=>label.toLowerCase().includes(q.toLowerCase())).map(([label,key,glyph])=>'<button class="row-btn" data-action="'+key+'">'+icon(glyph)+label+'</button>').join('')||'<p>No matches</p>';
 }
 function act(a){
+ if(a==='guide:clients'&&!consoleLocked&&layer.open&&$('#clientTLSHelp')){
+  const help=$('#clientTLSHelp');
+  help.hidden=!help.hidden;
+  help.innerHTML=help.hidden?'':clientTLSGuide();
+  $('#layer [aria-controls="clientTLSHelp"]').setAttribute('aria-expanded',String(!help.hidden));
+  if(!help.hidden)help.scrollIntoView({block:'nearest'});
+  return;
+ }
  if(layer.open)closeSheet();
  if(a==='close')return;
  if(a==='theme')return dialog('Appearance','<div class="actions">'+btn('Light','theme-light')+btn('Dark','theme-dark')+btn('OLED','theme-oled')+'</div>');

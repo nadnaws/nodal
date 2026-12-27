@@ -1,16 +1,50 @@
-# Nodal Standalone 0.4.0
+# Nodal Standalone 0.4.1
 
 Nodal manages one Ubuntu host. The PIN console, client records, traffic accounting, HTTPS subscriptions, TLS setup and service controls are native Nodal components. A bundled Xray-core process handles network traffic. No external dashboard or database server is required.
 
-## Install
+## From installation to a working profile
 
-Use an interactive shell on Ubuntu Server 22.04 or 24.04 with systemd 249+, Python 3.10+, OpenSSL, CA certificates, tar, gzip, Bash and coreutils. The installer contains Linux AMD64 and ARM64 builds. Check the SHA-256 digest against a trusted copy before running with administrator privileges.
+From an interactive Ubuntu SSH session, use the following command when the GitHub repository is public. It downloads the current source from `main` and runs the installer. Check the repository before running downloaded code as root. An existing standalone installation keeps its data, credentials and PIN.
 
 ```bash
-sudo bash nodal-install-0.4.0.sh
+curl -fsSL https://raw.githubusercontent.com/nadnaws/nodal/main/get.sh | bash
 ```
 
-From an extracted source archive, use `sudo bash install.sh` instead. To check a self-contained package without installing it, use `bash nodal-install-0.4.0.sh --verify-only`. This tests integrity, not publisher identity. The first installation prompts twice for a six-digit PIN. An upgrade of a marked standalone installation reuses the verifier, settings, client credentials and usage records. Back up before upgrading. A fresh installation starts the service and enables autostart.
+1. Set your PIN on first install. Press Enter to keep port 54321. Choose **1** or type the domain directly. Enter a contact email. Confirm your admin IPv4 address. Public TCP 80 must be available during certificate issuance and renewal. For an existing certificate choose **3**. For separate domains choose **4**. Leave the domain blank to keep private SSH access.
+2. Review the plan. Only enable public clients when you intend remote access. Panel access uses HTTPS on TCP 54321, the IP allowlist and the PIN. The wizard can use a single certificate for both the panel and client traffic. Active client ports remain separate from the panel.
+3. Accept the certificate terms only if you agree. Choose first client creation to receive a private VLESS link in the terminal. The first profile uses TCP 8443 with TLS and Vision. Allow that port for remote users. The dashboard can also create a VLESS inbound and its first client together, then show a QR code.
+4. If the panel is already installed and client TLS is missing, rerun `sudo nodal setup` to reuse the existing panel certificate. The installer does not change firewall rules. Avoid sharing a full client link or QR code in logs or screenshots.
+
+### Server menu
+
+Run `sudo nodal`. The menu shows live service, autostart and Xray status. The private recovery URL stays the same when the HTTPS path changes.
+
+| Option | What it does |
+| --- | --- |
+| 1 | Resume setup, including first VLESS creation when there are no inbounds. |
+| 2–5 | Update the complete package including the menu, install a compatible older package or uninstall with backup. Updates require a trusted installer and its SHA-256. |
+| 6–10 | Change PIN, HTTPS base path or port, reset panel access settings, view settings, manage backups, subscriptions and client visibility. |
+| 11–18 | Control the service, restart Xray, check status and logs, manage autostart. |
+| 19 | Set up panel or client TLS, inspect or renew certificates, disable panel HTTPS or resume guided setup. |
+| 20 | Use a Cloudflare DNS challenge. The Ubuntu Certbot plugin stores a DNS edit token in a root-only file under `/etc/letsencrypt/nodal-dns` for renewal. Restrict the token to the relevant zone. Keep the panel record DNS-only so the allowlist sees the real peer. |
+| 21–23 | Replace the admin IP allowlist, manage Nodal TCP rules in active UFW or generate an SSH forwarding command. Option 21 controls panel access only. |
+| 24–26 | Try BBR until reboot, manage verified Geo files or run the Ookla CLI if installed. |
+
+### Connection options
+
+Leave advanced fields blank to use the configured domain. **Address** is the DNS name or IP the client connects to. **SNI** is the TLS server name and must match the served certificate. **Host** is the HTTP host for WebSocket, HTTPUpgrade and XHTTP. **Authority** is the gRPC equivalent. The transport determines whether a path or a service name applies. TLS fingerprint and ALPN choices depend on the protocol and transport.
+
+## Install from a package
+
+Use an interactive shell on Ubuntu Server 22.04 or 24.04 with systemd 249+, tar, gzip, Bash and coreutils. The installer prepares Python 3, OpenSSL, CA certificates and Certbot before PIN setup. If packages are missing it needs access to Ubuntu mirrors. It enables Universe if APT cannot find Certbot. The Ubuntu Certbot timer is enabled for automatic renewal. An existing Certbot installation is reused. The installer contains Linux AMD64 and ARM64 builds. Check the SHA-256 digest against a trusted copy before running with administrator privileges.
+
+```bash
+sudo bash nodal-install-0.4.1.sh
+```
+
+From an extracted source archive, use `sudo bash install.sh` instead. To check a self-contained package without installing it, use `bash nodal-install-0.4.1.sh --verify-only`. This tests integrity, not publisher identity. The first installation prompts twice for a six-digit PIN. An upgrade of a marked standalone installation reuses the verifier, settings, client credentials and usage records. Back up before upgrading. A fresh installation starts the service and enables autostart.
+
+After the startup check, the installer offers setup for missing HTTPS and client TLS identities. Rerun `sudo nodal setup` at any time. The panel uses its own allowlist and PIN. Clients use their own ports, even when both services share a certificate. Declining client TLS leaves clients disabled until setup is complete.
 
 Run `sudo nodal` to open the menu. Use `sudo nodal doctor` for a health check or `sudo nodal logs -n 40` if the panel fails to start. The on-disk PIN verifier stays root-owned at mode 0600. Systemd passes a read-only credential to the service user.
 
@@ -32,10 +66,9 @@ Use **one** of these two methods.
 sudo nodal panel console.example.org /path/fullchain.pem /path/privkey.pem --allow 192.0.2.74
 ```
 
-- Request a certificate with Certbot. The command accepts the CA terms. Only use it if you agree. Install Certbot first and ensure public TCP 80 reaches its standalone challenge listener during issuance and renewals. A web server already using port 80 must use its own certificate workflow instead.
+- Request a certificate with Certbot. The command accepts the CA terms. Only use it if you agree. Ensure public TCP 80 reaches its standalone challenge listener during issuance and renewals. A web server already using port 80 must use its own certificate workflow instead.
 
 ```bash
-sudo apt-get install certbot
 sudo nodal certbot panel console.example.org --email admin@example.org --allow 192.0.2.74
 ```
 
@@ -45,7 +78,9 @@ Certbot installations register a deploy hook. Verify the host's renewal timer an
 
 ## Set up client access
 
-Client traffic uses a separate domain and certificate configuration. Start with loopback listeners. The example uses TCP 9443 for optional HTTPS subscriptions. Set the port to 0 to disable them.
+For a matching hostname, choose **panel** under option 19 → 2, or run `sudo nodal clients-from-panel`. This shares the panel identity with client listeners and follows certificate renewals. The command defaults to loopback and disabled subscriptions. For remote clients, review the firewall and use `sudo nodal clients-from-panel --visibility public --sub-port 9443` to enable both inbound traffic and optional subscriptions. The HTTPS panel keeps its IP allowlist. To change the linked panel hostname or turn HTTPS off, first select a separate client certificate with option 19 → 2.
+
+For a separate client hostname, choose **certbot** or **import** in option 19 → 2. Start with loopback listeners. The example uses TCP 9443 for optional HTTPS subscriptions. Set the port to 0 to disable them.
 
 ```bash
 sudo nodal clients node.example.org /path/fullchain.pem /path/privkey.pem 9443 local

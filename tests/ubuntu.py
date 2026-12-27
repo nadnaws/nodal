@@ -38,7 +38,7 @@ def tty(args,answers):
     if not pid:
         os.execv(args[0],args)
     pending=b''
-    deadline=time.monotonic()+110
+    deadline=time.monotonic()+300
     try:
         while time.monotonic()<deadline:
             if not select.select([fd],[],[],1)[0]:
@@ -61,16 +61,31 @@ def tty(args,answers):
         os.close(fd)
         _,status=os.waitpid(pid,0)
     if status or answers:
-        print(pending.decode(errors='replace').replace(pin,'***'))
+        print('Expected next prompt',answers[0][0] if answers else 'exit')
+        print(pending.decode(errors='replace').replace(pin,'***').split('vless://')[0])
         raise AssertionError('Interactive command failed')
 
 def install(first=True):
-    tty(['/bin/bash','/tmp/nodal-install.sh'],[(b'Nodal PIN:',pin),(b'Confirm PIN:',pin)] if first else [])
+    prompts=[(b'Nodal PIN:',pin),(b'Confirm PIN:',pin),
+             (b'customize the Panel Port', ''),(b'Choose an option or enter', '0')]
+    if first:
+        # Exercise the public bootstrap against this exact branch, without fetching the old main.
+        with tempfile.TemporaryDirectory() as tmp:
+            curl=Path(tmp)/'curl'
+            curl.write_text('#!/bin/sh\nset -eu\nwhile [ "$1" != "-o" ]; do shift; done\ncp /tmp/nodal-source.tar.gz "$2"\n')
+            curl.chmod(0o700)
+            script=Path(__file__).resolve().parents[1]/'get.sh'
+            tty(['/usr/bin/env','PATH='+tmp+':'+os.environ['PATH'],'/bin/bash',str(script)],prompts)
+    else:
+        tty(['/bin/bash','/tmp/nodal-install.sh'],[])
+    assert 'certbot' in run('certbot','--version').lower()
+    assert run('systemctl','is-active','certbot.timer')=='active'
+    assert run('systemctl','is-enabled','certbot.timer')=='enabled'
     assert run('systemctl','is-active','nodal')=='active'
     assert run('systemctl','is-enabled','nodal')=='enabled'
     assert run('stat','-c','%a:%U','/etc/nodal/pin')=='600:root'
     assert run('stat','-c','%a:%U','/etc/nodal/nodal.conf')=='600:root'
-    assert '0.4.0' in run(cli,'version')
+    assert '0.4.1' in run(cli,'version')
     run(cli,'status')
 
 def api(path,body=None,status=200,port=54321,source=local,name=host):
@@ -116,7 +131,10 @@ def issue(name,suffix=''):
 print('Checking first installation and systemd PIN credentials',flush=True)
 install()
 assert not login(8765)['secure']
-run(cli,stdin='0\n')
+screen=run(cli,stdin='0\n')
+assert 'Panel state: Running' in screen and 'Start automatically: Yes' in screen
+assert 'xray state: Running' in screen and 'Please enter your selection [0-26]' in screen
+tty([cli],[(b'[0-26]', '15'), (b'Press Enter to return', ''), (b'[0-26]', '0')])
 run(cli,'disable')
 run(cli,'enable')
 run(cli,'stop')
@@ -136,7 +154,17 @@ with tempfile.TemporaryDirectory() as tmp:
     run(cli,'panel',host,*data,'--allow',local,ok=False)
     run(cli,'panel',host,admin[0],data[1],'--allow',local,ok=False)
     run(cli,'panel',host,*admin,'--allow','0.0.0.0/0',ok=False)
-    run(cli,'panel',host,*admin,'--allow',local)
+    print('Checking guided setup, separate listeners, and client certificate reuse',flush=True)
+    tty([cli,'setup'],[
+        (b'Choose an option or enter', '3'), (b'DNS hostname:',host),
+        (b'Full chain PEM path:',admin[0]),(b'Private key PEM path:',admin[1]),
+        (b'Allowed admin IPv4',local),(b'HTTPS panel port',''),(b'HTTPS subscription port',''),
+        (b'Allow public IPv4 clients?',''),(b'Apply settings?', 'y'),
+        (b'Create first VLESS client on TCP 8443','y')])
+    assert run('stat','-c','%a:%U','/run/nodal/setup.sock')=='600:nodal'
+    assert Path('/etc/nodal/tls/fullchain.pem').read_bytes()==Path(admin[0]).read_bytes()
+    assert 'NODAL_CLIENT_FROM_PANEL=1' in Path('/etc/nodal/nodal.conf').read_text()
+    run(cli,'panel-off',ok=False)
     token=''
     api('/api/status',status=401)
     try:
@@ -148,9 +176,27 @@ with tempfile.TemporaryDirectory() as tmp:
     info=login()
     assert info['secure'] and info['panel']=='https://'+host+':54321'
     assert info['certificates']['panel']>time.time() and info['xrayVersion']
+    view=api('/api/inbounds')
+    assert view['domain']==host and view['listen']==local and not view['subscriptions']
+    assert len(view['items'])==1
+    row=view['items'][0]
+    assert row['port']==8443 and row['protocol']=='vless' and row['vision'] and len(row['clients'])==1
+    shared,uid=row['id'],row['clients'][0]['id']
+    assert urlsplit(manage('share',id=shared,client=uid)['link']).hostname==host
+    tty([cli,'setup'],[])
+    assert len(api('/api/inbounds')['items'])==1
+    manage('delete-client',id=shared,client=uid)
+    manage('delete-inbound',id=shared)
     assert info['host']['threads'] and len(info['host']['load'])==3
     api('/api/lock',{})
     api('/api/status',status=401)
+    run(cli,'base-path','invalid/path',ok=False)
+    run(cli,'base-path','testConsole')
+    api('/',status=404)
+    api('/testConsole/api/inbounds',status=401)
+    assert not login(8765)['secure']
+    run(cli,'base-path','/')
+    assert login()['secure']
     run(cli,'port','54322')
     login(54322)
     run(cli,'port','54321')
@@ -233,6 +279,14 @@ with tempfile.TemporaryDirectory() as tmp:
     conf.write_text('\n'.join(config+['NODAL_PANEL_ACME=1','']))
     run(cli,'deploy')
     assert target.read_bytes()==Path(renewed[0]).read_bytes()
+    assert Path('/etc/nodal/tls/fullchain.pem').read_bytes()==Path(data[0]).read_bytes()
+    run(cli,'clients-from-panel')
+    next_pair=issue(host,'next')
+    run('install','-m','0644',next_pair[0],folder/'fullchain.pem')
+    run('install','-m','0600',next_pair[1],folder/'privkey.pem')
+    run(cli,'deploy')
+    assert target.read_bytes()==Path(next_pair[0]).read_bytes()==Path('/etc/nodal/tls/fullchain.pem').read_bytes()
+    run(cli,'clients',client,*data,9443,'local')
     assert login()['secure']
     print('Checking typed geography rules, verified update, uninstall and retained state',flush=True)
     geo_rule=dict(ip=['geoip:us'],outboundTag='deny')

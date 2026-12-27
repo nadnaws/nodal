@@ -50,6 +50,238 @@ class CommandTests(unittest.TestCase):
     def command(self, *argv):
         cli.run(self.parse(list(argv)))
 
+    def setup_fixtures(self):
+        enter = self.stack.enter_context
+        enter(patch.dict(os.environ, SSH_CLIENT='', SSH_CONNECTION=''))
+        enter(patch.object(cli.sys.stdin, 'isatty', return_value=True))
+        enter(patch.object(cli.sys.stdout, 'isatty', return_value=True))
+        self.errors = enter(contextlib.redirect_stderr(io.StringIO()))
+        self.ports = enter(patch.object(cli, 'available'))
+        self.issue = enter(patch.object(cli, 'certbot'))
+        self.create = enter(patch.object(cli.control, 'first_vless', return_value={'link': 'vless://secret'}))
+
+        def fake_pair(role, domain, paths):
+            return {f'{cli.FOLDERS[role]}/{name}': domain.encode() for name in cli.TLS_NAMES}
+
+        self.pair = enter(patch.object(cli, 'certificate', side_effect=fake_pair))
+        enter(patch.object(cli, 'verify_pair', side_effect=lambda role, domain, files: files))
+
+    def wizard(self, *answers):
+        with patch('builtins.input', side_effect=answers) as ask:
+            self.command('setup')
+        self.assertEqual(ask.call_count, len(answers), self.errors.getvalue())
+        return [item.args[0] for item in ask.call_args_list]
+
+    def test_guided_single_certificate_and_first_vless(self):
+        self.setup_fixtures()
+        os.environ['SSH_CONNECTION'] = '192.0.2.13 55222 198.51.100.1 22'
+        prompts = self.wizard('Panel.EXAMPLE.org.', 'me@example.org', '', 'yes', 'y', 'y')
+        self.assertIn('192.0.2.13', prompts[2])
+        self.assertIn('Allow public IPv4 clients?', prompts[3])
+        self.assertIn("Agree to Let's Encrypt terms", prompts[4])
+        self.assertIn('Create first VLESS client on TCP 8443', prompts[5])
+        self.assertEqual(cli.current(), dict(cli.DEFAULTS, DOMAIN='panel.example.org',
+                         PANEL_DOMAIN='panel.example.org', PANEL_ALLOW='192.0.2.13', PANEL_PORT='54321',
+                         PUBLIC='1', CLIENT_FROM_PANEL='1', PANEL_ACME='1'))
+        self.issue.assert_called_once()
+        self.assertIn('--agree-tos', self.issue.call_args.args)
+        self.pair.assert_called_once()
+        self.ready.assert_called_once()
+        self.create.assert_called_once_with(port=8443)
+        self.assertEqual(json.loads(self.state.read_text()), initial())
+        for name in cli.TLS_NAMES:
+            self.assertEqual((self.etc / 'panel-tls' / name).read_bytes(), (self.etc / 'tls' / name).read_bytes())
+        output = self.output.getvalue()
+        self.assertIn('https://panel.example.org:54321/', output)
+        self.assertIn('sudo nodal subscriptions 9443', output)
+        self.assertEqual(output.count('vless://secret'), 1)
+        self.assertNotIn('secret', self.errors.getvalue())
+
+    def test_guided_decline_or_nonterminal_does_not_issue_or_expose(self):
+        self.setup_fixtures()
+        before = cli.snapshot(cli.FILES)
+        self.wizard('')
+        self.assertIn('ssh -N -L', self.output.getvalue())
+        self.wizard('panel.example.org', 'me@example.org', '192.0.2.3', 'y', '')
+        with patch.object(cli.sys.stdout, 'isatty', return_value=False):
+            self.wizard()
+        with patch.object(cli.sys.stdin, 'isatty', return_value=False):
+            self.wizard()
+        self.issue.assert_not_called()
+        self.create.assert_not_called()
+        self.system.assert_not_called()
+        self.assertEqual(cli.snapshot(cli.FILES), before)
+
+    def test_guided_invalid_values_and_ssh_peer(self):
+        self.setup_fixtures()
+        for peer in ('127.0.0.1', '0.0.0.0', '::1', '224.0.0.1', '192.0.2.3/24', 'bad'):
+            os.environ['SSH_CLIENT'] = peer + ' 5000 22'
+            self.assertEqual(cli.ssh_source(), '')
+        os.environ['SSH_CLIENT'] = '203.0.113.4 5000 22'
+        self.assertEqual(cli.ssh_source(), '203.0.113.4')
+        self.wizard('not-a-domain', 'panel.example.org', 'wrong', 'me@example.org',
+                    '0.0.0.0/0', '192.0.2.0/24', '192.0.2.8', 'maybe', '', 'y', '')
+        self.assertEqual(cli.current()['PANEL_ALLOW'], '192.0.2.8')
+        self.assertEqual(cli.current()['PUBLIC'], '0')
+        self.create.assert_not_called()
+
+    def test_guided_import_upgrade_and_linked_renewal(self):
+        self.setup_fixtures()
+        self.wizard('import', 'panel.example.org', 'chain', 'key', '127.0.0.1', '', '9443', '', 'y', '')
+        self.assertEqual(cli.current()['SUB_PORT'], '9443')
+        self.assertEqual(cli.current()['PUBLIC'], '0')
+        self.assertTrue(cli.linked(cli.current()))
+        self.issue.assert_not_called()
+        self.create.assert_not_called()
+        settings = cli.current()
+        self.wizard('yes')
+        self.assertEqual(cli.current(), settings)
+        self.create.assert_called_once_with(port=8443)
+        self.ready.assert_called_once()
+        for command in (('panel-off',), ('panel', 'other.example.org', 'chain', 'key', '--allow', '192.0.2.9')):
+            with self.assertRaisesRegex(ValueError, 'follows'):
+                self.command(*command)
+        self.conf.write_bytes(cli.config_bytes(dict(settings, PANEL_ACME='1')))
+        self.pair.side_effect = None
+        self.pair.return_value = {f'panel-tls/{name}': b'renewed' for name in cli.TLS_NAMES}
+        self.command('renew')
+        self.issue.assert_called_once_with('renew', '--cert-name', 'nodal-panel-panel.example.org')
+        for folder in ('panel-tls', 'tls'):
+            self.assertEqual((self.etc / folder / 'privkey.pem').read_bytes(), b'renewed')
+        for state in (dict(initial(), paused=True), dict(initial(), items=[{'port': 8443}])):
+            self.state.write_text(json.dumps(state))
+            self.wizard()
+        self.create.assert_called_once()
+
+    def test_guided_existing_panel_requires_scope_and_confirmation(self):
+        self.setup_fixtures()
+        self.command('panel', 'panel.example.org', 'chain', 'key', '--allow', '192.0.2.3')
+        self.wizard('')
+        self.wizard('yes', 'yes', 'no')
+        self.assertFalse(cli.current()['DOMAIN'])
+        self.wizard('yes', 'no', 'yes', 'no')
+        self.assertTrue(cli.linked(cli.current()))
+        self.assertEqual(cli.current()['PUBLIC'], '0')
+        self.assertEqual(cli.current()['SUB_PORT'], '0')
+        self.issue.assert_not_called()
+        self.create.assert_not_called()
+
+    def test_staged_client_chain_must_cover_custom_sni_before_restart_or_restore(self):
+        self.setup_fixtures()
+        self.command('clients', 'client.example.org', 'chain', 'key', '0', 'local')
+        core = SimpleNamespace(port=cli.STATS, addr='127.0.0.1:18765', listen='127.0.0.1', running=lambda: False,
+                               apply=lambda config, force: None)
+        store = cli.Store(self.root, core, domain='client.example.org')
+        with patch('engine.verify_sni'):
+            store.change(dict(action='new-inbound', revision=1, confirmed=True, name='Test', port=8443,
+                              protocol='vless', network='tcp', enabled=True, limit=0, expiry=0,
+                              sni='other.example.org'))
+        saved = cli.backup()
+        self.system.reset_mock()
+        original = cli.snapshot(cli.FILES)
+        staged = []
+
+        def reject(chain, name):
+            staged.append((chain.read_bytes(), name))
+            raise cli.Invalid('Name mismatch')
+
+        with patch.object(cli, 'verify_sni', side_effect=reject):
+            with self.assertRaisesRegex(cli.Invalid, 'mismatch'):
+                self.command('clients', 'next.example.org', 'chain', 'key', '0', 'local')
+            with self.assertRaisesRegex(cli.Invalid, 'mismatch'):
+                self.command('restore', str(saved), '--yes')
+        self.assertEqual(staged, [(b'next.example.org', 'other.example.org'),
+                                  (b'client.example.org', 'other.example.org')])
+        self.system.assert_not_called()
+        self.assertEqual(cli.snapshot(cli.FILES), original)
+
+    def test_advanced_separate_domains_and_retained_clients(self):
+        self.setup_fixtures()
+        self.wizard('advanced', 'import', 'panel.example.org', 'chain', 'key', '127.0.0.1', '54322',
+                    'y', 'advanced', 'import', 'client.example.org', 'client-chain', 'client-key',
+                    '9443', 'local', 'y', '')
+        self.assertFalse(cli.linked(cli.current()))
+        self.assertEqual(cli.current()['PANEL_PORT'], '54322')
+        client_keys = cli.snapshot(['tls/' + name for name in cli.TLS_NAMES])
+        self.command('panel-off')
+        self.wizard('new.example.org', 'me@example.org', '192.0.2.3', 'y', 'n')
+        self.assertEqual(cli.current()['DOMAIN'], 'client.example.org')
+        self.assertEqual(cli.current()['SUB_PORT'], '9443')
+        self.assertEqual(cli.snapshot(client_keys), client_keys)
+
+    def test_guided_port_conflicts_and_certbot_failure(self):
+        self.setup_fixtures()
+        original = cli.snapshot(cli.FILES)
+        self.ports.side_effect = ValueError('TCP 54321 is unavailable.')
+        self.wizard('panel.example.org', 'me@example.org', '192.0.2.3', '')
+        self.issue.assert_not_called()
+        self.ports.side_effect = None
+        self.issue.side_effect = subprocess.CalledProcessError(1, 'certbot')
+        self.wizard('panel.example.org', 'me@example.org', '192.0.2.3', '', 'yes')
+        self.assertEqual(cli.snapshot(cli.FILES), original)
+        self.assertIn('Setup incomplete', self.errors.getvalue())
+        self.wizard('import', 'panel.example.org', 'chain', 'key', '127.0.0.1', '8443', '', '', 'y',
+                    '8765', 'bad', '10443', 'y')
+        self.create.assert_called_once_with(port=10443)
+
+    @patch.object(cli, 'display_menu')
+    @patch.object(cli.sys.stdin, 'isatty', return_value=False)
+    def test_menu_tls_defaults_and_terms_confirmation(self, *_):
+        self.setup_fixtures()
+        cli.sys.stdin.isatty.return_value = False
+        with patch('builtins.input', side_effect=['19', '1', '', 'panel.example.org', 'me@example.org',
+                                                  '192.0.2.9', '', '', '0']) as ask:
+            cli.menu(cli.parser())
+        self.assertIn("Agree to Let's Encrypt terms", ask.call_args_list[-2].args[0])
+        self.issue.assert_not_called()
+        self.command('panel', 'panel.example.org', 'chain', 'key', '--allow', '192.0.2.3')
+        with patch('builtins.input', side_effect=['19', '2', '', '', '', 'y', '0']):
+            cli.menu(cli.parser())
+        self.assertTrue(cli.linked(cli.current()))
+        self.issue.assert_not_called()
+
+    def test_numbered_menu_and_live_status(self):
+        with patch.object(cli, 'child_pid', return_value='1234'), patch.object(cli, 'system', side_effect=['active','enabled']):
+            cli.display_menu()
+        lines = self.output.getvalue().strip().splitlines()
+        panel = lines[:lines.index('')]
+        self.assertTrue(all(len(row)==50 for row in panel))
+        self.assertEqual(len(cli.MENU), 27)
+        self.assertEqual(cli.MENU[19][1], 'ssl')
+        self.assertIn('Panel state: Running', lines)
+        self.assertIn('Start automatically: Yes', lines)
+        self.assertIn('xray state: Running', lines)
+        self.assertEqual([label for label, _ in cli.MENU][11:16],
+                         ['Start', 'Stop', 'Restart', 'Restart Xray', 'Check Status'])
+
+    def test_fresh_port_choice_and_summary(self):
+        self.setup_fixtures()
+        with patch.dict(os.environ, NODAL_INITIAL_SETUP='1'):
+            self.wizard('y','54444','1','panel.example.org','me@example.org','192.0.2.3','y','yes','n')
+        self.assertEqual(cli.current()['PANEL_PORT'],'54444')
+        self.assertIn('Panel Installation Complete!', self.output.getvalue())
+        self.assertIn('https://panel.example.org:54444/', self.output.getvalue())
+        self.command('base-path','somePath')
+        self.assertIn('https://panel.example.org:54444/somePath/', self.output.getvalue())
+        with self.assertRaises(ValueError):
+            self.command('base-path','..')
+        self.command('base-path','/')
+        self.assertEqual(cli.current()['PANEL_PATH'], '')
+
+    def test_dns_challenge_uses_protected_file(self):
+        self.setup_fixtures()
+        response = SimpleNamespace(stdout='install ok installed')
+        with patch.object(cli.shutil, 'which', return_value='/usr/bin/certbot'), \
+             patch.object(cli.subprocess, 'run', return_value=response), \
+             patch('getpass.getpass',return_value='disposable-token-for-unit-test') as hidden:
+            self.wizard('2','panel.example.org','me@example.org','192.0.2.3','n','yes','n')
+            self.assertIn('--dns-cloudflare',self.issue.call_args.args)
+            self.assertNotIn('--standalone',self.issue.call_args.args)
+            self.assertNotIn(hidden.return_value,str(self.issue.call_args)+self.output.getvalue())
+            options=cli.cloudflare_options('panel.example.org')
+            hidden.assert_called_once()
+            self.assertEqual(stat.S_IMODE(Path(options[2]).stat().st_mode),0o600)
+
     def test_panel_and_clients_remain_separate(self):
         def fake_pair(role, domain, paths):
             return {f'{cli.FOLDERS[role]}/{name}': domain.encode() for name in cli.TLS_NAMES}
@@ -197,8 +429,9 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(cli.snapshot(cli.FILES), before)
         self.assertEqual(self.ready.call_count, 2)
 
-    def test_menu_cancel_and_exit(self):
-        with patch('builtins.input', side_effect=['5', 'n', '0']):
+    @patch.object(cli, 'display_menu')
+    def test_menu_cancel_and_exit(self, *_):
+        with patch('builtins.input', side_effect=['12', 'n', '0']):
             cli.menu(cli.parser())
         self.system.assert_not_called()
 
@@ -240,6 +473,7 @@ class CommandTests(unittest.TestCase):
 
             def verify_stage(cmd, **kwargs):
                 self.assertEqual(cmd[0], '/bin/bash')
+                self.assertEqual(kwargs['env']['NODAL_SKIP_SETUP'], '1')
                 self.assertNotEqual(cmd[1], str(script))
                 self.assertEqual(Path(cmd[1]).read_bytes(), data)
                 self.assertTrue(kwargs['check'])

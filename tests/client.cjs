@@ -9,8 +9,9 @@ const document={documentElement:element(),body:element(),querySelector:s=>nodes[
 const window={matchMedia:()=>({matches:true}),scrollTo(){},addEventListener(){}};
 let requests=[];
 async function request(path,options){
- requests.push(path);
- return fetch(base+path,options);
+ const url=new URL(path,base+'/');
+ requests.push(url.pathname);
+ return fetch(url,options);
 }
 const ctx=vm.createContext({document,window,localStorage:{getItem(){},setItem(){}},console,fetch:request,URLSearchParams,AbortController,setTimeout,clearTimeout,setInterval,clearInterval});
 const run=s=>vm.runInContext(s,ctx);
@@ -43,6 +44,58 @@ async function test(){
  assert(run('overview()').includes('5 hours'));
  assert(run('inboundFields({})').includes('Hysteria 2'));
  assert(run('inboundFields({})').includes('XHTTP'));
+ for(const view of ['overview()','inboundView()']){
+  assert(run(view).includes('edit:quick::'));
+  assert(run(view).includes('Create your first profile'));
+ }
+ for(const name of ['address','sni','alpn','host','authority','multiMode','fingerprint']){
+  assert(run('inboundFields({})').includes('name="'+name+'"'));
+ }
+ assert(run('inboundFields({},true)').includes('name="vision" checked'));
+ const payload=values=>run("transportPayload(new URLSearchParams('"+values+"&host=web.example.org&authority=rpc.example.org&fingerprint=chrome&alpn=h2&vision=on&multiMode=on&address=192.0.2.30'))");
+ for(const network of ['ws','xhttp','httpupgrade']){
+  const config=payload('protocol=vless&network='+network);
+  assert.equal(config.host,'web.example.org');
+  assert.equal(config.authority,'');
+  assert.equal(config.alpn,'');
+  assert.equal(config.vision,false);
+  assert.equal(config.multiMode,false);
+ }
+ const grpc=payload('protocol=vless&network=grpc');
+ assert.equal(grpc.authority,'rpc.example.org');
+ assert.equal(grpc.multiMode,true);
+ assert.equal(grpc.host,'');
+ assert.equal(payload('protocol=vmess&network=tcp').alpn,'h2');
+ assert.equal(payload('protocol=vless&network=tcp').vision,true);
+ assert.equal(payload('protocol=vless&network=kcp').fingerprint,'');
+ for(const proto of ['http','mixed']){
+  const config=payload('protocol='+proto+'&network=tcp');
+  assert.equal(config.address,'');
+  assert.equal(config.fingerprint,'');
+  assert.equal(config.alpn,'');
+ }
+ // TLS help must leave the current edit form and user input in place.
+ run("const originalInventory=inventory,originalStatus=statusInfo;inventory={...inventory,domain:''};statusInfo={panel:'https://test.invalid:54321'};render()");
+ assert(nodes['#screen'].innerHTML.includes('sudo nodal setup'));
+ assert(!run('overview()').includes('edit:quick::'));
+ run("act('edit:quick::')");
+ assert(nodes['#layer'].innerHTML.includes('sudo nodal setup'));
+ assert(nodes['#layer'].innerHTML.includes('sudo nodal clients-from-panel'));
+ assert.throws(()=>run("accessPayload(new URLSearchParams('enabled=on'),true,inventory.items[0])"));
+ const fields=run("accessFields({name:'Device'},true,inventory.items[0])");
+ assert.match(fields,/name="enabled"[^>]*disabled/);
+ nodes['#clientTLSHelp']={...element(),hidden:true,scrollIntoView(){}};
+ nodes['#layer [aria-controls="clientTLSHelp"]']=element();
+ run("dialog('New client',field('name','Name','Device')+accessFields({},true,inventory.items[0]))");
+ const originalForm=nodes['#layer'].innerHTML;
+ run("act('guide:clients')");
+ assert(nodes['#clientTLSHelp'].innerHTML.includes('sudo nodal setup'));
+ assert.equal(nodes['#layer'].innerHTML,originalForm);
+ run("act('guide:clients')");
+ assert(nodes['#clientTLSHelp'].hidden);
+ delete nodes['#clientTLSHelp'];
+ delete nodes['#layer [aria-controls="clientTLSHelp"]'];
+ run("act('close');inventory=originalInventory;statusInfo=originalStatus;render()");
  assert.deepEqual(Array.from(run("Object.keys(networksFor('mixed'))")),['tcp']);
  assert.deepEqual(Array.from(run("Object.keys(networksFor('hysteria'))")),['hysteria']);
  assert.equal(run("recordPayload(new URLSearchParams('protocol=hysteria&network=hysteria&udpIdleTimeout=120'),null,null,false).tlsMin"),'1.3');
@@ -54,6 +107,9 @@ async function test(){
  assert(nodes['#layer'].innerHTML.includes('TCP sockets'));
  run("act('guide:panel')");
  assert(nodes['#layer'].innerHTML.includes('sudo nodal panel DOMAIN'));
+ assert(nodes['#layer'].innerHTML.includes('sudo nodal base-path /'));
+ assert.equal(run(`(()=>{const previous=statusInfo;statusInfo={panel:'https://test.invalid:8444/PaNel-Path/'};
+  try{return nextFreePort(8444)}finally{statusInfo=previous}})()`),8445);
  run("act('close')");
  const rid=run('inventory.items[0].id');
  run("act('edit:row:"+rid+"')");
@@ -63,6 +119,11 @@ async function test(){
  assert(nodes['#layer'].innerHTML.includes('&lt;img&gt;'));
  assert(!run('JSON.stringify(inventory)').includes('secret'));
  const uid=run('inventory.items[0].clients[0].id');
+ for(const view of ['overview()','inboundView()']){
+  assert(run(view).includes('edit:profile:'+rid+':'+uid));
+  assert(run(view).includes('&lt;img&gt;'));
+  assert(!run(view).includes('vless://'));
+ }
  run("act('edit:details:"+rid+":"+uid+"')");
  assert(nodes['#layer'].innerHTML.includes('Subscription QR'));
  run("act('close')");
@@ -95,6 +156,27 @@ async function test(){
  assert(nodes['#layer'].innerHTML.includes('Activity log'));
  assert(nodes['#layer'].innerHTML.includes('new client'));
  run("act('close')");
+ const rev=run('inventory.revision');
+ await run(`manage({...quickPayload(new URLSearchParams('name=Quick&clientName=Phone&protocol=vless&network=ws&port=8500&tlsMin=1.2&address=192.0.2.30&host=web.example.org&sni=test.invalid&path=/app&fingerprint=chrome')),confirmed:true,revision:inventory.revision})`);
+ assert.equal(run('inventory.revision'),rev+1,run('error'));
+ assert.equal(run("inventory.items.find(i=>i.name==='Quick').clients.length"),1);
+ for(const text of ['Scan to import','Copy link','Xray JSON','Subscription QR','vless://','@192.0.2.30:8500','host=web.example.org','sni=test.invalid','fp=chrome']){
+  assert(nodes['#layer'].innerHTML.includes(text),'Missing quick profile field '+text);
+ }
+ run("act('close')");
+ assert(!nodes['#screen'].innerHTML.includes('vless://'));
+ assert(!nodes['#layer'].innerHTML.includes('vless://'));
+ // A dismissed quick-create form must never reopen to reveal a credential.
+ await run(`(async()=>{const save=manage({...quickPayload(new URLSearchParams('name=Dismissed&clientName=Tablet&protocol=vless&network=tcp&port=8501&tlsMin=1.3&vision=on')),confirmed:true,revision:inventory.revision});closeSheet();await save})()`);
+ assert.equal(run('inventory.revision'),rev+2);
+ assert(!nodes['#layer'].open);
+ for(const name of ['Dismissed','Quick']){
+  const row=run("inventory.items.find(i=>i.name==='"+name+"')");
+  await run(`manage({action:'delete-client',id:'${row.id}',client:'${row.clients[0].id}',confirmed:true,revision:inventory.revision})`);
+  run("act('close')");
+  await run(`manage({action:'delete-inbound',id:'${row.id}',confirmed:true,revision:inventory.revision})`);
+ }
+ assert.equal(run('inventory.items.length'),1);
  const before=requests.length;
  run(`stageRoutes({
   dns:['1.1.1.1'],hosts:parseHosts('example.org 192.0.2.1'),
@@ -116,6 +198,8 @@ async function test(){
  assert.equal(run('inventory.routing.rules[0].balancerTag'),'pool');
  await run("manage({action:'pause',confirmed:true,revision:inventory.revision})");
  assert(run('processesView()').includes('Start Xray'));
+ assert(!run('overview()').includes('edit:quick::'));
+ assert(run('overview()').includes('edit:resume::'));
  await run("manage({action:'resume',confirmed:true,revision:inventory.revision})");
  assert(run('processesView()').includes('Stop Xray'));
  nodes['#record']=element();
@@ -158,6 +242,6 @@ async function test(){
  assert.equal(run('JSON.stringify(statusInfo)'),'{}');
  assert.equal(nodes['#layer'].innerHTML,'');
  assert(requests.includes('/api/lock'));
- console.log('PASS: authenticated client, server metrics, 4 pages, exports, QR, routes, redaction, activity, lifecycle, escaping, themes and lock');
+ console.log('PASS: authenticated client, server metrics, 4 pages, TLS setup, quick profiles, transport fields, exports, QR, routes, redaction, activity, lifecycle, escaping, themes and lock');
 }
 test().catch(e=>{console.error(e);process.exit(1)});

@@ -10,12 +10,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 COMMIT = subprocess.check_output(['git','rev-parse','--verify','HEAD'],cwd=ROOT,text=True).strip()
-FILES = ('README.md', 'install.sh', 'nodal', 'access.py', 'routing.py', 'cli.py', 'configure-tls.sh', 'engine.py', 'metrics.py',
+FILES = ('README.md', 'install.sh', 'prerequisites.sh', 'nodal', 'control.py', 'hostmenu.py', 'access.py', 'routing.py', 'cli.py', 'configure-tls.sh', 'engine.py', 'metrics.py',
          'qrcodegen.py', 'server.py', 'web/app.js', 'web/index.html', 'web/style.css',
          'dist/LICENSE-Xray', 'dist/xray-amd64', 'dist/xray-arm64', 'systemd/nodal.service')
 
 HEADER = r'''#!/usr/bin/env bash
-# Nodal Standalone 0.4.0 | @COMMIT@
+# Nodal Standalone 0.4.1 | @COMMIT@
 set -euo pipefail
 umask 077
 case "${1:-}" in
@@ -37,7 +37,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
-echo 'Nodal 0.4.0 · Checking package…'
+echo 'Nodal 0.4.1 · Checking package…'
 decode_payload() {
 base64 -d > "$work/nodal.tar.gz" <<'NODAL_PACKAGE'
 '''
@@ -53,9 +53,11 @@ mkdir "$work/app"
 tar -xzf "$work/nodal.tar.gz" -C "$work/app"
 cd "$work/app"
 bash -n install.sh
+bash -n prerequisites.sh
+sh -n nodal
 bash -n configure-tls.sh
 if [[ ${1:-} == --verify-only ]]; then
-    echo 'Nodal 0.4.0 · Package verified. No installation requested.'
+    echo 'Nodal 0.4.1 · Package verified. No installation requested.'
     complete=1
     exit 0
 fi

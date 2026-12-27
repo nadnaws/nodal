@@ -50,6 +50,51 @@ async function until(expr,label){
  }
  throw Error('Timed out waiting for '+label);
 }
+async function quickProfile(width){
+ const action='edit:quick::';
+ await until(`!!document.querySelector('#screen [data-action="${action}"]')`,'quick profile launch');
+ await page(`document.querySelector('#screen [data-action="${action}"]').click()`);
+ await until("!!document.querySelector('#record [name=network]')",'quick profile form');
+ const fields=await page(`(()=>{
+  const form=document.querySelector('#record'),f=form.elements;
+  const set=(name,value)=>{
+   const input=f.namedItem(name);
+   if(!input)throw Error('Missing field '+name);
+   input.value=value;
+   for(const event of ['input','change'])input.dispatchEvent(new Event(event,{bubbles:true}));
+  };
+  set('name','Test ${width}');set('clientName','Phone ${width}');set('port','${width+20000}');
+  if(${width}===1440){
+   set('network','ws');
+   document.querySelector('#connectionOptions').open=true;
+   set('address','192.0.2.44');set('sni','test.invalid');set('host','edge.example.org');set('path','/first');
+  }
+  const bad=Array.from(form.elements).filter(el=>!el.checkValidity()).map(el=>el.name);
+  if(!bad.length)form.requestSubmit();
+  return bad;
+ })()`);
+ assert.deepEqual(fields,[]);
+ await until("!!document.querySelector('#layer #shareValue') || !!document.querySelector('#editError:not([hidden])')",'quick profile result');
+ const details=await page(`(()=>{
+  const field=document.querySelector('#shareValue');
+  if(!field)return {error:document.querySelector('#editError')?.textContent};
+  const u=new URL(field.value);
+  return {protocol:u.protocol,host:u.hostname,sni:u.searchParams.get('sni'),httpHost:u.searchParams.get('host'),
+   path:u.searchParams.get('path'),network:u.searchParams.get('type'),copy:!!document.querySelector('#copyLink')};
+ })()`);
+ assert(!details.error,details.error);
+ assert.equal(details.protocol,'vless:');
+ assert.equal(details.host,width===1440?'192.0.2.44':'test.invalid');
+ assert.equal(details.sni,'test.invalid');
+ assert.equal(details.network,width===1440?'ws':'tcp');
+ if(width===1440){
+  assert.equal(details.httpHost,'edge.example.org');
+  assert.equal(details.path,'/first');
+ }
+ assert(details.copy);
+ await page("document.querySelector('#layer [data-action=close]').click()");
+ await until("!document.querySelector('#layer').open",'dismiss profile');
+}
 async function main(){
  const {targetId}=await command('Target.createTarget',{url:'about:blank'});
  sessionId=(await command('Target.attachToTarget',{targetId,flatten:true})).sessionId;
@@ -66,6 +111,7 @@ async function main(){
    await wait(170);
    const layout=await page('[document.documentElement.scrollWidth,innerWidth,document.querySelector("#screen").innerText.length]');
    assert(layout[0]<=layout[1]+1 && layout[2]>40,tab+' layout failed at '+width+': '+layout);
+   if(tab==='inbounds')await quickProfile(width);
    const form={inbounds:['edit:new::','protocol'],xray:['route:dns','dns']}[tab];
    if(form){
     const [action,name]=form;
@@ -86,7 +132,7 @@ async function main(){
  await page("document.querySelector('[data-action=lock]').click()");
  await until("document.querySelector('#consoleApp').hidden && !document.querySelector('#screen').innerHTML",'session cleanup');
  assert.deepEqual(errors,[]);
- console.log('PASS Chrome PIN unlock, desktop and mobile navigation, layout and lock.');
+ console.log('PASS Chrome PIN unlock, desktop and mobile navigation, VLESS quick profiles, SNI and Host, layout and lock.');
 }
 main().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>{
  closing=true;

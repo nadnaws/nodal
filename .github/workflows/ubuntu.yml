@@ -29,6 +29,7 @@ jobs:
         run: |
           /usr/bin/python3 -B tools/build_installer.py /tmp/nodal-install.sh
           bash /tmp/nodal-install.sh --verify-only
+          git archive --format=tar.gz --prefix=nodal-main/ -o /tmp/nodal-source.tar.gz HEAD
           sudo env GITHUB_ACTIONS="$GITHUB_ACTIONS" NODAL_TEST_RUNNER="${{ runner.environment }}" /usr/bin/python3 -Bu tests/ubuntu.py
       - name: Verify authenticated Xray traffic and HTTPS feeds
         if: success() || failure()
@@ -36,18 +37,18 @@ jobs:
       - name: Verify browser and session behavior
         if: success() || failure()
         run: NODAL_CHROME=1 /usr/bin/python3 -B tests/integration.py
-      - name: Package the tested private build
+      - name: Package the tested build
         if: matrix.os == 'ubuntu-24.04'
         run: |
           set -euo pipefail
           mkdir -p /tmp/build
-          cp /tmp/nodal-install.sh /tmp/build/nodal-install-0.4.0.sh
-          git archive --format=zip --prefix=Nodal-Standalone-0.4.0/ -o /tmp/build/Nodal-Standalone-0.4.0.zip HEAD
+          cp /tmp/nodal-install.sh /tmp/build/nodal-install-0.4.1.sh
+          git archive --format=zip --prefix=Nodal-Standalone-0.4.1/ -o /tmp/build/Nodal-Standalone-0.4.1.zip HEAD
           (cd /tmp/build && sha256sum *.sh *.zip | tee SHA256SUMS)
       - uses: actions/upload-artifact@v4
         if: matrix.os == 'ubuntu-24.04'
         with:
-          name: nodal-040
+          name: nodal-041
           retention-days: 2
           compression-level: 0
           path: /tmp/build/

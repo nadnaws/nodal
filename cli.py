@@ -7,6 +7,7 @@ import fcntl
 import grp
 import hashlib
 import http.client
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -14,16 +15,19 @@ import pwd
 import re
 import secrets
 import shutil
+import socket
 import stat
 import subprocess
 import sys
 import tempfile
 import time
 
+import control
+import hostmenu
 import server
 from access import (VERSION, DEFAULT_PANEL, PRIVATE, STATS, TLS_NAMES,
-                    allowed_networks, domain_name, port_number, tls_context)
-from engine import Invalid, Store
+                    allowed_networks, domain_name, panel_path, port_number, tls_context)
+from engine import Invalid, Store, verify_sni
 
 APP = Path('/opt/nodal')
 ETC = Path('/etc/nodal')
@@ -33,15 +37,15 @@ LIVE = Path('/etc/letsencrypt/live')
 UNIT = 'nodal.service'
 UNIT_PATH = Path('/etc/systemd/system') / UNIT
 COMMAND = Path('/usr/local/bin/nodal')
-PROGRAM = ('access.py', 'routing.py', 'cli.py', 'server.py', 'engine.py', 'metrics.py',
-           'qrcodegen.py', 'configure-tls.sh', 'xray', 'LICENSE-Xray',
+PROGRAM = ('access.py', 'routing.py', 'cli.py', 'hostmenu.py', 'control.py', 'server.py', 'engine.py', 'metrics.py',
+           'qrcodegen.py', 'configure-tls.sh', 'prerequisites.sh', 'xray', 'LICENSE-Xray',
            'web/index.html', 'web/app.js', 'web/style.css')
 DATABASES = {'geoip': 'ip', 'geosite': 'domain'}
 GEO_FILES = tuple(f'{name}.dat' for name in DATABASES)
 MAX_ASSET = 256 * 1024 * 1024
 CONFIG = 'nodal.conf'
 DEFAULTS = dict(DOMAIN='', SUB_PORT='0', PUBLIC='0', PANEL_DOMAIN='', PANEL_PORT='0',
-                PANEL_ALLOW='', PANEL_ACME='0', CLIENT_ACME='0')
+                PANEL_ALLOW='', PANEL_PATH='', PANEL_ACME='0', CLIENT_ACME='0', CLIENT_FROM_PANEL='0')
 FOLDERS = {'panel': 'panel-tls', 'clients': 'tls'}
 ACME = {'panel': 'PANEL_ACME', 'clients': 'CLIENT_ACME'}
 DOMAINS = {'panel': 'PANEL_DOMAIN', 'clients': 'DOMAIN'}
@@ -90,9 +94,21 @@ def config_bytes(settings):
     return ''.join(f'NODAL_{key}={settings[key]}\n' for key in DEFAULTS).encode('ascii')
 
 
+def linked(settings):
+    check(settings['CLIENT_FROM_PANEL'] in ('0', '1'), 'Invalid client TLS source.')
+    if settings['CLIENT_FROM_PANEL'] == '0':
+        return False
+    check(settings['PANEL_PORT'] != '0' and settings['DOMAIN']
+          and settings['DOMAIN'] == settings['PANEL_DOMAIN'] and settings['CLIENT_ACME'] == '0',
+          'Client TLS follows the panel. Before disabling it or changing its domain, '
+          'use sudo nodal option 19 → 2 and choose import or certbot for independent client TLS.')
+    return True
+
+
 def validate(settings, state):
     for name in ('PUBLIC', 'PANEL_ACME', 'CLIENT_ACME'):
         check(settings[name] in ('0', '1'), 'Invalid listener flag.')
+    panel_path(settings['PANEL_PATH'])
     sub = port_number(settings['SUB_PORT'], optional=True)
     panel = port_number(settings['PANEL_PORT'], optional=True)
     check(not panel or panel != sub, 'The panel and subscription ports must differ.')
@@ -110,6 +126,7 @@ def validate(settings, state):
         check(not sub and settings['PUBLIC'] == settings['CLIENT_ACME'] == '0',
               'Configure the client domain first.')
     settings.update(SUB_PORT=str(sub), PANEL_PORT=str(panel))
+    linked(settings)
     Store.validate_state(json.loads(state), domain=settings['DOMAIN'], tls=ETC / 'tls',
                          sub_port=sub, panel_port=panel, public=settings['PUBLIC'] == '1')
     return settings
@@ -227,6 +244,8 @@ def ready(previous_pid=None):
 
 def apply(changes, *, restoring=False):
     """Stop writers for a restore. Roll back every changed file if startup fails."""
+    if changes.get('tls/fullchain.pem'):
+        check_client_names(changes)
     state = system('is-active', query=True)
     active = state in ('active', 'activating', 'reloading')
     check(active or state in ('inactive', 'failed'), 'Unable to determine the Nodal service state.')
@@ -286,6 +305,31 @@ def verify_pair(role, domain, files):
     return pair
 
 
+def client_copy(panel):
+    return {f'tls/{name}': panel[f'panel-tls/{name}'] for name in TLS_NAMES}
+
+
+def tls_updates(settings, role, paths):
+    files = certificate(role, settings[DOMAINS[role]], paths)
+    if role == 'panel' and linked(settings):
+        files.update(client_copy(files))
+    return files
+
+
+def check_client_names(changes):
+    """Test all extra SNI names against the new chain, even if the service is stopped."""
+    raw = changes.get('state.json') or read_file(STATE, MAX_STATE)
+    settings = parse_config(changes[CONFIG]) if CONFIG in changes else current()
+    validate(settings, raw)
+    names = {row.get('sni') for row in json.loads(raw)['items']} - {None, '', settings['DOMAIN']}
+    if names:
+        with tempfile.TemporaryDirectory() as tmp:
+            chain = Path(tmp) / 'fullchain.pem'
+            chain.write_bytes(changes['tls/fullchain.pem'])
+            for name in sorted(names):
+                verify_sni(chain, domain_name(name))
+
+
 def backup(path=None, *, files=None):
     if files is None:
         files = snapshot(FILES)
@@ -330,6 +374,9 @@ def restore(path):
               'Oversized backup entry.')
     settings = validate(parse_config(files[CONFIG]), files['state.json'])
     files[CONFIG] = config_bytes(settings)
+    if linked(settings):
+        check(all(files[key] == value for key, value in client_copy(files).items()),
+              'Linked panel and client TLS copies in this backup do not match.')
     for role, name in DOMAINS.items():
         if settings[name]:
             verify_pair(role, settings[name], files)
@@ -350,6 +397,7 @@ def certbot(*args):
 
 
 def managed(settings):
+    linked(settings)
     for role, flag in ACME.items():
         if settings[flag] == '1':
             domain = domain_name(settings[DOMAINS[role]])
@@ -358,29 +406,52 @@ def managed(settings):
 
 def deploy(directory):
     with exclusive():
-        for role, domain, expected in managed(current()):
+        settings = current()
+        for role, domain, expected in managed(settings):
             if str(expected) != directory:
                 continue
-            pair = certificate(role, domain, (expected / name for name in TLS_NAMES))
+            pair = tls_updates(settings, role, (expected / name for name in TLS_NAMES))
             if pair != snapshot(pair):
                 apply(pair)
-                print(f'Updated {role} TLS for {domain}.')
+                target = 'panel and client' if role == 'panel' and linked(settings) else role
+                print(f'Updated {target} TLS for {domain}.')
 
 
-def update_settings(args):
+def use_panel(settings, sub_port, visibility):
+    check(settings['PANEL_PORT'] != '0' and settings['PANEL_DOMAIN'],
+          'Set up the HTTPS panel first with sudo nodal option 19 → 1.')
+    settings.update(DOMAIN=settings['PANEL_DOMAIN'], CLIENT_FROM_PANEL='1', CLIENT_ACME='0',
+                    SUB_PORT=str(sub_port), PUBLIC='1' if visibility == 'public' else '0')
+
+
+def update_settings(args, baseline=None):
     settings = current()
+    check(baseline is None or settings == baseline, 'Settings changed during setup. Run sudo nodal setup again.')
     command = args.command
-    if command in ('panel', 'clients', 'certbot'):
+    if command == 'clients-from-panel':
+        use_panel(settings, args.sub_port, args.visibility)
+    elif command in ('panel', 'clients', 'certbot'):
         role = args.role if command == 'certbot' else command
         settings[DOMAINS[role]] = domain_name(args.domain)
         settings[ACME[role]] = '1' if command == 'certbot' else '0'
         if role == 'panel':
             settings.update(PANEL_ALLOW=args.allow, PANEL_PORT=str(port_number(args.port)))
+            if getattr(args, 'share_panel', False):
+                use_panel(settings, args.sub_port, args.visibility)
+            elif command == 'certbot' and settings['CLIENT_ACME'] == '1':
+                check(settings['PANEL_DOMAIN'] != settings['DOMAIN'],
+                      'Certbot already manages this client domain. Choose a separate panel domain.')
         else:
-            settings.update(SUB_PORT=str(args.sub_port),
+            check(command != 'certbot' or settings['DOMAIN'] != settings['PANEL_DOMAIN'],
+                  'This domain already has a panel certificate. Use sudo nodal clients-from-panel '
+                  'with your desired --sub-port and --visibility, or choose a different domain.')
+            settings.update(CLIENT_FROM_PANEL='0', SUB_PORT=str(args.sub_port),
                             PUBLIC='1' if args.visibility == 'public' else '0')
     elif command == 'panel-off':
-        settings.update(PANEL_DOMAIN='', PANEL_ALLOW='', PANEL_PORT='0', PANEL_ACME='0')
+        settings.update(PANEL_DOMAIN='', PANEL_ALLOW='', PANEL_PATH='', PANEL_PORT='0', PANEL_ACME='0')
+    elif command == 'base-path':
+        check(settings['PANEL_PORT'] != '0', 'Set up panel HTTPS first with sudo nodal setup.')
+        settings['PANEL_PATH'] = '' if args.slug == '/' else args.slug
     elif command in ('port', 'allow'):
         check(settings['PANEL_PORT'] != '0', 'Configure panel HTTPS with sudo nodal panel first.')
         if command == 'port':
@@ -394,49 +465,74 @@ def update_settings(args):
     return validate(settings, read_file(STATE, MAX_STATE))
 
 
-def configure(args):
+def contact_email(value):
+    message = 'Enter a contact email address, for example admin@example.org.'
+    check(len(value) <= 254 and re.fullmatch(r'[^@\s-][^@\s]*@[^@\s]+', value), message)
+    try:
+        domain_name(value.split('@')[1])
+    except ValueError:
+        raise ValueError(message) from None
+    return value
+
+
+def configure(args, baseline=None):
     if args.command == 'certbot':
         # A successful certonly or renew may invoke our deploy hook synchronously.
         # Keep the administration lock free while Certbot runs.
-        domain = update_settings(args)[DOMAINS[args.role]]
-        check(re.fullmatch(r'[^@\s]+@[^@\s]+', args.email), 'Enter a contact email address.')
+        domain = update_settings(args, baseline)[DOMAINS[args.role]]
+        contact_email(args.email)
         directory = lineage(args.role, domain)
-        print('Requesting a certificate. The domain must reach this server on TCP port 80.')
-        certbot('certonly', '--standalone', '--agree-tos', '--email', args.email,
+        dns = getattr(args, 'cloudflare', False)
+        options = cloudflare_options(domain) if dns else ['--standalone']
+        print('Requesting a certificate using', 'Cloudflare DNS.' if dns else 'TCP port 80.')
+        certbot('certonly', *options, '--agree-tos', '--email', args.email,
                 '--cert-name', directory.name, '-d', domain, '--keep-until-expiring',
                 '--deploy-hook', '/usr/local/bin/nodal deploy')
     with exclusive():
-        settings = update_settings(args)
+        settings = update_settings(args, baseline)
         changes = {CONFIG: config_bytes(settings)}
         if args.command == 'certbot':
-            changes.update(certificate(args.role, domain, (directory / name for name in TLS_NAMES)))
+            changes.update(tls_updates(settings, args.role, (directory / name for name in TLS_NAMES)))
         elif args.command in FOLDERS:
-            domain = settings[DOMAINS[args.command]]
-            changes.update(certificate(args.command, domain, [args.fullchain, args.key]))
+            changes.update(tls_updates(settings, args.command, [args.fullchain, args.key]))
+        elif args.command == 'clients-from-panel':
+            panel = snapshot(f'panel-tls/{name}' for name in TLS_NAMES)
+            changes.update(client_copy(verify_pair('panel', settings['PANEL_DOMAIN'], panel)))
         elif args.command == 'panel-off':
             changes.update({f'panel-tls/{name}': None for name in TLS_NAMES})
         apply(changes)
-        describe(settings)
+        if baseline is None:
+            describe(settings)
         if args.command == 'certbot':
-            print('Deployment hook registered. Check the Certbot renewal timer on this host.')
+            print('Certbot will deploy renewals automatically.')
+            print('Keep the DNS token available.' if dns else 'Keep TCP 80 available for renewal.')
+        return settings
 
 
 def describe(settings):
     print(f'Private console   http://127.0.0.1:{PRIVATE}/  (SSH forwarding)')
     if settings['PANEL_PORT'] != '0':
-        print(f"HTTPS panel       https://{settings['PANEL_DOMAIN']}:{settings['PANEL_PORT']}/")
+        print(f"HTTPS panel       https://{settings['PANEL_DOMAIN']}:{settings['PANEL_PORT']}{panel_path(settings['PANEL_PATH'])}")
         print(f"Allowed peers     {settings['PANEL_ALLOW']}  (PIN required)")
+        print('Panel TLS        ', 'Certbot' if settings['PANEL_ACME'] == '1' else 'manual import')
     else:
         print('HTTPS panel       off')
     if settings['DOMAIN']:
         scope = 'public IPv4' if settings['PUBLIC'] == '1' else 'loopback only'
         print(f"Clients           {settings['DOMAIN']}  ({scope})")
+        if linked(settings):
+            print('Client TLS        uses the panel certificate and follows its renewals')
+        else:
+            print('Client TLS       ', 'Certbot' if settings['CLIENT_ACME'] == '1' else 'manual import')
         print('Subscription port', settings['SUB_PORT'] if settings['SUB_PORT'] != '0' else 'off')
     else:
-        print('Client TLS        unconfigured')
+        print('Client TLS        off. Run sudo nodal setup to enable clients.')
+        if settings['PANEL_PORT'] != '0':
+            print('                  To reuse panel TLS locally, run sudo nodal clients-from-panel.')
 
 
 def certificates(settings):
+    panel = None
     for role in FOLDERS:
         domain = settings[DOMAINS[role]]
         if not domain:
@@ -444,8 +540,14 @@ def certificates(settings):
             continue
         domain = domain_name(domain)
         folder = ETC / FOLDERS[role]
-        certificate(role, domain, (folder / name for name in TLS_NAMES))
+        pair = certificate(role, domain, (folder / name for name in TLS_NAMES))
         source = 'Certbot' if settings[ACME[role]] == '1' else 'manual import'
+        if role == 'panel':
+            panel = pair
+        elif linked(settings):
+            check(panel and pair == client_copy(panel),
+                  'Client TLS differs from the panel. Choose option 19 → 2 to reapply panel TLS.')
+            source = 'linked to panel'
         end = subprocess.run(['openssl', 'x509', '-in', str(folder / TLS_NAMES[0]),
                               '-noout', '-enddate'], check=True, capture_output=True,
                              text=True, timeout=8).stdout.strip().partition('=')[2]
@@ -478,6 +580,10 @@ def guide():
     print(f"""
 Nodal {VERSION} · Host administration
 
+  Run sudo nodal setup for HTTPS, client TLS and your first VLESS client.
+  Enter a domain for automatic setup, import for PEM files or advanced
+  for separate panel and client identities. Press Enter to keep SSH access.
+
   Connect privately from your own computer and leave the SSH tunnel open.
     ssh -N -L 127.0.0.1:{PRIVATE}:127.0.0.1:{PRIVATE} user@server
     http://127.0.0.1:{PRIVATE}/
@@ -489,8 +595,10 @@ Nodal {VERSION} · Host administration
     sudo nodal certbot panel --help
     sudo nodal panel-off
 
-  Use a separate certificate for clients. Set the subscription port to
-  0 to disable the feed. Public visibility binds to all IPv4 interfaces.
+  Option 19 → 2 can reuse panel TLS or set up a separate client domain.
+  When linked, client TLS follows panel renewals. Set the subscription
+  port to 0 to disable the feed. Public binds to all IPv4 interfaces.
+    sudo nodal clients-from-panel --help
     sudo nodal clients --help
     sudo nodal certbot clients --help
 
@@ -538,7 +646,8 @@ def update(args):
         script = Path(folder) / 'nodal-install.sh'
         script.write_bytes(data)
         cmd = ['/bin/bash', str(script)]
-        env = dict(PATH='/usr/sbin:/usr/bin:/sbin:/bin', HOME='/root', LANG='C.UTF-8')
+        env = dict(PATH='/usr/sbin:/usr/bin:/sbin:/bin', HOME='/root', LANG='C.UTF-8',
+                   NODAL_SKIP_SETUP='1')
         subprocess.run(cmd + ['--verify-only'], check=True, env=env, timeout=120)
         print('Pre-update backup', backup(), flush=True)
         subprocess.run(cmd, check=True, env=env, timeout=600)
@@ -623,7 +732,9 @@ def geo(args):
 
 def run(args):
     command = args.command
-    if command == 'guide':
+    if command == 'setup':
+        setup(parser())
+    elif command == 'guide':
         guide()
     elif command == 'backups':
         list_backups()
@@ -646,7 +757,7 @@ def run(args):
             deploy(str(directory))
     elif command == 'deploy':
         deploy(os.environ.get('RENEWED_LINEAGE', ''))
-    elif command in ('panel', 'clients', 'panel-off', 'port', 'allow', 'certbot',
+    elif command in ('panel', 'clients', 'clients-from-panel', 'panel-off', 'port', 'base-path', 'allow', 'certbot',
                      'visibility', 'subscriptions'):
         configure(args)
     else:
@@ -690,6 +801,7 @@ def parser():
     commands = p.add_subparsers(dest='command', metavar='COMMAND')
     for name, help_text in (
         ('menu', 'Open the interactive menu (default)'),
+        ('setup', 'Set up HTTPS, client TLS and an optional first VLESS client on a terminal'),
         ('guide', 'Show private access instructions, commands and installed paths'),
         ('backups', 'List automatic and default-location backups'),
         ('version', 'Show the installed Nodal version'),
@@ -705,6 +817,7 @@ def parser():
         ('deploy', 'Apply a matching Certbot renewal hook')
     ):
         commands.add_parser(name, help=help_text)
+    commands.add_parser('base-path', help='Change the HTTPS web base path or reset with /').add_argument('slug')
     logs = commands.add_parser('logs', help='Read the service journal')
     logs.add_argument('-n', '--lines', type=int, default=60)
     logs.add_argument('-f', '--follow', action='store_true')
@@ -731,6 +844,11 @@ def parser():
     commands.add_parser('visibility', help='Set client and feed visibility').add_argument(
         'visibility', choices=('local', 'public'))
     commands.add_parser('subscriptions', help='Set HTTPS feed port or 0 to turn off').add_argument('sub_port')
+    reuse = commands.add_parser('clients-from-panel', help='Use the panel domain, certificate and renewals for clients',
+                                description='Use panel TLS for clients. This replaces the current client TLS settings.')
+    reuse.add_argument('--sub-port', default='0', help='Subscription port (default 0, off)')
+    reuse.add_argument('--visibility', default='local', choices=('local', 'public'),
+                       help='Client and feed visibility (default local)')
     acme = commands.add_parser('certbot', help="Use standalone Let's Encrypt HTTP-01 and accept its terms")
     roles = acme.add_subparsers(dest='role', required=True)
     for role in FOLDERS:
@@ -755,32 +873,308 @@ def parser():
     return p
 
 
-def prompt(label, default=''):
+def prompt(label, default='', validate_value=None):
     hint = f' [{default}]' if default else ''
-    value = input(label + hint + ': ').strip() or default
-    check(value, 'A value is required.')
-    return value
+    while True:
+        value = input(label + hint + ': ').strip() or default
+        try:
+            check(value, 'A value is required.')
+            if validate_value:
+                validate_value(value)
+            return value
+        except ValueError as exc:
+            print(exc)
+
+
+def confirm(question):
+    while True:
+        answer = input(question + ' [y/N] ').strip().lower()
+        if answer in ('', 'n', 'no', 'y', 'yes'):
+            return answer in ('y', 'yes')
+        print('Enter y or n.')
+
+
+def ssh_source():
+    """Only suggest a single, plausible SSH peer. The operator must verify it."""
+    for name, count in (('SSH_CONNECTION', 4), ('SSH_CLIENT', 3)):
+        fields = os.getenv(name, '').split()
+        if len(fields) != count:
+            continue
+        try:
+            peer = ipaddress.IPv4Address(fields[0])
+            if (all(0 < int(v) <= 65535 for v in (fields[1], fields[-1]))
+                    and not (peer.is_loopback or peer.is_multicast or peer.is_reserved
+                             or peer.is_link_local or peer.packed[0] == 0)):
+                return str(peer)
+        except ValueError:
+            continue
+    return ''
+
+
+def certificate_source(choices):
+    while True:
+        source = prompt(f"Certificate source ({'/'.join(choices)})", choices[0]).lower()
+        if source in choices:
+            return source
+        print('Choose one of the listed sources.')
+
+
+def subscription_port():
+    return prompt('HTTPS subscription port (0 off, 9443 to enable)', '0',
+                  lambda value: port_number(value, optional=True))
+
+
+def admin_address(value):
+    networks = allowed_networks(value)
+    check(len(networks) == 1 and networks[0].prefixlen == 32,
+          'Enter one admin IPv4 address. Use advanced for multiple IPs or networks.')
+
+
+def tls_args(role, *, source='', domain='', quick=False, initial=False):
+    settings = current()
+    if not source:
+        options = ['certbot', 'import']
+        if role == 'clients' and settings['PANEL_PORT'] != '0' and settings['PANEL_DOMAIN']:
+            options.insert(0, 'panel')
+        source = certificate_source(options)
+    if source == 'panel':
+        parts = ['clients-from-panel']
+    else:
+        domain = domain or prompt('DNS hostname', validate_value=domain_name)
+        if source == 'certbot':
+            parts = ['certbot', role, domain, '--email', prompt('Contact email', validate_value=contact_email)]
+        else:
+            parts = [role, domain, prompt('Full chain PEM path'), prompt('Private key PEM path')]
+    if role == 'panel':
+        peer = ssh_source()
+        if peer:
+            print('Verify that the SSH address below is also your browser’s source address.')
+        allow = prompt('Allowed admin IPv4' if quick else 'Allowed admin IPv4 addresses or CIDRs, comma-separated',
+                       peer, admin_address if quick else allowed_networks)
+        parts += ['--allow', allow]
+        if not quick and not initial:
+            parts += ['--port', prompt('HTTPS panel port', str(DEFAULT_PANEL), port_number)]
+    else:
+        port = subscription_port()
+        visibility = prompt('Client and feed visibility (local/public)', 'local',
+                            lambda value: check(value in ('local', 'public'), 'Choose local or public.'))
+        parts += ([port, visibility] if source == 'import' else ['--sub-port', port, '--visibility', visibility])
+    return parts
+
+
+def available(port, public):
+    """Catch an occupied port before requesting a certificate or restarting."""
+    with socket.socket() as probe:
+        try:
+            probe.bind(('0.0.0.0' if public else '127.0.0.1', port))
+        except OSError as exc:
+            raise ValueError(f'TCP {port} is unavailable. Choose another port in advanced setup.') from exc
+
+
+def review(args, baseline):
+    planned = update_settings(args, baseline)
+    for key in ('PANEL_PORT', 'SUB_PORT'):
+        if planned[key] != '0' and planned[key] != baseline[key]:
+            available(int(planned[key]), key == 'PANEL_PORT' or planned['PUBLIC'] == '1')
+    print('\nReview the settings before the service restarts.')
+    describe(planned)
+    question = 'Apply settings?'
+    if args.command == 'certbot':
+        if getattr(args, 'cloudflare', False):
+            print("Let's Encrypt will use Cloudflare DNS validation. Keep the panel record DNS-only.")
+        else:
+            print("Let's Encrypt requires DNS pointing here and public TCP 80 for issuance and renewal.")
+        print('Review the subscriber agreement at https://letsencrypt.org/repository/')
+        question = "Agree to Let's Encrypt terms and apply?"
+    if confirm(question):
+        return configure(args, baseline)
+    print('No changes applied.')
+    return None
+
+
+def client_scope(args, *, subscriptions=False):
+    args.sub_port = subscription_port() if subscriptions else '0'
+    print('Public access binds client inbounds and any enabled subscription feed to all IPv4 interfaces.')
+    args.visibility = 'public' if confirm('Allow public IPv4 clients?') else 'local'
+
+
+def cloudflare_options(domain):
+    """Keep DNS credentials out of argv, service files, terminal output and backups."""
+    check(shutil.which('certbot') == '/usr/bin/certbot',
+          'Cloudflare setup requires the Ubuntu Certbot package and its DNS plugin.')
+    if not shutil.which('apt-get'):
+        raise ValueError('Install the Certbot Cloudflare plugin on Ubuntu first.')
+    if subprocess.run(['dpkg-query', '-W', '-f=${Status}', 'python3-certbot-dns-cloudflare'],
+                      capture_output=True, text=True, timeout=10).stdout != 'install ok installed':
+        check(confirm('Install the Certbot Cloudflare DNS plugin from Ubuntu?'), 'Cancelled.')
+        env = dict(os.environ, DEBIAN_FRONTEND='noninteractive')
+        subprocess.run(['apt-get', 'update'], check=True, timeout=300, env=env)
+        subprocess.run(['apt-get', 'install', '-y', '--no-install-recommends',
+                        'python3-certbot-dns-cloudflare'], check=True, timeout=300, env=env)
+    folder = LIVE.parent / 'nodal-dns'
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = folder.lstat()
+    check(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid() and not info.st_mode & 0o077,
+          'Use a root-only DNS credentials directory.')
+    path = folder / (hashlib.sha256(domain.encode()).hexdigest() + '.ini')
+    if path.exists():
+        read_file(path, private=True)
+        print('Reusing stored DNS credentials for', domain)
+    else:
+        import getpass
+        check(sys.stdin.isatty(), 'Enter the API token on a private terminal.')
+        print('Use a zone-scoped DNS edit token. Certbot will keep it in', path, 'for renewal.')
+        token = getpass.getpass('Cloudflare API token (hidden): ').strip()
+        check(re.fullmatch('[a-zA-Z0-9_-]{16,256}', token), 'Invalid token format.')
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as stream:
+            stream.write('dns_cloudflare_api_token = ' + token + '\n')
+    return ['--dns-cloudflare', '--dns-cloudflare-credentials', str(path),
+            '--dns-cloudflare-propagation-seconds', '30']
+
+
+def setup_identity(p, settings):
+    if settings['PANEL_PORT'] == '0':
+        selected_port = str(DEFAULT_PANEL)
+        fresh = os.getenv('NODAL_INITIAL_SETUP') == '1'
+        if fresh:
+            if confirm(f'Would you like to customize the Panel Port settings? (Default {DEFAULT_PANEL})'):
+                selected_port = prompt('Please set up the panel port', str(DEFAULT_PANEL), port_number)
+            print(color(f'Your Panel Port is: {selected_port}', 33))
+        banner('SSL Certificate Setup (RECOMMENDED)')
+        print(color('Choose SSL certificate setup method:', 33))
+        for i, label in ((1, "Let's Encrypt for Domain (auto-renews)"),
+                         (2, "Cloudflare DNS for Domain (auto-renews)"),
+                         (3, 'Custom SSL Certificate (Path to existing files)'),
+                         (4, 'Advanced Setup (Separate domains)'),
+                         (0, 'Keep Private SSH Access')):
+            print(color(f'{i}.'), label)
+        print(color('Note:', 34), 'Option 1 requires DNS pointing here and open TCP 80.')
+        if not settings['DOMAIN']:
+            print('The panel and clients can share one certificate. Admin access requires an allowed IP and PIN.')
+        while True:
+            answer = input('Choose an option or enter a DNS hostname [0-4, Enter for SSH]: ').strip().lower()
+            if answer in ('', '0', 'skip', 'n', 'no'):
+                return None
+            cloudflare = answer == '2'
+            if answer in ('1', '2'):
+                answer = prompt('DNS hostname', validate_value=domain_name)
+            answer = {'3': 'import', '4': 'advanced'}.get(answer, answer)
+            if answer in ('import', 'advanced'):
+                break
+            try:
+                answer = domain_name(answer)
+                break
+            except ValueError as exc:
+                print(exc)
+        if answer == 'advanced':
+            print('Choose skip for a private console with separate client TLS.')
+            source = certificate_source(['certbot', 'import', 'skip'])
+            if source != 'skip':
+                settings = review(p.parse_args(tls_args('panel', source=source)), settings)
+                if settings is None:
+                    return None
+        else:
+            quick = answer != 'import'
+            args = p.parse_args(tls_args('panel', source='certbot' if quick else 'import',
+                                         domain=answer if quick else '', quick=quick, initial=fresh))
+            args.cloudflare = cloudflare
+            if quick or fresh:
+                args.port = selected_port
+            if not settings['DOMAIN']:
+                args.share_panel = True
+                client_scope(args, subscriptions=not quick)
+            return review(args, settings)
+    if settings['DOMAIN']:
+        return settings
+    if settings['PANEL_PORT'] != '0':
+        print(f"Use {settings['PANEL_DOMAIN']} and follow its certificate renewals, or type advanced for a separate domain.")
+        while True:
+            answer = input('Use panel TLS for clients? [y/N/advanced] ').strip().lower()
+            if answer in ('', 'n', 'no'):
+                return None
+            if answer in ('y', 'yes'):
+                args = p.parse_args(['clients-from-panel'])
+                client_scope(args)
+                return review(args, settings)
+            if answer == 'advanced':
+                break
+            print('Enter y, n or advanced.')
+    source = certificate_source(['certbot', 'import', 'skip'])
+    if source == 'skip':
+        return None
+    return review(p.parse_args(tls_args('clients', source=source)), settings)
+
+
+def first_vless(settings):
+    state = json.loads(read_file(STATE, MAX_STATE))
+    if state.get('paused') or state.get('items') or system('is-active', query=True) != 'active':
+        return
+    value = '8443'
+    public = settings['PUBLIC'] == '1'
+    while True:
+        try:
+            port = port_number(value)
+            check(str(port) not in (settings['PANEL_PORT'], settings['SUB_PORT']), f'TCP {port} is reserved.')
+            available(port, public)
+            break
+        except ValueError as exc:
+            print(exc)
+            value = input('Alternative VLESS TCP port (Enter to skip): ').strip()
+            if not value:
+                return
+    print('VLESS will listen on', 'all IPv4 interfaces.' if public else 'loopback only.')
+    if not confirm(f'Create first VLESS client on TCP {port} and show its private link?'):
+        return
+    with exclusive():
+        check(current() == settings, 'Settings changed. Run sudo nodal setup again.')
+        result = control.first_vless(port=port)
+    print('Import this private link in your client. Anyone with it can use the connection.')
+    print(result['link'])
+    return port
+
+
+def setup(p):
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        print('Run sudo nodal setup in an interactive terminal.')
+        return
+    port = None
+    failed = False
+    try:
+        settings = setup_identity(p, current())
+        if settings and settings['DOMAIN']:
+            port = first_vless(settings)
+    except (KeyboardInterrupt, EOFError):
+        failed = True
+        print('\nSetup cancelled.')
+    except (Invalid, ValueError, OSError, subprocess.SubprocessError, SystemExit) as exc:
+        failed = True
+        print(f'Setup incomplete. {exc}', file=sys.stderr)
+    settings = current()
+    installation_summary(settings, failed)
+    if settings['DOMAIN']:
+        print('Client TLS:', settings['DOMAIN'], '(public IPv4)' if settings['PUBLIC']=='1' else '(loopback only)')
+    if settings['PANEL_PORT'] == '0':
+        print(f'On your computer, run ssh -N -L 127.0.0.1:{PRIVATE}:127.0.0.1:{PRIVATE} user@server')
+    else:
+        print('Open the HTTPS panel from an allowed address and enter your PIN.')
+    if port:
+        if settings['PUBLIC'] == '1':
+            print(f"VLESS uses {settings['DOMAIN']} on TCP {port}. Allow that port for remote clients.")
+        else:
+            print(f'VLESS uses loopback TCP {port}. For remote clients, review the firewall and run sudo nodal visibility public.')
+    if settings['DOMAIN'] and settings['SUB_PORT'] == '0' and settings['PANEL_PORT'] != '9443':
+        print('Optional HTTPS subscriptions can be enabled with sudo nodal subscriptions 9443.')
+    print('Run sudo nodal setup to resume or sudo nodal for the management menu.')
 
 
 def menu_args(command):
     parts = [command]
     if command in FOLDERS:
-        mode = prompt('Certificate source (import/certbot)', 'import')
-        check(mode in ('import', 'certbot'), 'Choose import or certbot.')
-        parts.append(prompt('DNS hostname'))
-        if mode == 'certbot':
-            print("This accepts Let's Encrypt terms. Point the domain here and allow TCP port 80.")
-            parts = ['certbot'] + parts + ['--email', prompt('Contact email')]
-        else:
-            parts += [prompt('Full chain PEM path'), prompt('Private key PEM path')]
-        if command == 'panel':
-            parts += ['--allow', prompt('Allowed admin IPv4 addresses or CIDRs, comma-separated'),
-                      '--port', prompt('HTTPS panel port', str(DEFAULT_PANEL))]
-        else:
-            port = prompt('HTTPS subscription port (0 disables)', '0')
-            visibility = prompt('Client and feed visibility (local/public)', 'local')
-            parts += (['--sub-port', port, '--visibility', visibility]
-                      if mode == 'certbot' else [port, visibility])
+        return tls_args(command)
+    elif command == 'base-path':
+        parts.append(prompt('New web base path (Enter to generate, / for root)', secrets.token_urlsafe(14)))
+    elif command == 'logs':
+        parts += ['-n', prompt('Number of recent log lines', '60')]
     elif command == 'restore':
         parts += [prompt('Trusted backup path'), '--yes']
     elif command == 'uninstall':
@@ -805,46 +1199,194 @@ def menu_args(command):
     return parts
 
 
-def menu(p):
-    choices = ('status', 'doctor', 'logs', 'start', 'stop', 'restart', 'restart-xray',
-               'enable', 'disable', 'reset-pin', 'panel', 'allow', 'port', 'panel-off',
-               'clients', 'visibility', 'subscriptions', 'certs', 'renew', 'backup', 'restore',
-               'backups', 'guide', 'geo', 'update', 'uninstall')
+def color(value, code=32):
+    if sys.stdout.isatty() and 'NO_COLOR' not in os.environ and os.getenv('TERM') != 'dumb':
+        return f'\033[{code}m{value}\033[0m'
+    return str(value)
+
+
+def banner(title):
+    print()
+    print(color('═' * 43))
+    print(color(title.center(43)))
+    print(color('═' * 43))
+
+
+def installation_summary(settings, failed):
+    online = settings['PANEL_PORT'] != '0'
+    port = settings['PANEL_PORT'] if online else PRIVATE
+    path = panel_path(settings['PANEL_PATH']) if online else '/'
+    base = 'https://' + settings['PANEL_DOMAIN'] if online else 'http://127.0.0.1'
+    banner('Setup Incomplete' if failed else 'Panel Installation Complete!')
+    for key, value in [('PIN', 'Set (hidden)'), ('Port', port), ('WebBasePath', path),
+                       ('Access URL', f'{base}:{port}{path}')]:
+        print(color(f'{key + ":":13}{value}'))
+    print(color('═' * 43))
+    if online:
+        print(color('SSL Certificate: Enabled and configured', 33))
+        print('Allowed peers:', settings['PANEL_ALLOW'])
+    else:
+        print(color('Private console only. HTTPS is off.', 33))
+
+
+MENU = (
+    ('Exit Script', 'exit'),
+    ('Install', 'setup'),
+    ('Update', 'update'),
+    ('Update Menu', 'menu-update'),
+    ('Legacy Version', 'legacy'),
+    ('Uninstall', 'uninstall'),
+    ('Reset PIN', 'reset-pin'),
+    ('Reset Web Base Path', 'base-path'),
+    ('Reset Settings', 'reset'),
+    ('Change Port', 'port'),
+    ('View Current Settings', 'settings'),
+    ('Start', 'start'),
+    ('Stop', 'stop'),
+    ('Restart', 'restart'),
+    ('Restart Xray', 'restart-xray'),
+    ('Check Status', 'status'),
+    ('Logs Management', 'logs'),
+    ('Enable Autostart', 'enable'),
+    ('Disable Autostart', 'disable'),
+    ('SSL Certificate Management', 'ssl'),
+    ('Cloudflare SSL Certificate', 'cloudflare'),
+    ('IP Limit Management', 'allow'),
+    ('Firewall Management', 'firewall'),
+    ('SSH Port Forwarding Management', 'ssh'),
+    ('Enable BBR', 'bbr'),
+    ('Update Geo Files', 'geo'),
+    ('Speedtest by Ookla', 'speedtest'),
+)
+SUBMENUS = {
+    'ssl': (('Set Up HTTPS Panel', 'panel'), ('Set Up Client TLS', 'clients'),
+            ('View Certificates', 'certs'), ('Renew Certificates', 'renew'),
+            ('Disable HTTPS Panel', 'panel-off'), ('Guided Setup', 'setup')),
+    'settings': (('Guided Setup', 'setup'), ('Client Visibility', 'visibility'),
+                 ('Subscription Port', 'subscriptions'), ('Diagnostics', 'doctor'),
+                 ('Access Guide', 'guide'), ('Create Backup', 'backup'),
+                 ('List Backups', 'backups'), ('Restore Backup', 'restore')),
+    'reset': (('Reset Panel Access Settings', 'reset-panel'), ('Restore Backup', 'restore'),
+              ('List Backups', 'backups')),
+}
+
+
+def display_menu():
+    line = '│' + '─'*48 + '│'
+    print('\n╔' + '─'*48 + '╗')
+    print('│   ' + color('Nodal Panel Management Script') + ' '*16 + '│')
+    for i, (label, _) in enumerate(MENU):
+        if i in (1, 6, 11, 17, 19, 24):
+            print(line)
+        print('│' + color(f'{i:4}.') + f' {label:42}│')
+    print('╚' + '─'*48 + '╝\n')
+    active = system('is-active', query=True)
+    enabled = system('is-enabled', query=True)
+    live = active == 'active'
+    auto = enabled in ('enabled', 'enabled-runtime')
+    running = live and bool(child_pid())
+    print('Panel state:', color('Running') if live else color(active.capitalize() or 'Unknown', 31))
+    print('Start automatically:', color('Yes') if auto else color('No', 31))
+    print('xray state:', color('Running') if running else color('Stopped', 31))
+    print()
+
+
+def submenu(title, items):
+    print('\n' + color(title))
+    for i, (label, _) in enumerate(items, 1):
+        print(color(f'{i}.'), label)
+    print(color('0.'), 'Return to Main Menu')
     while True:
-        print(f"""
-  Nodal {VERSION}                                     0  Exit
-  1  Status          2  Diagnostics           3  Recent logs
-  4  Start           5  Stop                  6  Restart
-  7  Restart Xray    8  Enable autostart      9  Disable autostart
- 10  Reset PIN      11  Set up HTTPS panel   12  Replace IP allowlist
- 13  Panel port     14  Disable HTTPS panel  15  Set up client TLS
- 16  Visibility     17  Subscription port    18  Check certificates
- 19  Renew TLS      20  Create backup        21  Restore backup
- 22  List backups   23  Access guide         24  GeoIP and GeoSite
- 25  Local update   26  Uninstall
-""")
-        number = input('Choose an action: ').strip()
+        choice = input(f'Please enter your selection [0-{len(items)}]: ').strip()
+        if choice in ('', '0'):
+            return None
+        if choice in {str(i+1) for i in range(len(items))}:
+            return items[int(choice)-1][1]
+        print(color('Please enter a listed number.', 31))
+
+
+def reset_panel():
+    baseline = current()
+    check(baseline['PANEL_PORT'] != '0', 'Panel access is already private.')
+    print('Reset HTTPS port to 54321 and path to /. Keep PIN, allowlist, certificates and clients.')
+    if confirm('Back up and reset these settings?'):
+        with exclusive():
+            check(current() == baseline, 'Settings changed. Retry the reset.')
+            baseline.update(PANEL_PORT=str(DEFAULT_PANEL), PANEL_PATH='')
+            validate(baseline, read_file(STATE, MAX_STATE))
+            print('Pre-reset backup', backup())
+            apply({CONFIG: config_bytes(baseline)})
+            describe(baseline)
+
+
+def menu_action(p, title, command):
+    if command in SUBMENUS:
+        if command == 'settings':
+            describe(current())
+        command = submenu(title, SUBMENUS[command])
+        if not command:
+            return
+    if command in ('firewall', 'ssh', 'bbr', 'speedtest'):
+        hostmenu.run(command)
+        return
+    if command == 'reset-panel':
+        reset_panel()
+        return
+    if command == 'cloudflare':
+        baseline = current()
+        role = submenu(title, (('HTTPS Panel', 'panel'), ('Client TLS', 'clients')))
+        if role:
+            args = p.parse_args(tls_args(role, source='certbot'))
+            args.cloudflare = True
+            if role == 'panel' and not baseline['DOMAIN'] and confirm('Use this certificate for clients too?'):
+                args.share_panel = True
+                client_scope(args)
+            review(args, baseline)
+        return
+    if command in FOLDERS:
+        baseline = current()
+        review(p.parse_args(menu_args(command)), baseline)
+        return
+    if command == 'allow':
+        print('Panel IP allowlist (admin access only):', current()['PANEL_ALLOW'] or 'HTTPS off')
+    if command in ('menu-update', 'legacy'):
+        if command == 'legacy':
+            print('Use an older, compatible Nodal installer. Older versions may not understand newer data.')
+        else:
+            print('The menu ships with the service. Updating it applies the complete verified build.')
+        if not confirm('Continue with a full installation from a local package?'):
+            return
+        command = 'update'
+    args = p.parse_args(menu_args(command))
+    if (command not in ('status', 'doctor', 'logs', 'certs', 'backup', 'backups', 'guide', 'reset-pin', 'setup')
+            and not (command == 'geo' and args.action == 'status')):
+        if command == 'restore':
+            print('This replaces state, TLS keys, settings and PIN.')
+        if not confirm(f'Proceed with {command}? Service may be interrupted.'):
+            return
+    run(args)
+    return command in ('update', 'uninstall')
+
+
+def menu(p):
+    while True:
+        display_menu()
+        number = input('Please enter your selection [0-26]: ').strip()
         if number.lower() in ('0', 'q', 'quit', 'exit'):
             return
-        if number not in {str(i) for i in range(1, len(choices) + 1)}:
-            print('Choose a listed action.')
+        if number not in {str(i) for i in range(1, len(MENU))}:
+            print(color('Please enter the correct number [0-26]', 31))
             continue
-        command = choices[int(number)-1]
         try:
-            args = p.parse_args(menu_args(command))
-            if (command not in ('status', 'doctor', 'logs', 'certs', 'backup', 'backups', 'guide', 'reset-pin')
-                    and not (command == 'geo' and args.action == 'status')):
-                if command == 'restore':
-                    print('This replaces state, TLS keys, settings and PIN.')
-                if input(f'Proceed with {command}? Service may be interrupted. [y/N] ').lower() not in ('y', 'yes'):
-                    continue
-            run(args)
-            if command in ('update', 'uninstall'):
+            if menu_action(p, *MENU[int(number)]):
                 return
         except SystemExit:
             continue
         except FAILURES as exc:
-            print(f'Nodal: {exc}', file=sys.stderr)
+            print(color(f'[ERR] {exc}', 31), file=sys.stderr)
+        if sys.stdin.isatty():
+            if input('\nPress Enter to return to the main menu (0 to exit): ').strip() == '0':
+                return
 
 
 def main():

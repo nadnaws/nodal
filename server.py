@@ -5,9 +5,10 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import ssl, signal, subprocess, ipaddress
-from access import allowed_networks, domain_name, tls_context, VERSION
+from access import allowed_networks, domain_name, panel_path, tls_context, VERSION
 from engine import Store, Core, Invalid
 from metrics import Monitor
+from control import SetupServer
 from routing import redacted
 
 class Activity:
@@ -123,6 +124,9 @@ class Sessions:
             return expiry>time.monotonic()
 
 class Handler(BaseHTTPRequestHandler):
+    # Send headers and short rejection bodies together, even when a rejected
+    # POST has unread TLS data and the peer closes the connection immediately.
+    wbufsize=8192
     server_version='Nodal'
     sys_version=''
     def log_message(self,*args):
@@ -130,10 +134,12 @@ class Handler(BaseHTTPRequestHandler):
     def setup(self):
         super().setup()
         self.connection.settimeout(6)
-    def send(self,status,data=None,mime='application/json'):
+    def send(self,status,data=None,mime='application/json',*,location=None):
         if mime=='application/json':
             data=json.dumps(data or {},separators=(',',':')).encode()
         self.send_response(status)
+        if location is not None:
+            self.send_header('Location',location)
         self.send_header('Content-Type',mime)
         self.send_header('Content-Length',str(len(data)))
         self.send_header('Cache-Control','no-store')
@@ -160,36 +166,58 @@ class Handler(BaseHTTPRequestHandler):
     def token(self):
         value=self.headers.get('Authorization','')
         return value[7:] if value.startswith('Bearer ') else ''
+    def panel_route(self):
+        """Match the configured prefix exactly, after the usual host and origin checks."""
+        base=self.server.base_path
+        if base=='/':
+            return self.path
+        # BaseHTTPRequestHandler collapses multiple leading slashes. Reject aliases
+        # and never derive a redirect target from request headers or the request URI.
+        if self.path!=self.requestline.split()[1]:
+            self.send(404)
+        elif self.command=='GET' and self.path==base[:-1]:
+            self.send(308,location=base)
+        elif self.path.startswith(base):
+            return '/'+self.path[len(base):]
+        else:
+            self.send(404)
+        return None
     def do_GET(self):
         if not self.allowed():
             return self.send(403)
-        if self.path in self.server.assets:
-            data,mime=self.server.assets[self.path]
+        path=self.panel_route()
+        if path is None:
+            return
+        if path in self.server.assets:
+            data,mime=self.server.assets[path]
             return self.send(200,data,mime)
         if not self.server.auth.check(self.token()):
             return self.send(401)
-        if self.path=='/api/status':
+        if path=='/api/status':
             return self.send(200,dict(host=self.server.monitor.snapshot(),version=VERSION,
                 events=self.server.activity.recent(20),xrayVersion=self.server.xray_version,
                 certificates=self.server.certificates,
                 panel=self.server.panel_url,secure=isinstance(self.connection,ssl.SSLSocket)))
-        if self.path=='/api/events':
+        if path=='/api/events':
             return self.send(200,dict(events=self.server.activity.recent()))
-        if self.path=='/api/config':
+        if path=='/api/config':
             store=self.server.store
             with store.lock:
                 config=redacted(store.config(store.data))
             return self.send(200,config)
-        if self.path=='/api/inbounds':
+        if path=='/api/inbounds':
             return self.send(200,self.server.store.view())
         return self.send(404)
     def do_POST(self):
         if not self.allowed() or self.headers.get_content_type()!='application/json':
             return self.send(403)
-        manage=self.path=='/api/manage'
+        path=self.panel_route()
+        if path is None:
+            return
+        manage=path=='/api/manage'
         if manage and not self.server.auth.check(self.token()):
             return self.send(401)
-        if not manage and self.path not in ('/api/unlock','/api/lock'):
+        if not manage and path not in ('/api/unlock','/api/lock'):
             return self.send(404)
         try:
             size=int(self.headers.get('Content-Length','0'))
@@ -200,7 +228,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(400)
         except (ValueError,OSError,RecursionError):
             return self.send(400)
-        if self.path=='/api/lock':
+        if path=='/api/lock':
             if self.server.auth.check(self.token(),logout=True):
                 self.server.activity.record('lock')
             return self.send(200)
@@ -234,6 +262,7 @@ def make_server(key,store,port=8765):
     auth=Sessions(key)
     srv=ThreadingHTTPServer(('127.0.0.1',port),Handler)
     srv.panel_url=''
+    srv.base_path='/'
     srv.activity=Activity()
     srv.activity.record('startup')
     srv.certificates=dict(panel=0,clients=expiry(store.tls) if store.domain else 0)
@@ -309,7 +338,8 @@ class FeedServer(TLSServer):
 
 
 class PanelServer(TLSServer):
-    def __init__(self,local,domain,networks,folder,bind='0.0.0.0'):
+    def __init__(self,local,domain,networks,folder,bind='0.0.0.0',*,base_path=''):
+        self.base_path=panel_path(base_path)
         self.store=local.store
         self.auth=local.auth
         self.assets=local.assets
@@ -324,7 +354,7 @@ class PanelServer(TLSServer):
         if not port:
             raise ValueError('Choose an HTTPS port first.')
         super().__init__((bind,port),Handler,tls_context(folder))
-        self.panel_url=local.panel_url='https://'+self.authority
+        self.panel_url=local.panel_url='https://'+self.authority+(self.base_path if base_path else '')
 
     def verify_request(self,request,address):
         # Authorize the TCP peer before accepting TLS. Ignore forwarding headers.
@@ -379,12 +409,13 @@ if __name__=='__main__':
     sample()
     if store.warning:
         print(store.warning,file=sys.stderr)
-    listeners=[]
+    listeners=[SetupServer(store,server.activity)]
     if store.sub_port:
         listeners.append(FeedServer(store))
     if store.panel_port:
         listeners.append(PanelServer(server,os.getenv('NODAL_PANEL_DOMAIN',''),
-                                     os.getenv('NODAL_PANEL_ALLOW',''),Path('/etc/nodal/panel-tls')))
+                                     os.getenv('NODAL_PANEL_ALLOW',''),Path('/etc/nodal/panel-tls'),
+                                     base_path=os.getenv('NODAL_PANEL_PATH','')))
     for listener in listeners:
         threading.Thread(target=listener.serve_forever,daemon=True).start()
     signal.signal(signal.SIGTERM,shutdown)
