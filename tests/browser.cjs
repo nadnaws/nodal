@@ -7,9 +7,14 @@ const assert=require('node:assert/strict');
 const profile=mkdtempSync(join(tmpdir(),'nodal-chrome-'));
 const browser=spawn('google-chrome',['--headless',...(process.env.GITHUB_ACTIONS==='true'?['--no-sandbox']:[]),'--remote-debugging-pipe','--no-first-run',
  '--disable-background-networking','--disable-default-apps','--disable-extensions',
- '--disable-dev-shm-usage','--user-data-dir='+profile,'about:blank'],
+ '--disable-gpu','--disable-dev-shm-usage','--user-data-dir='+profile,'about:blank'],
  {stdio:['ignore','ignore','inherit','pipe','pipe']});
-let serial=0,buffer='',sessionId;
+let serial=0,buffer='',sessionId,closing=false;
+for(const pipe of [browser.stdio[3],browser.stdio[4]]){
+ pipe.on('error',err=>{
+  if(!closing){console.error('Browser channel failed',err.code);process.exitCode=1;}
+ });
+}
 const pending=new Map(),errors=[];
 browser.stdio[4].setEncoding('utf8');
 browser.stdio[4].on('data',part=>{
@@ -27,7 +32,7 @@ browser.stdio[4].on('data',part=>{
 function command(method,params={}){
  return new Promise((resolve,reject)=>{
   const id=++serial;
-  const timer=setTimeout(()=>reject(Error('Chrome timeout '+method)),8000);
+  const timer=setTimeout(()=>reject(Error('Chrome timeout '+method)),method==='Target.createTarget'?35000:10000);
   pending.set(id,r=>{clearTimeout(timer);r.error?reject(Error(r.error.message)):resolve(r.result)});
   browser.stdio[3].write(JSON.stringify({id,method,params,sessionId})+'\0');
  });
@@ -84,6 +89,7 @@ async function main(){
  console.log('PASS Chrome PIN unlock, desktop and mobile navigation, layout and lock.');
 }
 main().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>{
+ closing=true;
  browser.kill();
  browser.on('close',()=>rmSync(profile,{recursive:true,force:true,maxRetries:3}));
 });

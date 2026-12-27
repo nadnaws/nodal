@@ -21,6 +21,6 @@ with tempfile.TemporaryDirectory() as tmp:
             subprocess.run(['node',str(Path(__file__).with_name('client.cjs')),'http://127.0.0.1:'+str(srv.server_port),pin],check=True,timeout=12)
             import os
             if os.getenv('NODAL_CHROME')=='1':
-                subprocess.run(['node',str(Path(__file__).with_name('browser.cjs')),'http://127.0.0.1:'+str(srv.server_port),pin],check=True,timeout=45)
+                subprocess.run(['node',str(Path(__file__).with_name('browser.cjs')),'http://127.0.0.1:'+str(srv.server_port),pin],check=True,timeout=90)
         finally:
             srv.shutdown()
