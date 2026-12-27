@@ -1,4 +1,4 @@
-# Nodal Standalone 0.4.1
+# Nodal Standalone 0.4.2
 
 Nodal manages one Ubuntu host. The PIN console, client records, traffic accounting, HTTPS subscriptions, TLS setup and service controls are native Nodal components. A bundled Xray-core process handles network traffic. No external dashboard or database server is required.
 
@@ -22,7 +22,7 @@ Run `sudo nodal`. The menu shows live service, autostart and Xray status. The pr
 | Option | What it does |
 | --- | --- |
 | 1 | Resume setup, including first VLESS creation when there are no inbounds. |
-| 2–5 | Update the complete package including the menu, install a compatible older package or uninstall with backup. Updates require a trusted installer and its SHA-256. |
+| 2–5 | Update the complete package including the menu, install a compatible older package or uninstall with either retention or full removal. Updates require a trusted installer and its SHA-256. |
 | 6–10 | Change PIN, HTTPS base path or port, reset panel access settings, view settings, manage backups, subscriptions and client visibility. |
 | 11–18 | Control the service, restart Xray, check status and logs, manage autostart. |
 | 19 | Set up panel or client TLS, inspect or renew certificates, disable panel HTTPS or resume guided setup. |
@@ -39,10 +39,10 @@ Leave advanced fields blank to use the configured domain. **Address** is the DNS
 Use an interactive shell on Ubuntu Server 22.04 or 24.04 with systemd 249+, tar, gzip, Bash and coreutils. The installer prepares Python 3, OpenSSL, CA certificates and Certbot before PIN setup. If packages are missing it needs access to Ubuntu mirrors. It enables Universe if APT cannot find Certbot. The Ubuntu Certbot timer is enabled for automatic renewal. An existing Certbot installation is reused. The installer contains Linux AMD64 and ARM64 builds. Check the SHA-256 digest against a trusted copy before running with administrator privileges.
 
 ```bash
-sudo bash nodal-install-0.4.1.sh
+sudo bash nodal-install-0.4.2.sh
 ```
 
-From an extracted source archive, use `sudo bash install.sh` instead. To check a self-contained package without installing it, use `bash nodal-install-0.4.1.sh --verify-only`. This tests integrity, not publisher identity. The first installation prompts twice for a six-digit PIN. An upgrade of a marked standalone installation reuses the verifier, settings, client credentials and usage records. Back up before upgrading. A fresh installation starts the service and enables autostart.
+From an extracted source archive, use `sudo bash install.sh` instead. To check a self-contained package without installing it, use `bash nodal-install-0.4.2.sh --verify-only`. This tests integrity, not publisher identity. The first installation prompts twice for a six-digit PIN. An upgrade of a marked standalone installation reuses the verifier, settings, client credentials and usage records. Back up before upgrading. A fresh installation starts the service and enables autostart.
 
 After the startup check, the installer offers setup for missing HTTPS and client TLS identities. Rerun `sudo nodal setup` at any time. The panel uses its own allowlist and PIN. Clients use their own ports, even when both services share a certificate. Declining client TLS leaves clients disabled until setup is complete.
 
@@ -108,6 +108,24 @@ The supported inbound families are VLESS, VMess, Trojan, Shadowsocks, HTTP, Mixe
 | Remove the program and service | `sudo nodal uninstall --yes` retains data, settings, account, optional databases and backups for reinstallation. Review Certbot hooks separately. |
 
 Backups contain the PIN verifier, client secrets, state, settings and TLS private keys in recoverable form. Keep them root-owned, mode 0600, and encrypt off-host copies. Restore replaces the current data and saves a pre-restore backup. Keep the original Geo files and any Certbot account and renewal data separately. Avoid sharing logs or exported links publicly.
+
+## Full uninstall for a clean installation
+
+**Permanent removal creates no backup.** On 0.4.2 or newer, choose option 5 and type `PURGE`, or run this command.
+
+```bash
+sudo nodal uninstall --purge --yes
+```
+
+On older installations, including after a retaining uninstall, the public repository supplies a standalone command. Review the script before running it as root.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/nadnaws/nodal/main/purge.py | sudo /usr/bin/python3 -I - --yes
+```
+
+This removes the service, its dedicated account, program files, PIN, clients, usage, settings, default backups, local keys and certificates. It also cleans up Certbot lineages with Nodal’s deployment hook and unused Nodal DNS credential files, removes tagged active UFW rules except SSH listeners, and restores runtime BBR settings when they still match Nodal’s changes. Check that other services do not depend on those certificates first.
+
+Shared software, external certificate originals, custom backups outside Nodal directories, system journals, provider DNS records and cloud tokens at the provider stay intact. Run the installer again to choose a new PIN. To keep the data instead, run `sudo nodal uninstall --yes`.
 
 ## How the console works
 

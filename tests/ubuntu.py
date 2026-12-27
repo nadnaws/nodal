@@ -18,9 +18,15 @@ from urllib.parse import urlsplit
 if (os.geteuid()!=0 or os.getenv('NODAL_TEST_RUNNER')!='github-hosted'
         or os.getenv('GITHUB_ACTIONS')!='true' or Path('/opt/nodal').exists()):
     raise SystemExit('Only run on a fresh GitHub-hosted runner.')
-pin=str(secrets.randbelow(900000)+100000)
-while len(set(pin))<4 or pin in ('123456','654321','293000'):
-    pin=str(secrets.randbelow(900000)+100000)
+
+def new_pin(*excluded):
+    while True:
+        value=str(secrets.randbelow(900000)+100000)
+        if len(set(value))>=4 and value not in ('123456','654321','293000',*excluded):
+            return value
+
+repo=Path(__file__).resolve().parents[1]
+pin=new_pin()
 host='console.nodal.test'
 client='clients.nodal.test'
 local='127.0.0.1'
@@ -74,7 +80,7 @@ def install(first=True):
             curl=Path(tmp)/'curl'
             curl.write_text('#!/bin/sh\nset -eu\nwhile [ "$1" != "-o" ]; do shift; done\ncp /tmp/nodal-source.tar.gz "$2"\n')
             curl.chmod(0o700)
-            script=Path(__file__).resolve().parents[1]/'get.sh'
+            script=repo/'get.sh'
             tty(['/usr/bin/env','PATH='+tmp+':'+os.environ['PATH'],'/bin/bash',str(script)],prompts)
     else:
         tty(['/bin/bash','/tmp/nodal-install.sh'],[])
@@ -85,8 +91,27 @@ def install(first=True):
     assert run('systemctl','is-enabled','nodal')=='enabled'
     assert run('stat','-c','%a:%U','/etc/nodal/pin')=='600:root'
     assert run('stat','-c','%a:%U','/etc/nodal/nodal.conf')=='600:root'
-    assert '0.4.1' in run(cli,'version')
+    assert '0.4.2' in run(cli,'version')
     run(cli,'status')
+
+def dns_fixture():
+    folder=Path('/etc/letsencrypt/nodal-dns')
+    folder.mkdir(mode=0o700,exist_ok=True)
+    path=folder/(hashlib.sha256(host.encode()).hexdigest()+'.ini')
+    with os.fdopen(os.open(path,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600),'w') as stream:
+        stream.write('dns_cloudflare_api_token = disposable-test-token\n')
+    return path
+
+def assert_purged(credential):
+    for path in (cli,'/opt/nodal','/etc/nodal','/var/lib/nodal','/var/backups/nodal',
+                 credential,'/run/nodal','/run/credentials/nodal.service','/etc/systemd/system/nodal.service',
+                 '/etc/systemd/system/multi-user.target.wants/nodal.service'):
+        assert not os.path.lexists(path),path
+    run('systemctl','is-active','nodal.service',ok=False)
+    run('systemctl','is-enabled','nodal.service',ok=False)
+    for database in ('passwd','group'):
+        run('getent',database,'nodal',ok=False)
+    assert run('systemctl','is-active','certbot.timer')=='active'
 
 def api(path,body=None,status=200,port=54321,source=local,name=host):
     connection=http.client.HTTPSConnection(name,port,source_address=(source,0),timeout=6) if port!=8765 else http.client.HTTPConnection(local,port,timeout=5)
@@ -317,10 +342,47 @@ with tempfile.TemporaryDirectory() as tmp:
     assert not login(8765)['panel']
     assert api(path,port=9443,name=client)
     old=pin
-    pin='806372' if pin!='806372' else '739462'
+    pin=new_pin(old)
     tty([cli,'reset-pin'],[(b'Nodal PIN:',pin),(b'Confirm PIN:',pin)])
     api('/api/unlock',dict(pin=old),status=401,port=8765)
     assert not login(8765)['secure']
-    run(cli,'stop')
+    print('Checking confirmed purge with existing clients and backups',flush=True)
+    unrelated=folder.parent/'unrelated.nodal.test'
+    unrelated.mkdir(mode=0o700)
+    run('install','-m','0644',data[0],unrelated/'fullchain.pem')
+    run('install','-m','0600',data[1],unrelated/'privkey.pem')
+    credential=dns_fixture()
+    run(cli,'uninstall','--purge',ok=False,stdin='')
+    assert credential.is_file() and backup.is_file() and api(path,port=9443,name=client)
+    assert api('/api/inbounds',port=8765)['items'][0]['clients']
+    run(cli,'uninstall','--purge','--yes')
+    assert_purged(credential)
+
+    print('Checking fresh setup rejects old credentials and starts empty',flush=True)
+    previous_pin=pin
+    pin=new_pin(old,previous_pin)
+    install()
+    api('/api/status',port=8765,status=401)
+    api('/api/unlock',dict(pin=previous_pin),status=401,port=8765)
+    info=login(8765)
+    assert not info['secure'] and not info['panel']
+    fresh=api('/api/inbounds',port=8765)
+    assert fresh['items']==[] and not fresh['domain'] and not fresh['subscriptions']
+
+    print('Checking standalone purge of retained state from a different directory',flush=True)
+    credential=dns_fixture()
+    run(cli,'uninstall','--yes')
+    standalone=('/usr/bin/python3','-I','-B',repo/'purge.py')
+    run(*standalone,ok=False,stdin='')
+    assert not os.path.lexists(cli) and Path('/opt/nodal/.standalone').is_file()
+    assert Path('/etc/nodal/pin').is_file() and Path('/var/lib/nodal/state.json').is_file()
+    assert credential.is_file() and any(Path('/var/backups/nodal').glob('*.json'))
+    run('/usr/bin/python3','-I','-','--yes',stdin=(repo/'purge.py').read_text())
+    assert_purged(credential)
+    # The manual TLS fixture has no Certbot renewal record tying it to Nodal.
+    assert (folder/'fullchain.pem').read_bytes()==Path(next_pair[0]).read_bytes()
+    assert (folder/'privkey.pem').read_bytes()==Path(next_pair[1]).read_bytes()
+    assert (unrelated/'fullchain.pem').read_bytes()==Path(data[0]).read_bytes()
+    assert (unrelated/'privkey.pem').read_bytes()==Path(data[1]).read_bytes()
     os.chdir('/')
 print('System service, CLI, TLS and authenticated panel acceptance passed.',flush=True)

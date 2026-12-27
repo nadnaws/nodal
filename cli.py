@@ -24,6 +24,7 @@ import time
 
 import control
 import hostmenu
+import purge
 import server
 from access import (VERSION, DEFAULT_PANEL, PRIVATE, STATS, TLS_NAMES,
                     allowed_networks, domain_name, panel_path, port_number, tls_context)
@@ -37,7 +38,7 @@ LIVE = Path('/etc/letsencrypt/live')
 UNIT = 'nodal.service'
 UNIT_PATH = Path('/etc/systemd/system') / UNIT
 COMMAND = Path('/usr/local/bin/nodal')
-PROGRAM = ('access.py', 'routing.py', 'cli.py', 'hostmenu.py', 'control.py', 'server.py', 'engine.py', 'metrics.py',
+PROGRAM = ('access.py', 'routing.py', 'cli.py', 'purge.py', 'hostmenu.py', 'control.py', 'server.py', 'engine.py', 'metrics.py',
            'qrcodegen.py', 'configure-tls.sh', 'prerequisites.sh', 'xray', 'LICENSE-Xray',
            'web/index.html', 'web/app.js', 'web/style.css')
 DATABASES = {'geoip': 'ip', 'geosite': 'domain'}
@@ -755,6 +756,8 @@ def run(args):
             certbot('renew', '--cert-name', directory.name)
             # Reconcile even if a prior hook failed and the certificate is not due.
             deploy(str(directory))
+    elif command == 'uninstall' and args.purge:
+        purge.purge(args.yes)
     elif command == 'deploy':
         deploy(os.environ.get('RENEWED_LINEAGE', ''))
     elif command in ('panel', 'clients', 'clients-from-panel', 'panel-off', 'port', 'base-path', 'allow', 'certbot',
@@ -826,7 +829,8 @@ def parser():
     restore_cmd.add_argument('path')
     restore_cmd.add_argument('--yes', action='store_true', help='Confirm replacement of all settings and data')
     upgrade = commands.add_parser('update', help='Install a trusted local Nodal release after a backup')
-    remove = commands.add_parser('uninstall', help='Remove Nodal and its unit, keeping settings and data')
+    remove = commands.add_parser('uninstall', help='Remove Nodal and its unit, retaining data unless --purge is used')
+    remove.add_argument('--purge', action='store_true', help='Erase PIN, clients, certificates, settings, backups and service account')
     database = commands.add_parser('geo', help='Manage optional local GeoIP and GeoSite databases')
     actions = database.add_subparsers(dest='action', required=True)
     actions.add_parser('status', help='Display installed database sizes and SHA-256')
@@ -1185,8 +1189,13 @@ def menu_args(command):
     elif command == 'restore':
         parts += [prompt('Trusted backup path'), '--yes']
     elif command == 'uninstall':
-        print('This removes the program and service. Your settings and data will remain.')
-        check(input('Type UNINSTALL to continue: ') == 'UNINSTALL', 'Uninstall cancelled.')
+        print('UNINSTALL keeps settings, clients and backups.')
+        print(color('PURGE permanently erases PIN, clients, settings, Nodal certificates and backups.', 31))
+        print('The service account and Nodal-managed firewall rules will also be removed.')
+        answer = input('Type UNINSTALL or PURGE (Enter cancels): ').strip()
+        check(answer in ('UNINSTALL', 'PURGE'), 'Uninstall cancelled.')
+        if answer == 'PURGE':
+            parts.append('--purge')
         parts.append('--yes')
     elif command == 'update':
         print('A verified local installer will run as root. Use a trusted Nodal release.')
