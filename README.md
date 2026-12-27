@@ -121,7 +121,7 @@ Backups contain the PIN verifier, client secrets, state, settings and TLS privat
 
 Use `python3 -B -m unittest discover -s tests -v` for unit tests and `python3 -B tests/integration.py` for the HTTP and Node harness. Set `NODAL_CHROME=1` for browser navigation and layout checks. On Linux AMD64, run `python3 -Bu tests/real_core.py ./dist/xray-amd64` for loopback transport tests with disposable keys. The system-level acceptance script is restricted to empty GitHub-hosted VMs because it modifies system services, test DNS entries and the runner's trust store.
 
-This build is independent and uses its own API and file formats. It cannot import another panel's database directly. It does not implement kernel tunnel management, WireGuard peer provisioning, REALITY profiles, directory synchronization, Telegram automation or host firewall management. Public DNS, certificate issuance, provider firewalls and client app compatibility require environment-specific verification.
+This build is independent and uses its own API and file formats. It cannot import another panel's database directly. It does not implement kernel tunnel management, WireGuard peer provisioning, REALITY profiles, directory synchronization or Telegram automation. Firewall controls are limited to Nodal TCP rules on active UFW installations. Public DNS, certificate issuance, provider firewalls and client app compatibility require environment-specific verification.
 
 ## Components
 

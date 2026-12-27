@@ -124,8 +124,6 @@ class Sessions:
             return expiry>time.monotonic()
 
 class Handler(BaseHTTPRequestHandler):
-    # Send headers and short rejection bodies together, even when a rejected
-    # POST has unread TLS data and the peer closes the connection immediately.
     wbufsize=8192
     server_version='Nodal'
     sys_version=''
@@ -149,6 +147,18 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Security-Policy',"default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
         self.end_headers()
         self.wfile.write(data)
+        # Linux may reset a closing socket if the TLS record carrying a rejected
+        # POST body is still pending. Flush the response and discard at most one
+        # small record without parsing untrusted input or delaying the response.
+        if status>=400 and self.command=='POST' and not getattr(self,'body_started',False):
+            self.wfile.flush()
+            length=self.headers.get('Content-Length','')
+            if re.fullmatch(r'[0-9]{1,5}',length) and 0<int(length)<=16384:
+                self.connection.settimeout(0.25)
+                try:
+                    self.rfile.read1(int(length))
+                except OSError:
+                    pass
     def allowed(self):
         host=self.headers.get('Host','')
         if len(self.headers.get_all('Host',[]))!=1 or len(self.headers.get_all('Origin',[]))>1:
@@ -223,6 +233,7 @@ class Handler(BaseHTTPRequestHandler):
             size=int(self.headers.get('Content-Length','0'))
             if not 0<size<=(2*1024*1024 if manage else 128):
                 return self.send(400)
+            self.body_started=True
             body=json.loads(self.rfile.read(size))
             if not isinstance(body,dict):
                 return self.send(400)
