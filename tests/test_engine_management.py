@@ -372,3 +372,54 @@ class Management(unittest.TestCase):
                     dict(sniffExcludedDomains=['geosite:test']),dict(sniffExcludedIps=['not-an-ip']),
                     dict(sniffExcludedIps=['::1%en0']),dict(sniffExcludedIps=['::1']*65),dict(sniffMetadata='true')):
             self.rejected('inbound',**entry,**bad)
+
+    def test_custom_subscription_and_session_defaults_survive_updates(self):
+        user=self.create()
+        token=user['token']
+        uri=self.change('export-links')['links'][0]
+        original_json=self.store.subscription(token,'xray')
+        original_yaml=self.store.subscription(token,'clash')
+        original_path='https://test.invalid:9443/s/'+token
+        self.assertEqual(self.change('export-links',subscription=True)['links'],[original_path])
+        options=dict(sessionMinutes=60,subTitle='My Service · 🔒',subUpdateHours=168,
+                     subPath='private-1_Feed',subEncode=False)
+        self.change('prefs',**options)
+        self.change('prefs',level='error',strategy='AsIs',pageSize=50,expireDiff=3,trafficDiff=4)
+        current=self.store.view()['prefs']
+        for key,value in options.items():
+            self.assertEqual(current[key],value)
+        updated='https://test.invalid:9443/private-1_Feed/'+token
+        for fmt,suffix in [('uri',''),('xray','/xray'),('clash','/clash')]:
+            self.assertEqual(self.change('export-links',subscription=True,format=fmt)['links'],[updated+suffix])
+        self.assertEqual(self.store.subscription(token),uri.encode())
+        self.assertEqual(self.store.subscription(token,'xray'),original_json)
+        self.assertEqual(self.store.subscription(token,'clash'),original_yaml)
+        restored=Store(self.store.path.parent,Fake(),'test.invalid',sub_port=9443)
+        self.assertEqual(restored.view()['prefs'],current)
+        self.change('prefs',sessionMinutes=5,subPath='s',subEncode=True,subUpdateHours=1)
+        self.assertEqual(self.change('export-links',subscription=True)['links'],[original_path])
+        self.assertEqual(base64.b64decode(self.store.subscription(token)).decode(),uri)
+
+    def test_legacy_preferences_and_rejected_service_settings(self):
+        state=copy.deepcopy(self.store.data)
+        settings=dict(sessionMinutes=15,subTitle='Nodal',subUpdateHours=12,subPath='s',subEncode=True)
+        for key,value in settings.items():
+            self.assertEqual(state['prefs'].pop(key),value)
+        Store.validate_state(state,domain='test.invalid')
+        self.store.path.write_text(json.dumps(state))
+        self.store=Store(self.store.path.parent,self.core,'test.invalid',sub_port=9443)
+        self.assertEqual(self.store.view()['prefs'],dict(state['prefs'],**settings))
+        for key,values in {
+            'sessionMinutes':(True,4,61,7.5,'30'),
+            'subTitle':('','   ','a'*65,'header\r\nvalue',None),
+            'subPath':('',None,'/feed','api','Api','..','abc/feed','a'*33,'custom?','#test','é','test\n'),
+            'subUpdateHours':(True,0,169,'1',1.5),
+            'subEncode':(None,0,1,'false')
+        }.items():
+            for value in values:
+                invalid={key:value}
+                self.rejected('prefs',**invalid)
+                with self.assertRaises(Invalid):
+                    Store.validate_state(dict(state,prefs=dict(state['prefs'],**invalid)),domain='test.invalid')
+        with self.assertRaises(Invalid):
+            Store.validate_state(dict(state,prefs=dict(state['prefs'],unexpected=True)),domain='test.invalid')

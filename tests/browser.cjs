@@ -61,6 +61,19 @@ async function main(){
    await wait(170);
    const layout=await page('[document.documentElement.scrollWidth,innerWidth,document.querySelector("#screen").innerText.length]');
    assert(layout[0]<=layout[1]+1 && layout[2]>40,tab+' layout failed at '+width+': '+layout);
+   const form={inbounds:['edit:new::','protocol'],xray:['route:dns','dns']}[tab];
+   if(form){
+    const [action,name]=form;
+    await page(`document.querySelector('#screen [data-action="${action}"]').click()`);
+    await until(`!!document.querySelector('#layer[open] #record [name="${name}"]')`,action);
+    if(tab==='inbounds'){
+     const transport=await page(`(()=>{const f=document.querySelector('#record').elements;f.protocol.value='hysteria';
+       f.protocol.dispatchEvent(new Event('change',{bubbles:true}));return f.network.value})()`);
+     assert.equal(transport,'hysteria');
+    }
+    await page("document.querySelector('#layer [data-action=close]').click()");
+    await until("!document.querySelector('#layer').open",'dismiss form');
+   }
   }
  }
  await page("document.querySelector('[data-action=operations]').click()");

@@ -118,6 +118,32 @@ async function test(){
  assert(run('processesView()').includes('Start Xray'));
  await run("manage({action:'resume',confirmed:true,revision:inventory.revision})");
  assert(run('processesView()').includes('Stop Xray'));
+ nodes['#record']=element();
+ const deadline=run('deadline');
+ assert.equal(run('panelPreferences().sessionMinutes'),15);
+ run("act('edit:session')");
+ assert(nodes['#layer'].innerHTML.includes('min="5" max="60"'));
+ run("act('edit:feeds')");
+ assert(nodes['#layer'].innerHTML.includes('invalidates existing subscription URLs'));
+ assert(nodes['#layer'].innerHTML.includes('min="1" max="168"'));
+ assert(nodes['#layer'].innerHTML.includes('name="subEncode" checked'));
+ run("act('close')");
+ for(const path of ['api','API','two/parts','']){
+  assert.throws(()=>run("preferencePayload('feeds',new URLSearchParams('subPath="+path+"'),panelPreferences())"));
+ }
+ await run("manage({...preferencePayload('feeds',new URLSearchParams('subTitle=%3Cfeed%3E&subPath=new-feed&subUpdateHours=6'),panelPreferences()),revision:inventory.revision,confirmed:true})");
+ assert.equal(run('inventory.prefs.subEncode'),false);
+ assert.equal(run('inventory.prefs.subUpdateHours'),6);
+ assert.equal(run('inventory.prefs.subPath'),'new-feed');
+ assert(run('settingsView()').includes('&lt;feed&gt;'));
+ assert(!run('settingsView()').includes('<feed>'));
+ await run("manage({...preferencePayload('session',new URLSearchParams('sessionMinutes=30'),panelPreferences()),revision:inventory.revision,confirmed:true})");
+ assert.equal(run('inventory.prefs.sessionMinutes'),30);
+ assert.equal(run('deadline'),deadline);
+ assert.equal(run('inventory.prefs.subEncode'),false);
+ assert.equal(run("preferencePayload('core',new URLSearchParams('level=info'),panelPreferences()).subPath"),'new-feed');
+ assert.equal(run("preferencePayload('prefs',new URLSearchParams('pageSize=10'),panelPreferences()).subEncode"),false);
+ assert.equal(run("preferencePayload('feeds',new URLSearchParams('subEncode=on'),panelPreferences()).subEncode"),true);
  run("act('theme-dark');act('theme-light');act('theme-oled')");
  assert.equal(document.documentElement.dataset.theme,'oled');
  run("act('cpu')");

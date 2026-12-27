@@ -50,7 +50,7 @@ if [[ ! -f /etc/nodal/nodal.conf ]]; then
 fi
 chown root:root /etc/nodal/nodal.conf /etc/nodal/pin
 chmod 0600 /etc/nodal/nodal.conf /etc/nodal/pin
-install -d -m 0755 /usr/local/bin
+[[ -d /usr/local/bin ]] || install -d -m 0755 /usr/local/bin
 install -m 0755 nodal /usr/local/bin/nodal
 install -m 0755 configure-tls.sh /opt/nodal/configure-tls.sh
 install -m 0644 access.py routing.py cli.py server.py engine.py metrics.py qrcodegen.py /opt/nodal/
@@ -72,7 +72,9 @@ r=c.getresponse()
 assert r.status==200 and b"Nodal" in r.read()
 c.request("GET","/api/inbounds")
 assert c.getresponse().status==401' 2>/dev/null && { /usr/bin/python3 -IsB -c 'import json; raise SystemExit(0 if json.load(open("/var/lib/nodal/state.json")).get("paused") else 1)' 2>/dev/null || /opt/nodal/xray api statsquery --server=127.0.0.1:18765 -timeout 1 >/dev/null 2>&1; }; then
-    echo 'Nodal is ready at http://127.0.0.1:8765 on this host. Use SSH forwarding for remote access.'
+    echo 'Nodal is ready. The private console is http://127.0.0.1:8765/ on this server.'
+    echo 'For remote access run sudo nodal and choose 11 to set up HTTPS on port 54321 with an IP allowlist.'
+    echo 'Choose 15 to configure client TLS separately. Choose 23 for the SSH access guide.'
     exit 0
   fi
   sleep 1

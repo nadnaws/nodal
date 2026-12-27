@@ -32,6 +32,7 @@ DAY = 86_400_000
 MAX_TIME = 253402300799999
 MAX_INBOUNDS = 128
 MAX_CLIENTS = 500
+SERVICE_PREFS = dict(sessionMinutes=15,subTitle='Nodal',subUpdateHours=12,subPath='s',subEncode=True)
 COMMON = {'id','name','enabled','expiry','limit','resetInterval'}
 CLIENT_FIELDS = COMMON | {'comment','startDays'}
 INBOUND_FIELDS = COMMON | {'port','protocol','network','path','vision','sniff','clients',
@@ -145,10 +146,18 @@ def reason(record, now):
 
 
 def preferences(b):
+    b={**SERVICE_PREFS,**b}
     require(b.get('strategy') in STRATEGIES and b.get('level') in LEVELS)
+    title,path=b['subTitle'],b['subPath']
+    require(isinstance(title,str) and title.strip() and len(title)<=64 and title.isprintable(),
+            'Use a subscription title with 1–64 printable characters.')
+    require(isinstance(path,str) and re.fullmatch(r'[a-zA-Z0-9_-]{1,32}',path) and path.lower()!='api',
+            'Enter one subscription path segment of 1–32 letters, digits, dashes or underscores. API is reserved.')
     return dict(strategy=b['strategy'],level=b['level'],
                 pageSize=integer(b.get('pageSize'),5,100),expireDiff=integer(b.get('expireDiff'),0,365),
-                trafficDiff=integer(b.get('trafficDiff'),0,100000))
+                trafficDiff=integer(b.get('trafficDiff'),0,100000),
+                sessionMinutes=integer(b['sessionMinutes'],5,60),subTitle=title,subPath=path,
+                subUpdateHours=integer(b['subUpdateHours'],1,168),subEncode=boolean(b['subEncode']))
 
 
 def encode(text):
@@ -343,7 +352,7 @@ def qr(text):
 
 def initial():
     return dict(schema=1,revision=1,items=[],paused=False,prefs=dict(level='warning',strategy='AsIs',
-                pageSize=25,expireDiff=3,trafficDiff=2))
+                pageSize=25,expireDiff=3,trafficDiff=2,**SERVICE_PREFS))
 
 
 class Core:
@@ -470,7 +479,8 @@ class Store:
         integer(state.get('revision'),1)
         boolean(state.setdefault('paused',False))
         prefs=state.get('prefs')
-        require(isinstance(prefs,dict) and preferences(prefs)==prefs,'Invalid preferences.')
+        require(isinstance(prefs,dict) and prefs.keys()<=initial()['prefs'].keys(),'Invalid preferences.')
+        state['prefs']=preferences(prefs)
         if 'routing' in state:
             require(isinstance(state['routing'],dict),'Invalid routing settings.')
         rows=state.get('items')
@@ -693,7 +703,7 @@ class Store:
             match=self._subscriber(token)
             if match and (format in ('uri','xray') or format=='clash' and clash_supported(match[0])):
                 link=profile(*match,self.domain,format)
-                return (encode(link) if format=='uri' else link).encode()
+                return (encode(link) if format=='uri' and self.data['prefs']['subEncode'] else link).encode()
         return None
 
     def subscription_info(self,token):
@@ -712,7 +722,8 @@ class Store:
         if boolean(b.get('subscription',False)):
             require(self.sub_port,'Enable HTTPS subscriptions on the host first.')
             suffix='/'+fmt if fmt!='uri' else ''
-            return f"https://{self.domain}:{self.sub_port}/s/{user['token']}{suffix}"
+            path=self.data['prefs']['subPath']
+            return f"https://{self.domain}:{self.sub_port}/{path}/{user['token']}{suffix}"
         return profile(row,user,self.domain,fmt)
 
     def share(self,b):
@@ -772,7 +783,7 @@ class Store:
             self.collect()
             candidate=copy.deepcopy(self.data)
             if action=='prefs':
-                candidate['prefs']=preferences(b)
+                candidate['prefs']=preferences({**candidate['prefs'],**b})
             elif action=='routing':
                 require(isinstance(b.get('routing'),dict),'Invalid routing settings.')
                 candidate['routing']=b.get('routing')

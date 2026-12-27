@@ -527,18 +527,51 @@ function importForm(){
   }catch(e){if(form.isConnected)formError(form,e.message||'Could not read the file.')}
  };
 }
-function preferences(xray){
- const p=inventory.prefs;
- const fields=xray?pick('level','Log level',p.level,{warning:'Warning',error:'Error',info:'Info',debug:'Debug',none:'None'})+
- pick('strategy','Routing domain strategy',p.strategy,{AsIs:'AsIs',IPIfNonMatch:'IPIfNonMatch',IPOnDemand:'IPOnDemand'}):
- field('pageSize','Inbounds per page',p.pageSize,'number','min="5" max="100" required')+
- field('expireDiff','Expiration warning in days',p.expireDiff,'number','min="0" max="365" required')+
- field('trafficDiff','Low traffic warning in GiB',p.trafficDiff,'number','min="0" max="100000" required');
- editor(xray?'Xray settings':'Display preferences',fields,'Save changes',data=>{
-  const obj={...p,action:'prefs'};
-  for(const key of Object.keys(p))if(data.has(key))obj[key]=typeof p[key]==='number'?Number(data.get(key)):data.get(key);
-  return obj;
- },xray?'Apply and restart Xray if needed.':'Save these settings for this console.');
+function panelPreferences(){
+ return {sessionMinutes:15,subTitle:'Nodal',subPath:'s',subUpdateHours:12,subEncode:true,...inventory.prefs};
+}
+function preferencePayload(section,data,p){
+ const result={...p,action:'prefs'};
+ for(const key of Object.keys(p)){
+  if(data.has(key))result[key]=typeof p[key]==='number'?Number(data.get(key)):data.get(key);
+ }
+ if(section==='feeds'){
+  result.subTitle=result.subTitle.trim();
+  if(!result.subTitle)throw new Error('Enter a subscription title.');
+  if(!/^[a-zA-Z0-9_-]{1,32}$/.test(result.subPath)||result.subPath.toLowerCase()==='api'){
+   throw new Error('Enter 1–32 letters, numbers, underscores or dashes. The path api is reserved.');
+  }
+  result.subEncode=data.has('subEncode');
+ }
+ return result;
+}
+function preferences(section){
+ const p=panelPreferences();
+ let title,fields,warning='Save these settings for this console.';
+ if(section==='core'){
+  title='Xray settings';warning='Apply and restart Xray if needed.';
+  fields=pick('level','Log level',p.level,{warning:'Warning',error:'Error',info:'Info',debug:'Debug',none:'None'})+
+   pick('strategy','Routing domain strategy',p.strategy,{AsIs:'AsIs',IPIfNonMatch:'IPIfNonMatch',IPOnDemand:'IPOnDemand'});
+ }else if(section==='session'){
+  title='Session length';warning='Apply this duration to future PIN sign-ins.';
+  fields=field('sessionMinutes','Minutes until automatic lock',p.sessionMinutes,'number','min="5" max="60" required')+
+   hint('Choose 5 to 60 minutes. Open sessions keep their current lock times.');
+ }else if(section==='feeds'){
+  title='Subscription settings';
+  fields=field('subTitle','Profile title',p.subTitle,'text','maxlength="64" required')+
+   field('subUpdateHours','Update interval in hours',p.subUpdateHours,'number','min="1" max="168" required')+
+   field('subPath','URL path segment',p.subPath,'text','required maxlength="32" spellcheck="false" autocapitalize="off"')+
+   hint('Use 1 to 32 letters, numbers, dashes or underscores. Omit slashes. The path api is reserved.')+
+   check('subEncode','Base64-encode profile URL feeds',p.subEncode)+
+   hint('When off, the default feed returns a plain-text URL. Xray JSON and Mihomo YAML keep their own formats.');
+  warning='Save these settings. Changing the path immediately invalidates existing subscription URLs. Share replacement links with clients.';
+ }else{
+  title='Display preferences';
+  fields=field('pageSize','Inbounds per page',p.pageSize,'number','min="5" max="100" required')+
+   field('expireDiff','Expiration warning in days',p.expireDiff,'number','min="0" max="365" required')+
+   field('trafficDiff','Low traffic warning in GiB',p.trafficDiff,'number','min="0" max="100000" required');
+ }
+ return editor(title,fields,'Save changes',data=>preferencePayload(section,data,p),warning);
 }
 
 function stamp(t){
@@ -626,7 +659,7 @@ function editAction(a){
  const [,action,id,client]=a.split(':');
  const r=inventory.items.find(x=>x.id===id),c=r?.clients.find(x=>x.id===client);
  if((id&&!r)||(client&&!c))return refresh(true);
- if(action==='prefs'||action==='core')return preferences(action==='core');
+ if(['prefs','core','session','feeds'].includes(action))return preferences(action);
  if(action==='new'||action==='inbound')return recordForm(r,null,false);
  if(action==='add'||action==='client')return recordForm(r,c,true);
  if(action==='row')return inboundDetails(r);
@@ -974,7 +1007,7 @@ function expiryText(role){
 function settingsView(){
  const head=pageHead('Settings','Nodal'+(statusInfo.version?' · '+esc(statusInfo.version):''),btn(icon('refresh')+' Refresh','refresh')+btn(icon('server')+' Server commands','guide','primary'));
  if(inventory.state!=='ready')return head+stateMessage();
- const panel=statusInfo.panel,publicAccess=inventory.listen==='0.0.0.0';
+ const panel=statusInfo.panel,publicAccess=inventory.listen==='0.0.0.0',p=panelPreferences();
  return head+`<div class="panel-grid">
  <section class="card live-card"><h3>Console access</h3>
  ${stat('This session',statusInfo.secure?'HTTPS':'Local HTTP')}
@@ -987,16 +1020,27 @@ function settingsView(){
  ${inventory.domain?stat('Certificate expires',expiryText('clients')):''}
  ${stat('Listener policy',publicAccess?'Public':'Loopback only')}
  ${stat('HTTPS subscriptions',inventory.subscriptions?'Port '+inventory.subscriptionPort:'Off')}
- <div class="actions">${btn('TLS and subscriptions','guide:clients')}</div></section>
+ <div class="actions">${btn('TLS and listener ports','guide:clients')}</div></section>
+ <section class="card live-card"><h3>Subscriptions</h3>
+ ${stat('Profile title',esc(p.subTitle))}
+ ${stat('URL path','/'+esc(p.subPath)+'/')}
+ ${stat('Update interval',p.subUpdateHours+(p.subUpdateHours===1?' hour':' hours'))}
+ ${stat('Profile URL format',p.subEncode?'Base64':'Plain text')}
+ <div class="actions">${actionBtn('Subscription settings','feeds')}</div></section>
+ <section class="card live-card"><h3>Session</h3>
+ ${stat('Authentication','6-digit PIN')}
+ ${stat('This session locks at',deadline?when(deadline/1000):'—')}
+ ${stat('Future sessions',p.sessionMinutes+' minutes')}
+ ${hint('Reloading also locks the console. Locking clears private links and unsaved routing changes.')}
+ <div class="actions">${btn(icon('lock')+' Lock now','lock')}${actionBtn('Session length','session')}${btn('Reset PIN','guide:security')}</div></section>
  <section class="card live-card"><h3>Appearance</h3><div class="actions">${['light','dark','oled'].map(x=>btn(x==='oled'?'OLED':x[0].toUpperCase()+x.slice(1),'theme-'+x,x===document.documentElement.dataset.theme?'primary':'')).join('')}</div>
  ${stat('Inbounds per page',pageSize())}${stat('Expiration warning',inventory.prefs.expireDiff?inventory.prefs.expireDiff+' days':'Off')}
  ${stat('Low traffic warning',inventory.prefs.trafficDiff?inventory.prefs.trafficDiff+' GiB':'Off')}
  <div class="actions">${actionBtn('Display preferences','prefs')}</div></section>
- <section class="card live-card"><h3>Session</h3>
- ${stat('Automatic lock',deadline?when(deadline/1000):'—')}
- ${hint('Reloading also locks the console. Locking clears private links and unsaved routing changes.')}
- <div class="actions">${btn(icon('lock')+' Lock now','lock')}${btn('Reset PIN','guide:security')}</div>
- <div class="actions">${btn('Backup and restore','guide:backup','ghost small')}${btn('Activity log','events','ghost small')}</div></section>
+ <section class="card live-card"><h3>Maintenance</h3>
+ ${hint('Review panel activity here. Manage backups, certificate renewal and the service journal on the server.')}
+ <div class="actions">${btn('Activity log','events')}${btn('Service journal','guide:service')}</div>
+ <div class="actions">${btn('Backup and restore','guide:backup')}${btn('Certificates','guide:certs')}</div></section>
  </div>`;
 }
 function hostDetails(){
@@ -1132,7 +1176,7 @@ function startSession(session){
  token=session.token;deadline=Date.now()+session.seconds*1000;
  finishOpening();const origin=unlockOrigin();consoleLocked=false;resetPIN();window.scrollTo(0,0);
  expiry=setTimeout(lockConsole,session.seconds*1000);
- 
+
  timer=setInterval(()=>{
   if(Date.now()>=deadline)return lockConsole();
   if(document.hidden||busy||saving||layer.open||unlockSweepActive)return;
@@ -1160,6 +1204,7 @@ function initAuth(){
 }
 const choices=[['Host details','host','server'],['Activity log','events','logs'],['Generated configuration','config','config'],
  ['Server commands','guide','menu'],['Backup and restore','guide:backup','backup'],['Set up HTTPS','guide:panel','lock'],['Import inbound','edit:import','plus'],
+ ['Subscription settings','edit:feeds','settings'],['Session length','edit:session','lock'],
  ['New inbound','edit:new','plus'],['Overview','overview','overview'],['Inbounds','inbounds','inbounds'],['Xray','xray','xray'],['Settings','settings','settings'],['CPU history','cpu','history'],['Refresh','refresh','refresh'],['Appearance','theme','sun'],['Lock console','lock','lock']];
 function commands(q=''){
  return choices.filter(([label])=>label.toLowerCase().includes(q.toLowerCase())).map(([label,key,glyph])=>'<button class="row-btn" data-action="'+key+'">'+icon(glyph)+label+'</button>').join('')||'<p>No matches</p>';

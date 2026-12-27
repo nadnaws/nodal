@@ -87,6 +87,9 @@ def api(path,body=None,status=200,port=54321,source=local,name=host):
             raise AssertionError((path.split('/')[1],r.status,status, json.loads(data).get('message') if r.status>=400 and data else ''))
         if name==client and status==200:
             assert r.getheader('Subscription-Userinfo')
+            if path.startswith('/plans/'):
+                assert r.getheader('Profile-Update-Interval')=='8'
+                assert r.getheader('Profile-Title')=='base64:'+base64.b64encode('Nodal QA'.encode()).decode()
         return json.loads(data) if r.getheader('Content-Type','').startswith('application/json') else data
     finally:
         connection.close()
@@ -174,6 +177,17 @@ with tempfile.TemporaryDirectory() as tmp:
     assert api(path+'/xray',port=9443,name=client)
     assert b'proxies' in api(path+'/clash',port=9443,name=client)
     api('/api/inbounds',status=404,port=9443,name=client)
+    original=api('/api/inbounds')['prefs']
+    manage('prefs',**dict(original,sessionMinutes=10,subPath='plans',subTitle='Nodal QA',subUpdateHours=8,subEncode=False))
+    api(path,status=404,port=9443,name=client)
+    newpath=urlsplit(manage('share',id=rid,client=user,subscription=True)['link']).path
+    assert newpath.startswith('/plans/') and api(newpath,port=9443,name=client).startswith(b'vless://')
+    api('/api/lock',{})
+    session=api('/api/unlock',dict(pin=pin))
+    assert session['seconds']==600
+    token=session['token']
+    manage('prefs',**original)
+    api(newpath,status=404,port=9443,name=client)
     manage('routing',routing=dict(dns=['1.1.1.1'],hosts={'example.org':'192.0.2.1'},
         outbounds=[dict(tag='secondary',protocol='freedom',strategy='UseIPv4'),
                    dict(tag='via',protocol='http',address='8.8.8.8',port=8080),
@@ -192,6 +206,10 @@ with tempfile.TemporaryDirectory() as tmp:
     run(cli,'restart-xray')
     run(cli,'doctor')
     run(cli,'logs','-n','5')
+    time.sleep(6)
+    load=api('/api/status')['host']
+    ram={k:round(v['rss']/1048576,1) for k,v in load['services'].items() if v['rss']}
+    print('Test fixture RSS in MiB',ram,'install size in KiB',run('du','-sk','/opt/nodal').split()[0],flush=True)
     print('Checking recovery, upgrades, retained credentials and TLS deployment hook',flush=True)
     backup=Path(run(cli,'backup'))
     assert backup.is_file() and backup.stat().st_mode&0o777==0o600
@@ -244,6 +262,11 @@ with tempfile.TemporaryDirectory() as tmp:
     run(cli,'panel-off')
     assert not login(8765)['panel']
     assert api(path,port=9443,name=client)
+    old=pin
+    pin='806372' if pin!='806372' else '739462'
+    tty([cli,'reset-pin'],[(b'Nodal PIN:',pin),(b'Confirm PIN:',pin)])
+    api('/api/unlock',dict(pin=old),status=401,port=8765)
+    assert not login(8765)['secure']
     run(cli,'stop')
     os.chdir('/')
 print('System service, CLI, TLS and authenticated panel acceptance passed.',flush=True)

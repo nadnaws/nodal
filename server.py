@@ -1,4 +1,5 @@
 """Private administration and an isolated optional HTTPS subscription listener."""
+import base64
 import os, hashlib, secrets, time, json, re, threading, getpass, sys, stat
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -97,7 +98,7 @@ class Sessions:
         self.failures=deque()
         self.tokens={}
         self.lock=threading.Lock()
-    def login(self,pin):
+    def login(self,pin,seconds=TTL):
         with self.lock:
             now=time.monotonic()
             while self.failures and now-self.failures[0]>=300:
@@ -112,8 +113,8 @@ class Sessions:
             self.tokens={k:v for k,v in self.tokens.items() if v>now}
             if len(self.tokens)>=8:
                 del self.tokens[next(iter(self.tokens))]
-            self.tokens[token]=now+TTL
-            return 200,dict(token=token,seconds=TTL)
+            self.tokens[token]=now+seconds
+            return 200,dict(token=token,seconds=seconds)
     def check(self,token,logout=False):
         with self.lock:
             expiry=self.tokens.get(token,0)
@@ -220,7 +221,8 @@ class Handler(BaseHTTPRequestHandler):
             except (OSError,ValueError,subprocess.SubprocessError):
                 self.server.activity.record('engine-error',False)
                 return self.send(503,dict(message='Check engine health and storage, then refresh.'))
-        result=self.server.auth.login(body.get('pin'))
+        seconds=60*self.server.store.data['prefs'].get('sessionMinutes',15)
+        result=self.server.auth.login(body.get('pin'),seconds)
         if result[0]!=429:
             self.server.activity.record('unlock',result[0]==200)
         return self.send(*result)
@@ -251,20 +253,26 @@ class Subscription(BaseHTTPRequestHandler):
     def log_message(self,*args):
         pass
     def do_GET(self):
-        match=re.fullmatch(r'/s/([a-zA-Z0-9_-]{43})(/xray|/clash)?',self.path)
-        fmt=match[2][1:] if match and match[2] else 'uri'
+        match=re.fullmatch(r'/([a-zA-Z0-9_-]{1,32})/([a-zA-Z0-9_-]{43})(/xray|/clash)?',self.path)
+        fmt=match[3][1:] if match and match[3] else 'uri'
         payload=usage=None
         if match:
-            with self.server.store.lock:
-                payload=self.server.store.subscription(match[1],fmt)
-                if payload:
-                    usage=self.server.store.subscription_info(match[1])
+            store=self.server.store
+            with store.lock:
+                prefs=store.data['prefs']
+                if prefs.get('subPath','s')==match[1]:
+                    payload=store.subscription(match[2],fmt)
+                    if payload:
+                        usage=store.subscription_info(match[2])
         self.send_response(200 if payload else 404)
         self.send_header('Cache-Control','private, no-store')
         self.send_header('X-Content-Type-Options','nosniff')
         self.send_header('Referrer-Policy','no-referrer')
         if usage:
             self.send_header('Subscription-Userinfo',usage)
+            title=base64.b64encode(prefs.get('subTitle','Nodal').encode('utf-8')).decode('ascii')
+            self.send_header('Profile-Title','base64:'+title)
+            self.send_header('Profile-Update-Interval',str(prefs.get('subUpdateHours',12)))
         self.send_header('Content-Type',{'xray':'application/json','clash':'application/yaml; charset=utf-8'}.get(fmt,'text/plain; charset=utf-8'))
         self.send_header('Content-Length',str(len(payload or b'')))
         self.end_headers()

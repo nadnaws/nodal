@@ -55,6 +55,8 @@ For a Certbot-managed client identity use `sudo nodal certbot clients node.examp
 
 `sudo nodal visibility public` exposes the subscription service and inbounds that inherit the default binding on IPv4. Use `sudo nodal visibility local` to return to loopback after clearing explicit non-loopback bindings. Only permit selected traffic ports and transports. Keep the private console and core statistics port 18765 off public interfaces. The installer does not change DNS, SSH or firewall rules.
 
+The supported inbound families are VLESS, VMess, Trojan, Shadowsocks, HTTP, Mixed and Hysteria 2. Choose a compatible transport in the editor. Use Xray JSON when an application cannot represent the selected options in a URI. The console also offers Mihomo YAML on compatible rows. In Settings you can change the feed title, suggested refresh interval, URI encoding and URL path. Changing the path invalidates links at the previous path. Rotate credentials to permanently revoke a token.
+
 ## Daily operations
 
 | Task | Command or panel location |
@@ -77,7 +79,7 @@ Backups contain the PIN verifier, client secrets, state, settings and TLS privat
 - The overview samples Linux counters every five seconds. History and activity are memory-only. The client online indicator means recent observed traffic within 60 seconds. Usage-based limits are enforced on polling boundaries.
 - Inbounds and clients support quotas, UTC reset schedules, expiry, start after first use, bulk creation, copying, cloning, import and export. Templates create fresh credentials. To preserve credentials use a full backup. Share links, QR codes and subscription URLs are bearer credentials.
 - The Xray page edits DNS, static hosts, routing order, outbounds and balancers. The built-in private destination block precedes user rules. Optional Geo matches require the corresponding dataset. The generated preview masks credentials. Applying a changed runtime configuration can disconnect active clients.
-- The panel and private endpoint share PIN rate limits and session expiry. Five failed attempts within five minutes temporarily prevent login. Sessions expire after 15 minutes. Refreshing the page requires a new unlock.
+- The panel and private endpoint share PIN rate limits and session expiry. Five failed attempts within five minutes temporarily prevent login. Sessions expire after 15 minutes by default. Set a 5–60 minute lifetime for new sessions in Settings. Refreshing the page requires a new unlock.
 - Runtime files live in `/opt/nodal`. The service runs as `nodal`. Settings and certificates live under `/etc/nodal`, persistent client state under `/var/lib/nodal` and generated process configuration under `/run/nodal`.
 
 ## Validation and scope
