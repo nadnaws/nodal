@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+umask 077
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bin:/snap/bin
+exec /usr/bin/python3 -EsB /opt/nodal/cli.py "$@"

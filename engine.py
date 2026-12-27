@@ -1,28 +1,42 @@
 """Nodal's native service model and Xray process lifecycle."""
 import base64
 import copy
+import ipaddress
 import json
 import os
 import re
 import secrets
 import socket
-import ssl
 import subprocess
 import tempfile
 import threading
 import time
 import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote, urlencode
-from qrcodegen import QrCode
+from qrcodegen import QrCode, DataTooLongError
+from access import tls_context, port_number
 
-PROTOCOLS = ('vless','vmess','trojan')
-NETWORKS = ('tcp','ws','grpc')
+PROTOCOLS = ('vless','vmess','trojan','shadowsocks','http','mixed','hysteria')
+NETWORKS = ('tcp','ws','grpc','httpupgrade','xhttp','kcp','hysteria')
+PATH_NETWORKS = ('ws','httpupgrade','xhttp')
+CIPHERS = ('aes-256-gcm','aes-128-gcm','chacha20-ietf-poly1305')
+INTERVALS = ('never','hourly','daily','weekly','monthly')
 STRATEGIES = ('AsIs','IPIfNonMatch','IPOnDemand')
 LEVELS = ('warning','error','info','debug','none')
 RESERVED = ['0.0.0.0/8','10.0.0.0/8','100.64.0.0/10','127.0.0.0/8',
             '169.254.0.0/16','172.16.0.0/12','192.168.0.0/16','198.18.0.0/15',
             '224.0.0.0/3','::/128','::1/128','fc00::/7','fe80::/10','ff00::/8']
+DAY = 86_400_000
+MAX_TIME = 253402300799999
+MAX_INBOUNDS = 128
+MAX_CLIENTS = 500
+COMMON = {'id','name','enabled','expiry','limit','resetInterval'}
+CLIENT_FIELDS = COMMON | {'comment','startDays'}
+INBOUND_FIELDS = COMMON | {'port','protocol','network','path','vision','sniff','clients',
+                           'listen','tlsMin','rejectUnknownSni','method','udpIdleTimeout'}
+USAGE = {'up','down','totalUp','totalDown','firstUsed','lastOnline','createdAt','updatedAt','nextReset'}
 
 
 class Invalid(Exception):
@@ -41,10 +55,21 @@ def integer(value, lo=0, hi=2**53-1):
     return value
 
 
+def boolean(value):
+    require(type(value) is bool)
+    return value
+
+
 def label(value):
     require(isinstance(value,str) and 1<=len(value.strip())<=64 and value.isprintable(),
             'Enter a name with 1–64 printable characters.')
     return value.strip()
+
+
+def optional_text(value, maximum):
+    require(isinstance(value,str) and len(value)<=maximum and (not value or value.isprintable()),
+            f'Use at most {maximum} printable characters.')
+    return value
 
 
 def find(rows, key):
@@ -66,51 +91,185 @@ def atomic(path, obj):
         Path(tmp).unlink(missing_ok=True)
 
 
-def reason(record, now):
-    if not record['enabled']:
-        return 'Disabled'
+def now_ms():
+    return int(time.time()*1000)
+
+
+def next_reset(interval, now):
+    """The next UTC calendar boundary, even after a multi-period outage."""
+    require(interval in INTERVALS,'Unknown reset interval.')
+    if interval=='never':
+        return 0
+    dt=datetime.fromtimestamp(now//1000,timezone.utc).replace(minute=0,second=0)
+    if interval=='hourly':
+        result=dt+timedelta(hours=1)
+    else:
+        dt=dt.replace(hour=0)
+        if interval=='daily':
+            result=dt+timedelta(days=1)
+        elif interval=='weekly':
+            result=dt+timedelta(days=7-dt.weekday())
+        else:
+            result=(dt.replace(day=28)+timedelta(days=4)).replace(day=1)
+    return int(result.timestamp())*1000
+
+
+def usage_defaults(record):
+    """Legacy counters are the minimum known lifetime usage. Unknown timestamps stay zero."""
+    record.setdefault('totalUp',record['up'])
+    record.setdefault('totalDown',record['down'])
+    record.setdefault('resetInterval','never')
+    for field in ('createdAt','updatedAt','firstUsed','lastOnline','nextReset'):
+        record.setdefault(field,0)
+
+
+def fresh_record(now):
+    record=dict(id=secrets.token_hex(12),up=0,down=0,createdAt=now,updatedAt=now)
+    usage_defaults(record)
+    return record
+
+
+def depleted(record, now):
     if record['expiry'] and record['expiry']<=now:
         return 'Expired'
     if record['limit'] and record['up']+record['down']>=record['limit']:
         return 'Quota reached'
-    return 'Active'
+    return ''
+
+
+def reason(record, now):
+    if not record['enabled']:
+        return 'Disabled'
+    return depleted(record,now) or 'Active'
+
+
+def preferences(b):
+    require(b.get('strategy') in STRATEGIES and b.get('level') in LEVELS)
+    return dict(strategy=b['strategy'],level=b['level'],
+                pageSize=integer(b.get('pageSize'),5,100),expireDiff=integer(b.get('expireDiff'),0,365),
+                trafficDiff=integer(b.get('trafficDiff'),0,100000))
 
 
 def encode(text):
     return base64.b64encode(text.encode()).decode()
 
 
-def profile(row, client, domain):
+def client_email(user):
+    return user['id']+'@nodal.local'
+
+
+def account(row, user):
+    protocol=row['protocol']
+    email=client_email(user)
+    if protocol in ('http','mixed'):
+        return {'user':email,'pass':user['secret']}
+    result=dict(email=email,level=0)
+    if protocol in ('trojan','shadowsocks'):
+        result['password']=user['secret']
+        if protocol=='shadowsocks':
+            result['method']=row['method']
+    elif protocol=='hysteria':
+        result['auth']=user['secret']
+    else:
+        result['id']=user['secret']
+    if row['vision']:
+        result['flow']='xtls-rprx-vision'
+    return result
+
+
+def alpn(network):
+    if network=='hysteria':
+        return 'h3'
+    if network in ('grpc','xhttp'):
+        return 'h2'
+    return 'http/1.1'
+
+
+def stream_settings(row):
+    net=row['network']
+    tls=dict(minVersion=row.get('tlsMin','1.2'),alpn=[alpn(net)])
+    stream=dict(network=net,security='tls',tlsSettings=tls)
+    if net in PATH_NETWORKS:
+        stream[net+'Settings']=dict(path=row['path'])
+    elif net=='grpc':
+        stream['grpcSettings']=dict(serviceName=row['path'])
+    elif net=='kcp':
+        stream['kcpSettings']={}
+    elif net=='hysteria':
+        stream['hysteriaSettings']=dict(version=2,udpIdleTimeout=row['udpIdleTimeout'])
+    return stream
+
+
+def xray_profile(row, user, domain):
+    """Build a standalone loopback client without any server-side keys or paths."""
+    proto=row['protocol']
+    stream=stream_settings(row)
+    stream['tlsSettings']['serverName']=domain
+    settings=dict(address=domain,port=row['port'])
+    if proto=='hysteria':
+        settings['version']=2
+        stream['hysteriaSettings']['auth']=user['secret']
+    else:
+        fields=account(row,user)
+        fields.pop('email',None)
+        fields.pop('level',None)
+        settings.update(fields)
+        if proto=='vless':
+            settings['encryption']='none'
+    outbound=dict(protocol='socks' if proto=='mixed' else proto,settings=settings,streamSettings=stream)
+    return dict(log=dict(loglevel='warning'),
+                inbounds=[dict(listen='127.0.0.1',port=10808,protocol='mixed',settings=dict(udp=False))],
+                outbounds=[outbound])
+
+
+def profile(row, client, domain, format='uri'):
+    if format=='xray':
+        return json.dumps(xray_profile(row,client,domain),separators=(',',':'),ensure_ascii=False)
+    require(format=='uri','Unknown profile format.')
     name=row['name']+' · '+client['name']
     network=row['network']
     protocol=row['protocol']
     secret=client['secret']
     path=row['path']
+    endpoint=f"{domain}:{row['port']}"
+    suffix='#'+quote(name,safe='')
     if protocol=='vmess':
         data=dict(v='2',ps=name,add=domain,port=str(row['port']),id=secret,aid='0',scy='auto',
-                  net=network,type='gun' if network=='grpc' else 'none',host=domain if network=='ws' else '',
-                  path=path,tls='tls',sni=domain,alpn='h2' if network=='grpc' else 'http/1.1')
+                  net=network,type='gun' if network=='grpc' else 'none',host=domain if network in PATH_NETWORKS else '',
+                  path=path,tls='tls',sni=domain,alpn=alpn(network))
         return 'vmess://'+encode(json.dumps(data,separators=(',',':'),ensure_ascii=False))
+    if protocol in ('http','mixed'):
+        return f"https://{quote(client_email(client),safe='')}:{secret}@{endpoint}{suffix}"
+    if protocol=='hysteria':
+        return f"hysteria2://{secret}@{endpoint}/?sni={domain}&alpn=h3{suffix}"
     args=dict(security='tls',sni=domain,type=network)
+    if protocol=='shadowsocks':
+        protocol='ss'
+        secret=base64.urlsafe_b64encode((row['method']+':'+secret).encode()).decode().rstrip('=')
     if protocol=='vless':
         args['encryption']='none'
     if row['vision']:
         args['flow']='xtls-rprx-vision'
-    if network=='ws':
-        args.update(host=domain,path=path,alpn='http/1.1')
+    if network in PATH_NETWORKS:
+        args.update(host=domain,path=path,alpn=alpn(network))
+        if network=='xhttp':
+            args['mode']='auto'
     if network=='grpc':
         args.update(serviceName=path,mode='gun',alpn='h2')
-    return f"{protocol}://{secret}@{domain}:{row['port']}?{urlencode(args)}#{quote(name,safe='')}"
+    return f"{protocol}://{secret}@{endpoint}?{urlencode(args)}{suffix}"
 
 
 def qr(text):
-    matrix=QrCode.encode_text(text,QrCode.Ecc.MEDIUM)
+    try:
+        matrix=QrCode.encode_text(text,QrCode.Ecc.MEDIUM)
+    except DataTooLongError:
+        matrix=QrCode.encode_text(text,QrCode.Ecc.LOW)
     size=matrix.get_size()
     return [''.join('1' if matrix.get_module(x,y) else '0' for x in range(size)) for y in range(size)]
 
 
 def initial():
-    return dict(schema=1,revision=1,items=[],prefs=dict(level='warning',strategy='AsIs',
+    return dict(schema=1,revision=1,items=[],paused=False,prefs=dict(level='warning',strategy='AsIs',
                 pageSize=25,expireDiff=3,trafficDiff=2))
 
 
@@ -192,33 +351,152 @@ class Core:
 
 
 class Store:
-    def __init__(self,folder,core,domain='',tls=Path('/etc/nodal/tls'),sub_port=0):
+    def __init__(self,folder,core,domain='',tls=Path('/etc/nodal/tls'),sub_port=0,panel_port=0):
         self.path=Path(folder)/'state.json'
         self.lock=threading.RLock()
+        self.warning=''
+        self._settings(core,domain,tls,sub_port,panel_port)
+        if not self.path.exists():
+            atomic(self.path,initial())
+        self.data=json.loads(self.path.read_bytes())
+        self._check_state(self.data)
+
+    def _settings(self,core,domain,tls,sub_port,panel_port):
         self.core=core
         self.tls=Path(tls)
         self.domain=domain.lower()
         self.sub_port=sub_port
-        self.warning=''
+        self.panel_port=port_number(panel_port,optional=True)
+        require(not panel_port or self.panel_port not in (sub_port,core.port),'Conflicting panel port.')
         if domain:
             require(len(domain)<=253 and all(re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?',p)
                                              for p in self.domain.split('.')), 'Invalid NODAL_DOMAIN.')
         if sub_port:
-            require(domain and 1024<=sub_port<=65535 and sub_port not in (8765,core.port),
+            require(domain and 1024<=sub_port<=65535 and sub_port not in (8765,18765,core.port),
                     'Check the subscription port and domain.')
-        if not self.path.exists():
-            atomic(self.path,initial())
-        self.data=json.loads(self.path.read_bytes())
-        require(self.data['schema']==1,'Unsupported state version.')
 
     def context(self):
-        ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        ctx.minimum_version=ssl.TLSVersion.TLSv1_2
-        ctx.load_cert_chain(self.tls/'fullchain.pem',self.tls/'privkey.pem')
-        return ctx
+        return tls_context(self.tls)
+
+    @classmethod
+    def validate_state(cls,state,domain='',tls=Path('/etc/nodal/tls'),sub_port=0,panel_port=0,
+                       api_port=18765,public=False):
+        """Check an untrusted backup in memory, without opening state files or starting an engine."""
+        try:
+            store=cls.__new__(cls)
+            store._settings(Core('unused','.',api_port,public),domain,tls,sub_port,panel_port)
+            candidate=copy.deepcopy(state)
+            store._check_state(candidate)
+            return store.config(candidate)
+        except (ValueError,TypeError,KeyError,IndexError,AttributeError,OverflowError,RecursionError):
+            raise Invalid('Malformed backup. Check the state structure and host settings.') from None
+
+    def _check_state(self,state):
+        require(isinstance(state,dict) and state.keys()<=set(initial())|{'routing'},'Unknown state fields.')
+        require(type(state.get('schema')) is int and state['schema']==1,'Unsupported state version.')
+        integer(state.get('revision'),1)
+        boolean(state.setdefault('paused',False))
+        prefs=state.get('prefs')
+        require(isinstance(prefs,dict) and preferences(prefs)==prefs,'Invalid preferences.')
+        if 'routing' in state:
+            require(isinstance(state['routing'],dict),'Invalid routing settings.')
+        rows=state.get('items')
+        require(isinstance(rows,list) and len(rows)<=MAX_INBOUNDS,'Invalid inbound list.')
+        ids=set()
+        tokens=set()
+        keys=set()
+        names=set()
+        ports=set()
+        for row in rows:
+            require(isinstance(row,dict) and row.keys()<=INBOUND_FIELDS|USAGE,'Invalid inbound fields.')
+            self._check_record(row,ids,names,False)
+            self._connection(row,row)
+            require(row['port'] not in ports,'Duplicate inbound port.')
+            ports.add(row['port'])
+            users=row.get('clients')
+            require(isinstance(users,list) and len(users)<=MAX_CLIENTS,'Invalid client list.')
+            clients=set()
+            for user in users:
+                require(isinstance(user,dict) and user.keys()<=CLIENT_FIELDS|USAGE|{'secret','token'},
+                        'Invalid client fields.')
+                self._check_record(user,ids,clients,True)
+                key,token=user.get('secret'),user.get('token')
+                require(isinstance(token,str) and re.fullmatch(r'[A-Za-z0-9_-]{43}',token) and token not in tokens,
+                        'Invalid or duplicated subscription token.')
+                pattern=(r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
+                         if row['protocol'] in ('vless','vmess') else r'[A-Za-z0-9_-]{32}')
+                require(isinstance(key,str) and re.fullmatch(pattern,key) and key not in keys,
+                        'Invalid or duplicated client credential.')
+                tokens.add(token)
+                keys.add(key)
+
+    @staticmethod
+    def _check_record(record,ids,names,client):
+        identifier=record.get('id')
+        require(isinstance(identifier,str) and re.fullmatch('[0-9a-f]{24}',identifier) and identifier not in ids,
+                'Invalid or duplicated record identifier.')
+        ids.add(identifier)
+        name=label(record.get('name'))
+        require(name==record['name'] and name.casefold() not in names,'Invalid or duplicated name.')
+        names.add(name.casefold())
+        boolean(record.get('enabled'))
+        integer(record.get('limit'))
+        integer(record.get('expiry'),0,MAX_TIME)
+        for field in ('up','down'):
+            integer(record.get(field),0,2**63-1)
+        usage_defaults(record)
+        for field in ('createdAt','updatedAt','firstUsed','lastOnline','nextReset'):
+            integer(record[field],0,MAX_TIME)
+        integer(record['totalUp'],record['up'],2**63-1)
+        integer(record['totalDown'],record['down'],2**63-1)
+        require(record['resetInterval'] in INTERVALS and
+                bool(record['nextReset'])==(record['resetInterval']!='never'),'Invalid traffic reset schedule.')
+        if client:
+            optional_text(record.setdefault('comment',''),256)
+            days=integer(record.setdefault('startDays',0),0,36500)
+            if days:
+                first=record['firstUsed']
+                require(record['expiry']==(first+days*DAY if first else 0),'Invalid first-use expiration.')
+
+    def _connection(self,row,b):
+        port=integer(b.get('port'),1024,65535)
+        require(port not in (8765,18765,self.core.port,self.sub_port,self.panel_port),'Port is reserved by Nodal.')
+        protocol,net=b.get('protocol'),b.get('network')
+        require(protocol in PROTOCOLS and net in NETWORKS,'Select a supported protocol and transport.')
+        require((protocol=='hysteria')==(net=='hysteria'),'Hysteria 2 requires the Hysteria UDP transport.')
+        require(protocol not in ('http','mixed') or net=='tcp','HTTP and Mixed require TCP.')
+        path=b.get('path','')
+        if net in PATH_NETWORKS:
+            require(isinstance(path,str) and re.fullmatch(r'/[a-zA-Z0-9._/-]{0,95}',path),
+                    'Use a transport path beginning with /.')
+        elif net=='grpc':
+            require(isinstance(path,str) and re.fullmatch(r'[a-zA-Z0-9_-]{1,64}',path),'Enter a gRPC service name.')
+        else:
+            path=''
+        vision=boolean(b.get('vision',False))
+        require(not vision or (net=='tcp' and protocol=='vless'),'Vision requires VLESS over TCP.')
+        listen=b.get('listen',row.get('listen',''))
+        require(isinstance(listen,str),'Enter an IPv4 address or leave it blank.')
+        if listen:
+            try:
+                address=ipaddress.IPv4Address(listen)
+            except ValueError:
+                raise Invalid('Enter an IPv4 address or leave it blank.') from None
+            require(not address.is_multicast and (self.core.listen=='0.0.0.0' or address.is_loopback),
+                    'In local mode, choose a loopback address or leave the address blank.')
+        tls_min=b.get('tlsMin',row.get('tlsMin','1.2'))
+        require(tls_min in ('1.2','1.3'),'Choose TLS 1.2 or TLS 1.3.')
+        if protocol=='hysteria':
+            tls_min='1.3'
+        method=b.get('method',row.get('method',CIPHERS[0]))
+        require(method in CIPHERS,'Choose a supported Shadowsocks method.')
+        timeout=integer(b.get('udpIdleTimeout',row.get('udpIdleTimeout',60)),2,600)
+        row.update(port=port,network=net,protocol=protocol,path=path,vision=vision,listen=listen,tlsMin=tls_min,
+                   method=method,udpIdleTimeout=timeout,sniff=boolean(b.get('sniff',False)),
+                   rejectUnknownSni=boolean(b.get('rejectUnknownSni',row.get('rejectUnknownSni',False))))
 
     def config(self,state):
-        now=int(time.time()*1000)
+        now=now_ms()
         prefs=state['prefs']
         result=dict(log=dict(loglevel=prefs['level'],access='none'),
             stats={},api=dict(tag='metrics',listen=self.core.addr,services=['StatsService']),
@@ -233,53 +511,62 @@ class Store:
         for row in state['items']:
             if reason(row,now)!='Active':
                 continue
-            users=[]
-            for user in row['clients']:
-                if reason(user,now)!='Active':
-                    continue
-                account=dict(email=user['id']+'@nodal.local',level=0)
-                account['password' if row['protocol']=='trojan' else 'id']=user['secret']
-                if row['vision']:
-                    account['flow']='xtls-rprx-vision'
-                users.append(account)
+            users=[account(row,user) for user in row['clients'] if reason(user,now)=='Active']
             if not users:
                 continue
             require(self.domain,'Configure TLS on the host before enabling clients.')
-            require(row['port'] not in (self.sub_port,self.core.port,8765),'Port is reserved by Nodal.')
+            require(row['port'] not in (self.sub_port,self.core.port,8765,18765,self.panel_port),'Port is reserved by Nodal.')
+            protocol=row['protocol']
             settings=dict(clients=users)
-            if row['protocol']=='vless':
+            if protocol=='vless':
                 settings['decryption']='none'
-            net=row['network']
-            stream=dict(network=net,security='tls',tlsSettings=dict(minVersion='1.2',
-                alpn=['h2'] if net=='grpc' else ['http/1.1'],
-                certificates=[dict(certificateFile=str(self.tls/'fullchain.pem'),keyFile=str(self.tls/'privkey.pem'))]))
-            if net=='ws':
-                stream['wsSettings']=dict(path=row['path'])
-            if net=='grpc':
-                stream['grpcSettings']=dict(serviceName=row['path'])
-            result['inbounds'].append(dict(tag=row['id'],protocol=row['protocol'],listen=self.core.listen,
+            elif protocol=='shadowsocks':
+                settings['network']='tcp'
+            elif protocol=='http':
+                settings=dict(accounts=users,allowTransparent=False)
+            elif protocol=='mixed':
+                settings=dict(accounts=users,auth='password',udp=False)
+            elif protocol=='hysteria':
+                settings['version']=2
+            stream=stream_settings(row)
+            stream['tlsSettings'].update(rejectUnknownSni=row.get('rejectUnknownSni',False),
+                certificates=[dict(certificateFile=str(self.tls/'fullchain.pem'),keyFile=str(self.tls/'privkey.pem'))])
+            result['inbounds'].append(dict(tag=row['id'],protocol=protocol,listen=row.get('listen') or self.core.listen,
                 port=row['port'],settings=settings,streamSettings=stream,
                 sniffing=dict(enabled=row['sniff'],destOverride=['http','tls'],routeOnly=True)))
+        from routing import configure
+        configure(result,state)
         return result
 
     def collect(self):
-        if not self.core.running():
-            return
+        now=now_ms()
         targets={}
         for row in self.data['items']:
             targets[('inbound',row['id'])]=row
             for user in row['clients']:
-                targets[('user',user['id']+'@nodal.local')]=user
+                targets[('user',client_email(user))]=user
         dirty=False
-        for metric in self.core.stats():
-            parts=metric['name'].split('>>>')
-            if len(parts)!=4 or parts[2]!='traffic' or parts[3] not in ('uplink','downlink'):
-                continue
-            dest=targets.get(tuple(parts[:2]))
-            amount=int(metric.get('value',0))
-            if dest and amount>0:
-                dest['up' if parts[3]=='uplink' else 'down']+=amount
+        for record in targets.values():
+            if record['nextReset'] and record['nextReset']<=now:
+                record.update(up=0,down=0,nextReset=next_reset(record['resetInterval'],now))
                 dirty=True
+        if self.core.running():
+            for metric in self.core.stats():
+                parts=metric['name'].split('>>>')
+                if len(parts)!=4 or parts[2]!='traffic' or parts[3] not in ('uplink','downlink'):
+                    continue
+                dest=targets.get(tuple(parts[:2]))
+                amount=int(metric.get('value',0))
+                if dest and amount>0:
+                    up=parts[3]=='uplink'
+                    dest['up' if up else 'down']+=amount
+                    dest['totalUp' if up else 'totalDown']+=amount
+                    dest['lastOnline']=now
+                    if not dest['firstUsed']:
+                        dest['firstUsed']=now
+                        if dest.get('startDays'):
+                            dest['expiry']=now+dest['startDays']*DAY
+                    dirty=True
         if dirty:
             atomic(self.path,self.data)
 
@@ -287,7 +574,8 @@ class Store:
         with self.lock:
             try:
                 self.collect()
-                self.core.apply(self.config(self.data))
+                if not self.data['paused']:
+                    self.core.apply(self.config(self.data))
                 self.warning=''
             except (ValueError,OSError,Invalid,subprocess.SubprocessError):
                 self.core.stop()
@@ -295,123 +583,270 @@ class Store:
 
     def view(self):
         with self.lock:
-            now=int(time.time()*1000)
+            now=now_ms()
             result=copy.deepcopy(self.data)
+            running=self.core.running()
             for row in result['items']:
                 row['status']=reason(row,now)
                 for user in row['clients']:
                     del user['secret'],user['token']
                     user['status']=reason(user,now) if row['status']=='Active' else 'Inbound unavailable'
+                    user['online']=bool(running and user['status']=='Active' and user['lastOnline'] and
+                                        0<=now-user['lastOnline']<60000)
                 if row['status']=='Active' and not any(c['status']=='Active' for c in row['clients']):
                     row['status']='Waiting'
+                row['online']=any(c['online'] for c in row['clients'])
             result.update(state='ready',timestamp=now//1000,domain=self.domain,subscriptions=bool(self.sub_port),
-                          running=self.core.running(),warning=self.warning,listen=self.core.listen)
+                          subscriptionPort=self.sub_port,running=running,warning=self.warning,listen=self.core.listen)
             return result
 
-    def subscription(self,token):
-        with self.lock:
-            now=int(time.time()*1000)
-            if self.sub_port and self.core.running():
-                for row in self.data['items']:
-                    if reason(row,now)!='Active':
-                        continue
-                    for user in row['clients']:
-                        if secrets.compare_digest(user['token'],token) and reason(user,now)=='Active':
-                            return encode(profile(row,user,self.domain)).encode()
+    def _subscriber(self,token):
+        now=now_ms()
+        if self.sub_port and self.core.running() and isinstance(token,str) and token.isascii():
+            for row in self.data['items']:
+                if reason(row,now)!='Active':
+                    continue
+                for user in row['clients']:
+                    if secrets.compare_digest(user['token'],token) and reason(user,now)=='Active':
+                        return row,user
         return None
+
+    def subscription(self,token,format='uri'):
+        with self.lock:
+            match=self._subscriber(token)
+            if match and format in ('uri','xray'):
+                link=profile(*match,self.domain,format)
+                return (encode(link) if format=='uri' else link).encode()
+        return None
+
+    def subscription_info(self,token):
+        with self.lock:
+            match=self._subscriber(token)
+            if match:
+                _,user=match
+                return (f"upload={user['up']}; download={user['down']}; total={user['limit']}; "
+                        f"expire={user['expiry']//1000}")
+        return None
+
+    def _link(self,row,user,b):
+        fmt=b.get('format','uri')
+        require(fmt in ('uri','xray'),'Unknown profile format.')
+        if boolean(b.get('subscription',False)):
+            require(self.sub_port,'Enable HTTPS subscriptions on the host first.')
+            suffix='/xray' if fmt=='xray' else ''
+            return f"https://{self.domain}:{self.sub_port}/s/{user['token']}{suffix}"
+        return profile(row,user,self.domain,fmt)
 
     def share(self,b):
         row=find(self.data['items'],b.get('id'))
         user=find(row['clients'],b.get('client'))
-        now=int(time.time()*1000)
+        now=now_ms()
         require(self.core.running() and reason(row,now)==reason(user,now)=='Active',
                 'Enable the inbound and client and check their quotas before sharing.')
-        link=profile(row,user,self.domain)
-        if b.get('subscription') is True:
-            require(self.sub_port,'Enable HTTPS subscriptions on the host first.')
-            link=f"https://{self.domain}:{self.sub_port}/s/{user['token']}"
+        link=self._link(row,user,b)
         return dict(link=link,qr=qr(link))
+
+    @staticmethod
+    def _scope(rows,b):
+        # Only an omitted id selects all. An empty or stale id must never expand the scope.
+        return [find(rows,b['id'])] if 'id' in b else rows
+
+    @staticmethod
+    def _client_template(user):
+        result={k:v for k,v in user.items() if k in CLIENT_FIELDS}
+        if result.get('startDays'):
+            result['expiry']=0
+        return result
+
+    def _template(self,row,with_clients=True):
+        result={k:v for k,v in row.items() if k in INBOUND_FIELDS and k!='clients'}
+        result['clients']=[self._client_template(user) for user in row['clients']] if with_clients else []
+        return result
+
+    def _activate(self,state,force=False):
+        config=self.config(state)
+        if state['paused']:
+            self.core.stop()
+        else:
+            self.core.apply(config,force=force)
 
     def change(self,b):
         with self.lock:
             action=b.get('action')
-            if b.get('revision')!=self.data['revision']:
+            if type(b.get('revision')) is not int or b['revision']!=self.data['revision']:
                 raise Invalid('Configuration changed. Refresh and review your changes.',409)
             if action=='share':
                 return self.share(b)
             require(b.get('confirmed') is True,'Confirm the change first.')
+            if action=='export-inbound':
+                return dict(inbound=self._template(find(self.data['items'],b.get('id'))))
+            if action=='export-links':
+                require(self.core.running(),'Resume the engine before exporting links.')
+                now=now_ms()
+                selected=self._scope(self.data['items'],b)
+                links=[self._link(row,user,b) for row in selected if reason(row,now)=='Active'
+                       for user in row['clients'] if reason(user,now)=='Active']
+                require(links,'No active clients in the selection.')
+                return dict(links=links)
             self.collect()
             candidate=copy.deepcopy(self.data)
             if action=='prefs':
-                require(b.get('strategy') in STRATEGIES and b.get('level') in LEVELS)
-                candidate['prefs']=dict(strategy=b['strategy'],level=b['level'],
-                    pageSize=integer(b.get('pageSize'),5,100),expireDiff=integer(b.get('expireDiff'),0,365),
-                    trafficDiff=integer(b.get('trafficDiff'),0,100000))
-            elif action!='restart':
+                candidate['prefs']=preferences(b)
+            elif action=='routing':
+                require(isinstance(b.get('routing'),dict),'Invalid routing settings.')
+                candidate['routing']=b.get('routing')
+            elif action in ('pause','resume'):
+                candidate['paused']=action=='pause'
+            elif action=='restart':
+                require(not candidate['paused'],'Resume the engine before restarting.')
+            else:
                 self.edit(candidate['items'],b,action)
             candidate['revision']+=1
-            config=self.config(candidate)
-            self.core.apply(config,force=action=='restart')
+            self._activate(candidate,force=action=='restart')
             try:
                 atomic(self.path,candidate)
             except OSError:
-                self.core.apply(self.config(self.data))
+                self._activate(self.data)
                 raise
             self.data=candidate
             self.warning=''
             return dict(revision=candidate['revision'])
 
-    def edit(self,rows,b,action):
-        fresh=dict(id=secrets.token_hex(12),up=0,down=0)
-        if action=='new-inbound':
-            require(len(rows)<128,'Maximum of 128 inbounds.')
-            row=dict(fresh,clients=[])
-            rows.append(row)
-        else:
-            row=find(rows,b.get('id'))
-        if action in ('new-inbound','inbound'):
-            port=integer(b.get('port'),1024,65535)
-            require(port not in (8765,self.core.port,self.sub_port) and
-                    all(r is row or port!=r['port'] for r in rows),'Port is reserved or already assigned.')
-            protocol,net=b.get('protocol'),b.get('network')
-            require(protocol in PROTOCOLS and net in NETWORKS)
-            require(not row['clients'] or protocol==row['protocol'],'Remove clients before changing protocol.')
-            path=b.get('path','')
-            if net=='ws':
-                require(isinstance(path,str) and re.fullmatch(r'/[a-zA-Z0-9._/-]{0,95}',path),'Use a WebSocket path beginning with /.')
-            elif net=='grpc':
-                require(isinstance(path,str) and re.fullmatch(r'[a-zA-Z0-9_-]{1,64}',path),'Enter a gRPC service name.')
+    @staticmethod
+    def _details(target,b,now,client):
+        name=label(b.get('name'))
+        enabled=boolean(b.get('enabled'))
+        limit=integer(b.get('limit'))
+        expiry=integer(b.get('expiry'),0,MAX_TIME)
+        if client:
+            comment=optional_text(b.get('comment',target.get('comment','')),256)
+            days=integer(b.get('startDays',target.get('startDays',0)),0,36500)
+            if days:
+                first=target['firstUsed']
+                derived=first+days*DAY if first else 0
+                require(expiry in (0,derived),'Choose a fixed expiration or a duration from first use.')
+                expiry=derived
+            target.update(comment=comment,startDays=days)
+        interval=b.get('resetInterval',target['resetInterval'])
+        if interval!=target['resetInterval']:
+            target.update(resetInterval=interval,nextReset=next_reset(interval,now))
+        target.update(name=name,enabled=enabled,limit=limit,expiry=expiry,updatedAt=now)
+        if boolean(b.get('reset',False)):
+            target.update(up=0,down=0)
+
+    def _add_clients(self,row,entries,now):
+        users=row['clients']
+        require(len(users)+len(entries)<=MAX_CLIENTS,'Maximum of 500 clients per inbound.')
+        names={user['name'].casefold() for user in users}
+        for entry in entries:
+            user=fresh_record(now)
+            self._details(user,entry,now,True)
+            name=user['name'].casefold()
+            require(name not in names,'Client name already exists. No clients were added.')
+            names.add(name)
+            user.update(token=secrets.token_urlsafe(32),secret=self.new_secret(row))
+            users.append(user)
+
+    def _set_inbound(self,rows,row,b,now):
+        require(not row['clients'] or b.get('protocol')==row['protocol'],'Remove clients before changing protocol.')
+        self._connection(row,b)
+        self._details(row,b,now,False)
+        for other in rows:
+            if other is not row:
+                require(row['port']!=other['port'],'Port is already assigned.')
+                require(row['name'].casefold()!=other['name'].casefold(),'Inbound name already exists.')
+
+    def _new_inbound(self,rows,entry,clients,now):
+        require(len(rows)<MAX_INBOUNDS,'Maximum of 128 inbounds.')
+        row=dict(fresh_record(now),clients=[])
+        self._set_inbound(rows,row,entry,now)
+        self._add_clients(row,clients,now)
+        rows.append(row)
+
+    @staticmethod
+    def _bulk(b):
+        count=integer(b.get('count'),1,MAX_CLIENTS)
+        start=integer(b.get('start',1),0,999999)
+        prefix=optional_text(b.get('prefix',''),32)
+        postfix=optional_text(b.get('postfix',''),32)
+        naming=b.get('naming','random')
+        require(naming in ('random','prefix-random','prefix-random-number','prefix-random-number-postfix','number'),
+                'Choose a naming method.')
+        entries=[]
+        for index in range(start,start+count):
+            name='' if naming=='random' else prefix
+            if naming!='number':
+                name+=secrets.token_hex(4)
+            if naming not in ('random','prefix-random'):
+                name+=str(index)
+            if naming in ('number','prefix-random-number-postfix'):
+                name+=postfix
+            entries.append(dict(b,name=name))
+        return entries
+
+    def _maintenance(self,rows,b,action,now):
+        selected=self._scope(rows,b)
+        if 'client' in b:
+            require(action=='reset-clients' and 'id' in b,'Select one inbound and client.')
+        for row in selected:
+            if action=='delete-depleted':
+                row['clients']=[c for c in row['clients'] if not depleted(c,now)]
             else:
-                path=''
-            vision=b.get('vision') is True
-            require(not vision or (net=='tcp' and protocol=='vless'),'Vision requires VLESS over TCP.')
-            row.update(port=port,network=net,protocol=protocol,path=path,vision=vision,sniff=b.get('sniff') is True)
-            target=row
-        elif action=='delete-inbound':
+                targets=[row] if action=='reset-inbounds' else row['clients']
+                if 'client' in b:
+                    targets=[find(targets,b['client'])]
+                for target in targets:
+                    target.update(up=0,down=0,updatedAt=now)
+
+    def edit(self,rows,b,action):
+        now=now_ms()
+        if action in ('reset-inbounds','reset-clients','delete-depleted'):
+            return self._maintenance(rows,b,action,now)
+        if action=='new-inbound':
+            return self._new_inbound(rows,b,[],now)
+        if action=='import-inbound':
+            entry=b.get('inbound')
+            require(isinstance(entry,dict) and entry.keys()<=INBOUND_FIELDS,'Use an exported inbound template.')
+            clients=entry.get('clients',[])
+            require(isinstance(clients,list) and len(clients)<=MAX_CLIENTS and
+                    all(isinstance(c,dict) and c.keys()<=CLIENT_FIELDS for c in clients),
+                    'Import client settings without credentials, usage or runtime fields.')
+            return self._new_inbound(rows,entry,clients,now)
+        row=find(rows,b.get('id'))
+        if action=='clone-inbound':
+            entry=self._template(row,boolean(b.get('withClients',False)))
+            entry.update(name=b.get('name'),port=b.get('port'))
+            return self._new_inbound(rows,entry,entry['clients'],now)
+        if action=='inbound':
+            return self._set_inbound(rows,row,b,now)
+        if action=='delete-inbound':
             require(not row['clients'],'Remove clients before deleting an inbound.')
             rows.remove(row)
             return
-        elif action=='new-client':
-            require(len(row['clients'])<500,'Maximum of 500 clients per inbound.')
-            target=dict(fresh,token=secrets.token_urlsafe(32),secret=self.new_secret(row))
-            row['clients'].append(target)
+        if action=='bulk-clients':
+            return self._add_clients(row,self._bulk(b),now)
+        if action=='copy-clients':
+            source=find(rows,b.get('source'))
+            require(source is not row,'Choose a different source inbound.')
+            ids=b.get('clients')
+            require(isinstance(ids,list) and 1<=len(ids)<=MAX_CLIENTS and
+                    all(isinstance(i,str) for i in ids) and len(set(ids))==len(ids),
+                    'Choose one or more distinct clients to copy.')
+            entries=[self._client_template(find(source['clients'],i)) for i in ids]
+            return self._add_clients(row,entries,now)
+        if action=='new-client':
+            return self._add_clients(row,[b],now)
+        user=find(row['clients'],b.get('client'))
+        if action=='delete-client':
+            row['clients'].remove(user)
+        elif action=='rotate':
+            user.update(token=secrets.token_urlsafe(32),secret=self.new_secret(row),updatedAt=now)
         else:
-            target=find(row['clients'],b.get('client'))
-            if action=='delete-client':
-                row['clients'].remove(target)
-                return
-            if action=='rotate':
-                target.update(token=secrets.token_urlsafe(32),secret=self.new_secret(row))
-                return
-            require(action=='client')
-        name=label(b.get('name'))
-        group=rows if target is row else row['clients']
-        require(all(t is target or t['name'].casefold()!=name.casefold() for t in group),'Name already exists.')
-        require(type(b.get('enabled')) is bool)
-        target.update(name=name,enabled=b['enabled'],limit=integer(b.get('limit')),expiry=integer(b.get('expiry'),0,253402300799999))
-        if b.get('reset') is True:
-            target.update(up=0,down=0)
+            require(action=='client','Unknown client operation.')
+            self._details(user,b,now,True)
+            require(all(c is user or c['name'].casefold()!=user['name'].casefold() for c in row['clients']),
+                    'Client name already exists.')
 
     @staticmethod
     def new_secret(row):
-        return secrets.token_urlsafe(24) if row['protocol']=='trojan' else str(uuid.uuid4())
+        return str(uuid.uuid4()) if row['protocol'] in ('vless','vmess') else secrets.token_urlsafe(24)

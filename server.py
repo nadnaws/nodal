@@ -3,9 +3,33 @@ import os, hashlib, secrets, time, json, re, threading, getpass, sys, stat
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-import ssl, signal, subprocess
+import ssl, signal, subprocess, ipaddress
+from access import allowed_networks, domain_name, tls_context, VERSION
 from engine import Store, Core, Invalid
 from metrics import Monitor
+from routing import redacted
+
+class Activity:
+    """Shared by both administration listeners. Never store payloads or credentials."""
+    def __init__(self):
+        self.rows=deque(maxlen=500)
+        self.lock=threading.Lock()
+    def record(self,action,ok=True):
+        with self.lock:
+            self.rows.appendleft(dict(time=int(time.time()),action=action,ok=ok))
+    def recent(self,count=500):
+        with self.lock:
+            return list(self.rows)[:count]
+
+
+def expiry(folder):
+    try:
+        output=subprocess.check_output(['/usr/bin/openssl','x509','-noout','-enddate',
+            '-in',str(Path(folder)/'fullchain.pem')],timeout=3,stderr=subprocess.DEVNULL)
+        return int(ssl.cert_time_to_seconds(output.decode().strip().split('=',1)[1]))
+    except (OSError,ValueError,IndexError,subprocess.SubprocessError):
+        return 0
+
 
 ROOT=Path(__file__).resolve().parent
 TTL=900
@@ -121,7 +145,16 @@ class Handler(BaseHTTPRequestHandler):
     def allowed(self):
         host=self.headers.get('Host','')
         port=self.server.server_port
-        return host in ('127.0.0.1:'+str(port),'localhost:'+str(port)) and self.headers.get('Origin','http://'+host)=='http://'+host and self.headers.get('Sec-Fetch-Site','none') in ('none','same-origin')
+        if len(self.headers.get_all('Host',[]))!=1 or len(self.headers.get_all('Origin',[]))>1:
+            return False
+        if isinstance(self.connection,ssl.SSLSocket):
+            expected='https://'+self.server.authority
+            valid=host.lower()==self.server.authority
+        else:
+            expected='http://'+host
+            valid=host in ('127.0.0.1:'+str(port),'localhost:'+str(port))
+        return (valid and self.headers.get('Origin',expected)==expected
+                and self.headers.get('Sec-Fetch-Site','none') in ('none','same-origin'))
     def token(self):
         value=self.headers.get('Authorization','')
         return value[7:] if value.startswith('Bearer ') else ''
@@ -134,7 +167,17 @@ class Handler(BaseHTTPRequestHandler):
         if not self.server.auth.check(self.token()):
             return self.send(401)
         if self.path=='/api/status':
-            return self.send(200,dict(host=self.server.monitor.snapshot()))
+            return self.send(200,dict(host=self.server.monitor.snapshot(),version=VERSION,
+                events=self.server.activity.recent(20),xrayVersion=self.server.xray_version,
+                certificates=self.server.certificates,
+                panel=self.server.panel_url,secure=isinstance(self.connection,ssl.SSLSocket)))
+        if self.path=='/api/events':
+            return self.send(200,dict(events=self.server.activity.recent()))
+        if self.path=='/api/config':
+            store=self.server.store
+            with store.lock:
+                config=redacted(store.config(store.data))
+            return self.send(200,config)
         if self.path=='/api/inbounds':
             return self.send(200,self.server.store.view())
         return self.send(404)
@@ -142,7 +185,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self.allowed() or self.headers.get_content_type()!='application/json':
             return self.send(403)
         if self.path=='/api/lock':
-            self.server.auth.check(self.token(),logout=True)
+            if self.server.auth.check(self.token(),logout=True):
+                self.server.activity.record('lock')
             return self.send(200)
         manage=self.path=='/api/manage'
         if manage and not self.server.auth.check(self.token()):
@@ -151,7 +195,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(404)
         try:
             size=int(self.headers.get('Content-Length','0'))
-            if not 0<size<=(4096 if manage else 128):
+            if not 0<size<=(2*1024*1024 if manage else 128):
                 return self.send(400)
             body=json.loads(self.rfile.read(size))
             if not isinstance(body,dict):
@@ -159,17 +203,26 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError,OSError,RecursionError):
             return self.send(400)
         if manage:
+            action=body.get('action')
+            if not isinstance(action,str) or not re.fullmatch('[a-z-]{1,40}',action):
+                return self.send(400)
             try:
                 with self.server.store.lock:
                     if not self.server.auth.check(self.token()):
                         return self.send(401)
                     data=self.server.store.change(body)
+                self.server.activity.record(action)
                 return self.send(200,data)
             except Invalid as exc:
+                self.server.activity.record('rejected-change',False)
                 return self.send(exc.code,dict(message=str(exc)))
             except (OSError,ValueError,subprocess.SubprocessError):
+                self.server.activity.record('engine-error',False)
                 return self.send(503,dict(message='Check engine health and storage, then refresh.'))
-        return self.send(*self.server.auth.login(body.get('pin')))
+        result=self.server.auth.login(body.get('pin'))
+        if result[0]!=429:
+            self.server.activity.record('unlock',result[0]==200)
+        return self.send(*result)
 
 def make_server(key,store,port=8765):
     assets={}
@@ -177,6 +230,17 @@ def make_server(key,store,port=8765):
         assets[path]=((ROOT/'web'/name).read_bytes(),mime+'; charset=utf-8')
     auth=Sessions(key)
     srv=ThreadingHTTPServer(('127.0.0.1',port),Handler)
+    srv.panel_url=''
+    srv.activity=Activity()
+    srv.activity.record('startup')
+    srv.certificates=dict(panel=0,clients=expiry(store.tls) if store.domain else 0)
+    srv.xray_version=''
+    if Path(store.core.binary).is_file():
+        try:
+            srv.xray_version=subprocess.check_output([store.core.binary,'version'],timeout=3,
+                stderr=subprocess.DEVNULL,text=True).splitlines()[0].split()[1]
+        except (IndexError,OSError,subprocess.SubprocessError):
+            pass
     srv.auth,srv.assets,srv.monitor,srv.store=auth,assets,Monitor(),store
     return srv
 
@@ -186,25 +250,32 @@ class Subscription(BaseHTTPRequestHandler):
     def log_message(self,*args):
         pass
     def do_GET(self):
-        match=re.fullmatch(r'/s/([a-zA-Z0-9_-]{43})',self.path)
-        payload=self.server.store.subscription(match[1]) if match else None
+        match=re.fullmatch(r'/s/([a-zA-Z0-9_-]{43})(/xray)?',self.path)
+        as_json=match and match[2]
+        payload=usage=None
+        if match:
+            with self.server.store.lock:
+                payload=self.server.store.subscription(match[1],'xray' if as_json else 'uri')
+                if payload:
+                    usage=self.server.store.subscription_info(match[1])
         self.send_response(200 if payload else 404)
         self.send_header('Cache-Control','private, no-store')
         self.send_header('X-Content-Type-Options','nosniff')
         self.send_header('Referrer-Policy','no-referrer')
-        self.send_header('Content-Type','text/plain; charset=utf-8')
+        if usage:
+            self.send_header('Subscription-Userinfo',usage)
+        self.send_header('Content-Type','application/json' if as_json else 'text/plain; charset=utf-8')
         self.send_header('Content-Length',str(len(payload or b'')))
         self.end_headers()
         if payload:
             self.wfile.write(payload)
 
 
-class FeedServer(ThreadingHTTPServer):
-    def __init__(self,store):
-        self.store=store
-        self.context=store.context()
+class TLSServer(ThreadingHTTPServer):
+    def __init__(self,address,handler,context):
+        self.context=context
         self.slots=threading.BoundedSemaphore(12)
-        super().__init__((store.core.listen,store.sub_port),Subscription)
+        super().__init__(address,handler)
     def process_request(self,request,address):
         if not self.slots.acquire(False):
             self.shutdown_request(request)
@@ -222,6 +293,36 @@ class FeedServer(ThreadingHTTPServer):
             request.close()
 
 
+class FeedServer(TLSServer):
+    def __init__(self,store):
+        self.store=store
+        super().__init__((store.core.listen,store.sub_port),Subscription,store.context())
+
+
+class PanelServer(TLSServer):
+    def __init__(self,local,domain,networks,folder,bind='0.0.0.0'):
+        self.store=local.store
+        self.auth=local.auth
+        self.assets=local.assets
+        self.monitor=local.monitor
+        self.activity=local.activity
+        self.xray_version=local.xray_version
+        self.certificates=local.certificates
+        self.certificates['panel']=expiry(folder)
+        self.networks=allowed_networks(networks)
+        port=self.store.panel_port
+        self.authority=domain_name(domain)+':'+str(port)
+        if not port:
+            raise ValueError('Choose an HTTPS port first.')
+        super().__init__((bind,port),Handler,tls_context(folder))
+        self.panel_url=local.panel_url='https://'+self.authority
+
+    def verify_request(self,request,address):
+        # Authorize the TCP peer before accepting TLS. Ignore forwarding headers.
+        peer=ipaddress.IPv4Address(address[0])
+        return any(peer in network for network in self.networks)
+
+
 if __name__=='__main__':
     if sys.argv[1:]==['set-pin']:
         set_pin(PIN_PATH)
@@ -231,7 +332,8 @@ if __name__=='__main__':
     verifier=load_verifier(PIN_PATH)
     core=Core(ROOT/'xray',Path('/run/nodal'),public=os.getenv('NODAL_PUBLIC')=='1')
     core.journal=True
-    store=Store('/var/lib/nodal',core,os.getenv('NODAL_DOMAIN',''),sub_port=int(os.getenv('NODAL_SUB_PORT','0')))
+    store=Store('/var/lib/nodal',core,os.getenv('NODAL_DOMAIN',''),sub_port=int(os.getenv('NODAL_SUB_PORT','0')),
+                panel_port=int(os.getenv('NODAL_PANEL_PORT','0')))
     server=make_server(verifier,store)
     stop=threading.Event()
     def sample():
@@ -241,9 +343,25 @@ if __name__=='__main__':
             server.monitor.last_scan=-60
             server.monitor.managed=pid
         server.monitor.sample()
+    wake=threading.Event()
     def collect():
-        while not stop.wait(5):
+        while not stop.is_set():
+            signalled=wake.wait(5)
+            wake.clear()
+            if stop.is_set():
+                break
+            previous=store.warning
+            if signalled:
+                try:
+                    with store.lock:
+                        action='resume' if store.data.get('paused') else 'restart'
+                        store.change(dict(action=action,confirmed=True,revision=store.data['revision']))
+                    server.activity.record('cli-restart')
+                except (Invalid,OSError,ValueError,subprocess.SubprocessError):
+                    server.activity.record('cli-restart',False)
             store.tick()
+            if store.warning!=previous:
+                server.activity.record('engine-health',not bool(store.warning))
             sample()
     def shutdown(*_):
         stop.set()
@@ -252,15 +370,24 @@ if __name__=='__main__':
     sample()
     if store.warning:
         print(store.warning,file=sys.stderr)
-    feed=FeedServer(store) if store.sub_port else None
-    if feed:
-        threading.Thread(target=feed.serve_forever,daemon=True).start()
+    listeners=[]
+    if store.sub_port:
+        listeners.append(FeedServer(store))
+    if store.panel_port:
+        listeners.append(PanelServer(server,os.getenv('NODAL_PANEL_DOMAIN',''),
+                                     os.getenv('NODAL_PANEL_ALLOW',''),Path('/etc/nodal/panel-tls')))
+    for listener in listeners:
+        threading.Thread(target=listener.serve_forever,daemon=True).start()
     signal.signal(signal.SIGTERM,shutdown)
+    signal.signal(signal.SIGUSR1,lambda *_:wake.set())
     threading.Thread(target=collect,daemon=True).start()
     try:
         server.serve_forever()
     finally:
         stop.set()
+        for listener in listeners:
+            listener.shutdown()
+            listener.server_close()
         with store.lock:
             try:
                 store.collect()

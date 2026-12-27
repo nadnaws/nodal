@@ -1,0 +1,59 @@
+name: Nodal Ubuntu acceptance
+on:
+  push:
+    branches: [ci/nodal-040-ubuntu]
+permissions:
+  contents: read
+concurrency:
+  group: nodal-ubuntu-040
+  cancel-in-progress: true
+jobs:
+  validate:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check source and unit tests
+        run: |
+          set -euo pipefail
+          for script in *.sh; do bash -n "$script"; done
+          for script in web/*.js; do node --check "$script"; done
+          /usr/bin/python3 -B -m unittest discover -s tests -v
+      - name: Verify installer and actual systemd service
+        run: |
+          /usr/bin/python3 -B tools/build_installer.py /tmp/nodal-install.sh
+          bash /tmp/nodal-install.sh --verify-only
+          sudo env GITHUB_ACTIONS="$GITHUB_ACTIONS" NODAL_TEST_RUNNER="${{ runner.environment }}" /usr/bin/python3 -Bu tests/ubuntu.py
+      - name: Verify authenticated Xray traffic and HTTPS feeds
+        if: success() || failure()
+        run: /usr/bin/python3 -Bu tests/real_core.py ./dist/xray-amd64
+      - name: Verify browser and session behavior
+        if: success() || failure()
+        run: NODAL_CHROME=1 /usr/bin/python3 -B tests/integration.py
+      - name: Package the tested private build
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/build
+          cp /tmp/nodal-install.sh /tmp/build/nodal-install-0.4.0.sh
+          git archive --format=zip --prefix=Nodal-Standalone-0.4.0/ -o /tmp/build/Nodal-Standalone-0.4.0.zip HEAD
+          (cd /tmp/build && sha256sum *.sh *.zip | tee SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'ubuntu-24.04'
+        with:
+          name: nodal-040
+          retention-days: 2
+          compression-level: 0
+          path: /tmp/build/
+          if-no-files-found: error
+      - name: Diagnose errors
+        if: failure()
+        run: |
+          sudo systemctl show nodal -p ActiveState -p Result -p ExecMainStatus || true
+          sudo journalctl -u nodal.service -n 40 --no-pager -o cat || true

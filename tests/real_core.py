@@ -6,9 +6,16 @@ from engine import Store, Core, Invalid, PROTOCOLS, NETWORKS
 from server import FeedServer
 
 def free():
-    with socket.socket() as s:
-        s.bind(('127.0.0.1',0))
-        return s.getsockname()[1]
+    # mKCP and Hysteria bind UDP. Check both transports before reusing a test port.
+    for _ in range(16):
+        with socket.socket() as tcp, socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as udp:
+            tcp.bind(('127.0.0.1',0))
+            try:
+                udp.bind(tcp.getsockname())
+            except OSError:
+                continue
+            return tcp.getsockname()[1]
+    raise AssertionError('No test port available')
 
 def round_trip(store,folder,proto,net):
     # Replace the outbound only in this ephemeral test process. No remote destinations.
@@ -22,18 +29,16 @@ def round_trip(store,folder,proto,net):
     fixture=folder/'client'
     fixture.mkdir(exist_ok=True)
     client=Core(server.binary,fixture,free())
-    inbound=server_cfg['inbounds'][0]
-    stream=copy.deepcopy(inbound['streamSettings'])
+    # Exercise the exact outbound in the JSON subscription. Only the address and
+    # test certificate pin differ from a normal installation.
+    token=state['clients'][0]['token']
+    config=json.loads(store.subscription(token,'xray'))
+    outbound=config['outbounds'][0]
+    outbound['settings']['address']='127.0.0.1'
+    tls=outbound['streamSettings']['tlsSettings']
+    assert tls['serverName']=='localhost' and 'certificates' not in tls
     der=ssl.PEM_cert_to_DER_cert((folder/'fullchain.pem').read_text())
-    tls=stream['tlsSettings']
-    del tls['certificates']
-    tls.update(pinnedPeerCertSha256=hashlib.sha256(der).hexdigest(),serverName='localhost')
-    args=dict(address='127.0.0.1',port=state['port'])
-    args['password' if proto=='trojan' else 'id']=state['clients'][0]['secret']
-    if proto=='vless':
-        args['encryption']='none'
-        if state['vision']:
-            args['flow']='xtls-rprx-vision'
+    tls['pinnedPeerCertSha256']=hashlib.sha256(der).hexdigest()
     with socket.socket() as echo:
         echo.bind(('127.0.0.1',0))
         echo.listen()
@@ -47,7 +52,7 @@ def round_trip(store,folder,proto,net):
                    settings=dict(address='127.0.0.1',port=echo.getsockname()[1],network='tcp'))
         try:
             client.apply(dict(log=dict(loglevel='debug'),api=dict(tag='metrics',listen=client.addr,services=['StatsService']),
-                         stats={},inbounds=[local],outbounds=[dict(protocol=proto,settings=args,streamSettings=stream)]))
+                         stats={},inbounds=[local],outbounds=[outbound]))
             with socket.create_connection(('127.0.0.1',port),timeout=4) as request:
                 request.sendall(b'Nodal test')
                 with echo.accept()[0] as dest:
@@ -93,34 +98,49 @@ def test(folder,core):
         path='/s/'+link.split('/')[-1]
         status,data=fetch(path)
         assert status==200 and base64.b64decode(data).decode()==change('share',id=rid,client=uid)['link']
+        status,payload=fetch(path+'/xray')
+        assert status==200 and json.loads(payload)==json.loads(change('share',id=rid,client=uid,format='xray')['link'])
         assert fetch('/api/status')[0]==404
         change('rotate',id=rid,client=uid)
-        assert fetch(path)[0]==404
+        assert fetch(path)[0]==404 and fetch(path+'/xray')[0]==404
         feed.shutdown()
     print('PASS: HTTPS feed, independent routing, credential rotation and revocation')
+    schemes=dict(shadowsocks='ss',http='https',mixed='https',hysteria='hysteria2')
     for proto in PROTOCOLS:
+        if proto=='hysteria':
+            networks=['hysteria']
+        elif proto in ('http','mixed'):
+            networks=['tcp']
+        else:
+            networks=[n for n in NETWORKS if n!='hysteria']
         if proto!='vless':
             change('delete-client',id=rid,client=uid)
-            change('inbound',id=rid,name='Private',protocol=proto,port=port,network='tcp',**common)
+            change('inbound',id=rid,name='Private',protocol=proto,port=port,network=networks[0],**common)
             change('new-client',id=rid,name='Test',**common)
             uid=store.data['items'][0]['clients'][0]['id']
-        for net in NETWORKS:
+        for net in networks:
+            print('Testing',proto,net,flush=True)
             change('inbound',id=rid,name='Private',protocol=proto,port=port,network=net,
-                   vision=proto=='vless' and net=='tcp',path='/connect' if net=='ws' else 'connect',**common)
-            with socket.create_connection(('127.0.0.1',port),timeout=3) as raw:
-                with ctx.wrap_socket(raw,server_hostname='localhost') as sock:
-                    assert sock.version()
-            assert change('share',id=rid,client=uid)['link'].startswith(proto+'://')
+                   vision=proto=='vless' and net=='tcp',path='connect' if net=='grpc' else '/connect',**common)
+            if net not in ('kcp','hysteria'):
+                with socket.create_connection(('127.0.0.1',port),timeout=3) as raw:
+                    with ctx.wrap_socket(raw,server_hostname='localhost') as sock:
+                        assert sock.version()
+            assert change('share',id=rid,client=uid)['link'].startswith(schemes.get(proto,proto)+'://')
             round_trip(store,folder,proto,net)
             print('PASS: TLS, authenticated traffic, counters, profile and QR for',proto,net)
+    change('delete-client',id=rid,client=uid)
+    change('inbound',id=rid,name='Private',protocol='trojan',port=port,network='tcp',**common)
+    change('new-client',id=rid,name='Test',**common)
+    uid=store.data['items'][0]['clients'][0]['id']
     with socket.socket() as reserved:
         reserved.bind(('127.0.0.1',0))
         reserved.listen()
         try:
             change('inbound',id=rid,name='Collision',protocol='trojan',port=reserved.getsockname()[1],network='tcp',**common)
             raise AssertionError('port collision did not roll back')
-        except Invalid:
-            assert store.data['items'][0]['port']==port and core.running()
+        except Invalid as exc:
+            assert exc.code==503 and store.data['items'][0]['port']==port and core.running()
     change('client',id=rid,client=uid,name='Expired',enabled=True,expiry=1,limit=0)
     assert not core.applied['inbounds']
     print('PASS: rollback after occupied port, expiration')

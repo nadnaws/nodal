@@ -50,7 +50,7 @@ class Monitor:
     def __init__(self,proc=Path('/proc')):
         self.proc=proc
         self.previous=None
-        self.history=deque(maxlen=721)
+        self.history=deque(maxlen=3601)
         self.lock=Lock()
         self.data=None
         self.processes={}
@@ -68,6 +68,19 @@ class Monitor:
         now=time.monotonic()
         total,busy,n,m,interfaces=counters(self.proc)
         boot=float(text(self.proc/'uptime').split()[0])
+        sockets={'tcp':0,'udp':0}
+        for proto in sockets:
+            for suffix in ('','6'):
+                try:
+                    with (self.proc/'net'/(proto+suffix)).open() as stream:
+                        next(stream,None)
+                        sockets[proto]+=sum(1 for _ in stream)
+                except OSError:
+                    pass
+        try:
+            threads=len(list((self.proc/'self/task').iterdir()))
+        except OSError:
+            threads=None
         disk=shutil.disk_usage('/')
         if now-self.last_scan>=15:
             self.processes=processes(self.proc,self.managed)
@@ -85,7 +98,9 @@ class Monitor:
                         self.history.clear()
                     self.history.append([int(time.time()),*rates,cpu])
             self.previous=(now,total,busy,interfaces)
-            self.data=dict(cpu=cpu,cores=n,uptime=int(boot),services=services,
+            self.data=dict(load=list(os.getloadavg()),threads=threads,kernel=os.uname().release,**sockets,
+                received=sum(v[0] for v in interfaces.values()),sent=sum(v[1] for v in interfaces.values()),
+                cpu=cpu,cores=n,uptime=int(boot),services=services,
                 memory=[m['MemTotal']-m['MemAvailable'],m['MemTotal']],
                 disk=[disk.used,disk.total],swap=[m['SwapTotal']-m['SwapFree'],m['SwapTotal']],
                 traffic=sum(sum(v) for v in interfaces.values()),sampled=int(time.time()))

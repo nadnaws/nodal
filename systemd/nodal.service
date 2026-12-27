@@ -1,6 +1,8 @@
 [Unit]
 Description=Nodal server console and traffic engine
 After=network.target
+StartLimitIntervalSec=60
+StartLimitBurst=24
 
 [Service]
 Type=simple

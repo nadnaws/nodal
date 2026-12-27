@@ -9,13 +9,13 @@ import tarfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-COMMIT = '00082a0292055c73d2a8316a4a52f997f0d73c5f'
-FILES = ('README.md', 'install.sh', 'configure-tls.sh', 'engine.py', 'metrics.py',
+COMMIT = subprocess.check_output(['git','rev-parse','--verify','HEAD'],cwd=ROOT,text=True).strip()
+FILES = ('README.md', 'install.sh', 'nodal', 'access.py', 'routing.py', 'cli.py', 'configure-tls.sh', 'engine.py', 'metrics.py',
          'qrcodegen.py', 'server.py', 'web/app.js', 'web/index.html', 'web/style.css',
          'dist/LICENSE-Xray', 'dist/xray-amd64', 'dist/xray-arm64', 'systemd/nodal.service')
 
 HEADER = r'''#!/usr/bin/env bash
-# Nodal Standalone 0.3.1 | @COMMIT@
+# Nodal Standalone 0.4.0 | @COMMIT@
 set -euo pipefail
 umask 077
 case "${1:-}" in
@@ -37,7 +37,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
-echo 'Nodal 0.3.1 · Checking package…'
+echo 'Nodal 0.4.0 · Checking package…'
 decode_payload() {
 base64 -d > "$work/nodal.tar.gz" <<'NODAL_PACKAGE'
 '''
@@ -55,7 +55,7 @@ cd "$work/app"
 bash -n install.sh
 bash -n configure-tls.sh
 if [[ ${1:-} == --verify-only ]]; then
-    echo 'Nodal 0.3.1 · Package verified. No installation requested.'
+    echo 'Nodal 0.4.0 · Package verified. No installation requested.'
     complete=1
     exit 0
 fi
@@ -73,7 +73,7 @@ if (( EUID != 0 )); then
     privilege=(sudo)
 fi
 "${privilege[@]}" bash ./install.sh </dev/tty
-echo 'TLS setup helper installed at /opt/nodal/configure-tls.sh'
+echo 'Run sudo nodal for service controls, HTTPS, IP access, certificates and backups.'
 complete=1
 '''
 

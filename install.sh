@@ -7,6 +7,15 @@ umask 077
 [[ -d /run/systemd/system && -e /proc/net/dev ]] || { echo 'Use an Ubuntu Server host with systemd.'; exit 1; }
 /usr/bin/python3 -EsB -c 'import sys, ssl, hashlib; assert sys.version_info >= (3,10) and hasattr(hashlib,"scrypt")'
 [[ $(systemctl --version | awk 'NR==1{print $2}') -ge 249 ]] || { echo 'systemd 249 or newer required.'; exit 1; }
+command -v openssl >/dev/null && [[ -s /etc/ssl/certs/ca-certificates.crt ]] || {
+  echo 'Install dependencies with sudo apt-get install openssl ca-certificates first.' >&2
+  exit 1
+}
+if [[ -e /usr/local/bin/nodal || -L /usr/local/bin/nodal ]]; then
+  [[ -f /opt/nodal/.standalone && -f /opt/nodal/cli.py && ! -L /usr/local/bin/nodal ]] || {
+    echo 'Existing /usr/local/bin/nodal command. Move it before installing.' >&2; exit 1
+  }
+fi
 case "$(uname -m)" in
   x86_64) cpu=amd64; sha=e87bce586acdb9136aa5b1f1d9c8db9f1ea1d145b6d86368c7f6f662f9f6a66d ;;
   aarch64|arm64) cpu=arm64; sha=c2d1e66a130556d32089adcf38202fcb6f9027e41fb456cc2cda9a5fabdc093a ;;
@@ -25,7 +34,7 @@ fi
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 printf '%s  %s\n' "$sha" "dist/xray-$cpu" | sha256sum --check -
-/usr/bin/python3 -EsB -c 'import server,engine,metrics,qrcodegen'
+/usr/bin/python3 -EsB -c 'import server,engine,metrics,qrcodegen,routing,access,cli'
 if [[ ! -f /etc/nodal/pin ]]; then
   CREDENTIALS_DIRECTORY="$tmp" /usr/bin/python3 -EsB server.py set-pin
 fi
@@ -34,20 +43,24 @@ touch /opt/nodal/.standalone
 if ! getent passwd nodal >/dev/null; then
   useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin nodal
 fi
-install -d -m 0750 -g nodal /etc/nodal /etc/nodal/tls
+install -d -m 0750 -g nodal /etc/nodal /etc/nodal/tls /etc/nodal/panel-tls
 if [[ -f $tmp/pin ]]; then install -m 0600 "$tmp/pin" /etc/nodal/pin; fi
 if [[ ! -f /etc/nodal/nodal.conf ]]; then
-  printf 'NODAL_DOMAIN=\nNODAL_SUB_PORT=0\nNODAL_PUBLIC=0\n' >/etc/nodal/nodal.conf
+  printf 'NODAL_DOMAIN=\nNODAL_SUB_PORT=0\nNODAL_PUBLIC=0\nNODAL_PANEL_DOMAIN=\nNODAL_PANEL_PORT=0\nNODAL_PANEL_ALLOW=\n' >/etc/nodal/nodal.conf
 fi
+chown root:root /etc/nodal/nodal.conf /etc/nodal/pin
+chmod 0600 /etc/nodal/nodal.conf /etc/nodal/pin
+install -d -m 0755 /usr/local/bin
+install -m 0755 nodal /usr/local/bin/nodal
 install -m 0755 configure-tls.sh /opt/nodal/configure-tls.sh
-install -m 0644 server.py engine.py metrics.py qrcodegen.py /opt/nodal/
+install -m 0644 access.py routing.py cli.py server.py engine.py metrics.py qrcodegen.py /opt/nodal/
 install -m 0644 web/index.html web/app.js web/style.css /opt/nodal/web/
 install -m 0755 "dist/xray-$cpu" /opt/nodal/xray.next
 mv -f /opt/nodal/xray.next /opt/nodal/xray
 install -m 0644 dist/LICENSE-Xray /opt/nodal/LICENSE-Xray
 install -m 0644 systemd/nodal.service /etc/systemd/system/nodal.service
 systemctl daemon-reload
-systemctl enable nodal.service
+if [[ ! -e /var/lib/nodal/state.json ]]; then systemctl enable nodal.service; fi
 systemctl restart nodal.service
 for n in {1..15}; do
   if systemctl is-active --quiet nodal.service && /usr/bin/python3 -IsB -c 'import http.client
@@ -56,7 +69,7 @@ c.request("GET","/")
 r=c.getresponse()
 assert r.status==200 and b"Nodal" in r.read()
 c.request("GET","/api/inbounds")
-assert c.getresponse().status==401' 2>/dev/null && /opt/nodal/xray api statsquery --server=127.0.0.1:18765 -timeout 1 >/dev/null 2>&1; then
+assert c.getresponse().status==401' 2>/dev/null && { /usr/bin/python3 -IsB -c 'import json; raise SystemExit(0 if json.load(open("/var/lib/nodal/state.json")).get("paused") else 1)' 2>/dev/null || /opt/nodal/xray api statsquery --server=127.0.0.1:18765 -timeout 1 >/dev/null 2>&1; }; then
     echo 'Nodal is ready at http://127.0.0.1:8765 on this host. Use SSH forwarding for remote access.'
     exit 0
   fi

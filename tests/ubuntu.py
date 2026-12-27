@@ -1,0 +1,223 @@
+"""System-level acceptance. Restricted to a clean GitHub runner with disposable data."""
+import base64
+import http.client
+import json
+import os
+import pty
+import secrets
+import select
+import signal
+import socket
+import ssl
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+from urllib.parse import urlsplit
+
+if (os.geteuid()!=0 or os.getenv('NODAL_TEST_RUNNER')!='github-hosted'
+        or os.getenv('GITHUB_ACTIONS')!='true' or Path('/opt/nodal').exists()):
+    raise SystemExit('Only run on a fresh GitHub-hosted runner.')
+pin=str(secrets.randbelow(900000)+100000)
+while len(set(pin))<4 or pin in ('123456','654321','293000'):
+    pin=str(secrets.randbelow(900000)+100000)
+host='console.nodal.test'
+client='clients.nodal.test'
+local='127.0.0.1'
+cli='/usr/local/bin/nodal'
+token=''
+def run(*args,ok=True,stdin=None):
+    p=subprocess.run(list(map(str,args)),capture_output=True,input=stdin,text=True,timeout=70)
+    if (p.returncode==0)!=ok:
+        print('Command error',args[:2],p.returncode,p.stderr[-360:].replace(pin,'***'),flush=True)
+        raise AssertionError('Unexpected exit code')
+    return p.stdout.strip()
+
+def tty(args,answers):
+    pid,fd=pty.fork()
+    if not pid:
+        os.execv(args[0],args)
+    pending=b''
+    deadline=time.monotonic()+110
+    try:
+        while time.monotonic()<deadline:
+            if not select.select([fd],[],[],1)[0]:
+                continue
+            try:
+                packet=os.read(fd,8192)
+            except OSError:
+                break
+            if not packet:
+                break
+            pending=(pending+packet)[-2000:]
+            if answers and answers[0][0] in pending:
+                _,answer=answers.pop(0)
+                os.write(fd,answer.encode()+b'\n')
+                pending=b''
+        else:
+            os.kill(pid,signal.SIGKILL)
+            raise AssertionError('Timeout waiting for installer')
+    finally:
+        os.close(fd)
+        _,status=os.waitpid(pid,0)
+    if status or answers:
+        print(pending.decode(errors='replace').replace(pin,'***'))
+        raise AssertionError('Interactive command failed')
+
+def install(first=True):
+    tty(['/bin/bash','/tmp/nodal-install.sh'],[(b'Nodal PIN:',pin),(b'Confirm PIN:',pin)] if first else [])
+    assert run('systemctl','is-active','nodal')=='active'
+    assert run('systemctl','is-enabled','nodal')=='enabled'
+    assert run('stat','-c','%a:%U','/etc/nodal/pin')=='600:root'
+    assert run('stat','-c','%a:%U','/etc/nodal/nodal.conf')=='600:root'
+    assert '0.4.0' in run(cli,'version')
+    run(cli,'status')
+
+def api(path,body=None,status=200,port=54321,source=local,name=host):
+    connection=http.client.HTTPSConnection(name,port,source_address=(source,0),timeout=6) if port!=8765 else http.client.HTTPConnection(local,port,timeout=5)
+    try:
+        headers={'Content-Type':'application/json','X-Forwarded-For':local}
+        if token and name==host:
+            headers['Authorization']='Bearer '+token
+        connection.request('GET' if body is None else 'POST',path,
+            None if body is None else json.dumps(body),headers)
+        r=connection.getresponse()
+        data=r.read()
+        if r.status!=status:
+            raise AssertionError((path.split('/')[1],r.status,status, json.loads(data).get('message') if r.status>=400 and data else ''))
+        if name==client and status==200:
+            assert r.getheader('Subscription-Userinfo')
+        return json.loads(data) if r.getheader('Content-Type','').startswith('application/json') else data
+    finally:
+        connection.close()
+
+def login(port=54321):
+    global token
+    token=api('/api/unlock',dict(pin=pin),port=port)['token']
+    return api('/api/status',port=port)
+
+def manage(action,**fields):
+    revision=api('/api/inbounds')['revision']
+    return api('/api/manage',dict(action=action,revision=revision,confirmed=True,**fields))
+
+def issue(name,suffix=''):
+    key=name+suffix+'.key'
+    cert=name+suffix+'.pem'
+    run('openssl','req','-new','-nodes','-newkey','rsa:2048','-subj','/CN='+name,
+        '-keyout',key,'-out','request.csr')
+    Path('extensions').write_text('subjectAltName=DNS:'+name+'\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n')
+    run('openssl','x509','-req','-in','request.csr','-CA','root.crt','-CAkey','root.key',
+        '-CAcreateserial','-days','8','-extfile','extensions','-out',cert)
+    return str(Path(cert).resolve()),str(Path(key).resolve())
+
+print('Checking first installation and systemd PIN credentials',flush=True)
+install()
+assert not login(8765)['secure']
+run(cli,stdin='0\n')
+run(cli,'disable')
+run(cli,'enable')
+run(cli,'stop')
+run(cli,'start')
+run(cli,'restart')
+with tempfile.TemporaryDirectory() as tmp:
+    os.chdir(tmp)
+    with Path('/etc/hosts').open('a') as f:
+        f.write('\n127.0.0.1 '+host+' '+client+'\n')
+    run('openssl','req','-newkey','rsa:2048','-x509','-nodes','-days','10',
+        '-subj','/CN=Nodal Disposable CA','-keyout','root.key','-out','root.crt')
+    run('install','-m','0644','root.crt','/usr/local/share/ca-certificates/nodal-fixture.crt')
+    run('update-ca-certificates')
+    admin=issue(host)
+    data=issue(client)
+    print('Verifying certificate rejection, allowed and denied peers, PIN and API isolation',flush=True)
+    run(cli,'panel',host,*data,'--allow',local,ok=False)
+    run(cli,'panel',host,admin[0],data[1],'--allow',local,ok=False)
+    run(cli,'panel',host,*admin,'--allow','0.0.0.0/0',ok=False)
+    run(cli,'panel',host,*admin,'--allow',local)
+    token=''
+    api('/api/status',status=401)
+    try:
+        api('/',source='127.0.0.2')
+    except OSError:
+        pass
+    else:
+        raise AssertionError('Unexpected HTTPS access from excluded address')
+    info=login()
+    assert info['secure'] and info['panel']=='https://'+host+':54321'
+    assert info['certificates']['panel']>time.time() and info['xrayVersion']
+    assert info['host']['threads'] and len(info['host']['load'])==3
+    api('/api/lock',{})
+    api('/api/status',status=401)
+    run(cli,'port','54322')
+    login(54322)
+    run(cli,'port','54321')
+    run(cli,'allow','127.0.0.1,192.0.2.5')
+    with socket.socket() as busy:
+        busy.bind((local,0))
+        busy.listen()
+        run(cli,'port',busy.getsockname()[1],ok=False)
+    login()
+    run(cli,'clients',client,*data,54321,'local',ok=False)
+    run(cli,'clients',client,*data,9443,'local')
+    run(cli,'certs')
+    assert login()['certificates']['clients']>time.time()
+    print('Checking real core config, bulk clients, subscriptions, quota reset and pause',flush=True)
+    manage('new-inbound',name='QA',protocol='vless',network='tcp',port=10443,enabled=True,limit=0,expiry=0)
+    rid=api('/api/inbounds')['items'][0]['id']
+    manage('bulk-clients',id=rid,count=3,naming='number',start=1,prefix='',postfix='',enabled=True,limit=0,expiry=0)
+    row=api('/api/inbounds')['items'][0]
+    assert len(row['clients'])==3
+    user=row['clients'][0]['id']
+    share=manage('share',id=rid,client=user,subscription=True)
+    path=urlsplit(share['link']).path
+    assert share['qr'] and base64.b64decode(api(path,port=9443,name=client)).startswith(b'vless://')
+    assert api(path+'/xray',port=9443,name=client)
+    api('/api/inbounds',status=404,port=9443,name=client)
+    manage('routing',routing=dict(dns=['1.1.1.1'],hosts={'example.org':'192.0.2.1'},
+        outbounds=[dict(tag='secondary',protocol='freedom',strategy='UseIPv4'),
+                   dict(tag='via',protocol='http',address='8.8.8.8',port=8080),
+                   dict(tag='alt',protocol='socks',address='1.1.1.1',port=1080)],
+        balancers=[dict(tag='pool',selector=['internet','secondary'],strategy='roundRobin')],
+        rules=[dict(domain=['domain:example.org'],outboundTag='deny'),dict(network='tcp',balancerTag='pool')]))
+    cfg=api('/api/config')
+    assert cfg['inbounds'][0]['settings']['clients'][0]['id']=='[redacted]'
+    assert cfg['routing']['rules'][0]['outboundTag']=='deny'
+    manage('reset-clients',id=rid)
+    manage('pause')
+    assert not api('/api/inbounds')['running']
+    manage('resume')
+    assert api('/api/inbounds')['running']
+    assert api('/api/events')['events'][0]['action']=='resume'
+    run(cli,'restart-xray')
+    run(cli,'doctor')
+    run(cli,'logs','-n','5')
+    print('Checking recovery, upgrades, retained credentials and TLS deployment hook',flush=True)
+    backup=Path(run(cli,'backup'))
+    assert backup.is_file() and backup.stat().st_mode&0o777==0o600
+    manage('rotate',id=rid,client=user)
+    api(path,port=9443,name=client,status=404)
+    run(cli,'restore',backup,'--yes')
+    assert api(path,port=9443,name=client)
+    install(False)
+    assert login()['secure'] and api(path,port=9443,name=client)
+    renewed=issue(host,'renew')
+    folder=Path('/etc/letsencrypt/live')/('nodal-panel-'+host)
+    folder.mkdir(parents=True)
+    run('install','-m','0644',renewed[0],folder/'fullchain.pem')
+    run('install','-m','0600',renewed[1],folder/'privkey.pem')
+    os.environ['RENEWED_LINEAGE']=str(folder)
+    run(cli,'deploy')
+    target=Path('/etc/nodal/panel-tls/fullchain.pem')
+    assert target.read_bytes()==Path(admin[0]).read_bytes()
+    conf=Path('/etc/nodal/nodal.conf')
+    config=[line for line in conf.read_text().splitlines() if not line.startswith('NODAL_PANEL_ACME=')]
+    conf.write_text('\n'.join(config+['NODAL_PANEL_ACME=1','']))
+    run(cli,'deploy')
+    assert target.read_bytes()==Path(renewed[0]).read_bytes()
+    assert login()['secure']
+    run(cli,'panel-off')
+    assert not login(8765)['panel']
+    assert api(path,port=9443,name=client)
+    run(cli,'stop')
+    os.chdir('/')
+print('System service, CLI, TLS and authenticated panel acceptance passed.',flush=True)
