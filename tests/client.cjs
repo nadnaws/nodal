@@ -27,7 +27,7 @@ function testSessionResumption(){
  for(const quick of [false,true]){
   const markup=run('inboundFields({},'+quick+')');
   assert.match(markup,/name="sessionResumption"\s+aria-describedby="sessionResumptionHint"/);
-  assert.match(markup,/native Xray JSON.*handshakes.*ping/);
+  assert.match(markup,/native Go TLS.*Xray JSON.*Certificate checks stay on.*ping/);
  }
  assert.match(run('inboundFields({sessionResumption:true})'),/name="sessionResumption" checked/);
  const base='protocol=vless&network=tcp';

@@ -107,7 +107,7 @@ Leave advanced fields blank to use the configured domain. **Address** is the DNS
 
 ### VLESS latency
 
-Start with VLESS over TCP, TLS and Vision for a direct connection. For repeat connections, try **TLS session resumption** in the connection options with the default fingerprint. It is off by default. Save and reimport the native Xray JSON profile or refresh its subscription. URI and Mihomo exports omit this Xray-specific option. The certificate and SNI still have to match.
+Start with VLESS over TCP, TLS and Vision for a direct connection. For repeat connections, try **TLS session resumption** in the connection options with the default fingerprint. It is off by default. Save and reimport the native Xray JSON profile or refresh its subscription. URI and Mihomo exports omit this Xray-specific option. The opt-in Xray JSON client uses Go’s native TLS implementation to cache sessions. Xray calls this fingerprint setting `unsafe`. It controls the choice of TLS library. Certificate verification stays enabled and SNI still has to match.
 
 Session reuse can reduce handshake work. It cannot shorten the network route. Compare the same destination from the same device and network with and without the proxy. Repeat the same client latency test at least ten times per profile. Compare typical and slow responses, failures and performance under load. A client URL test can include DNS, connection setup, the route from the server to the destination and the destination’s own response time.
 

@@ -70,6 +70,8 @@ class Profiles(unittest.TestCase):
             self.assertTrue(tls['enableSessionResumption'])
             self.assertNotIn('allowInsecure',tls)
         self.assertEqual(client['streamSettings']['tlsSettings']['serverName'],self.domain)
+        self.assertEqual(client['streamSettings']['tlsSettings']['fingerprint'],'unsafe')
+        self.assertNotIn('fingerprint',self.core.applied['inbounds'][0]['streamSettings']['tlsSettings'])
         for fmt in ('uri','clash'):
             self.assertNotIn('sessionresumption',profile(row,user,self.domain,fmt).lower())
         for port,options in [(8444,{}),(8445,{'sessionResumption':False})]:

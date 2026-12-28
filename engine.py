@@ -291,7 +291,11 @@ def stream_settings(row,server_name=None):
         tls['enableSessionResumption']=True
     if server_name is not None:
         tls['serverName']=server_name
-        if row.get('fingerprint'):
+        if row.get('sessionResumption'):
+            # Xray's "unsafe" fingerprint selects Go's standard TLS stack.
+            # Its default uTLS adapter drops ClientSessionCache. Verification stays on.
+            tls['fingerprint']='unsafe'
+        elif row.get('fingerprint'):
             tls['fingerprint']=row['fingerprint']
     stream=dict(network=net,security='tls',tlsSettings=tls)
     if net in PATH_NETWORKS:

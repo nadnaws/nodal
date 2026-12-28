@@ -502,7 +502,7 @@ function sessionResumptionField(t){
  return `<div id="sessionResumptionOptions" ${available?'':'hidden'}>
   ${check('sessionResumption','TLS session resumption',available&&t.sessionResumption===true,
    (available?'':'disabled ')+'aria-describedby="sessionResumptionHint"')}
-  <p class="hint" id="sessionResumptionHint">Applies only to the server and native Xray JSON profiles. Resuming a session can shorten repeated TLS handshakes. It does not reduce ping.</p>
+  <p class="hint" id="sessionResumptionHint">Uses native Go TLS in Xray JSON profiles. Certificate checks stay on. Repeated connections may open faster. Network ping stays the same.</p>
  </div>`;
 }
 function inboundFields(t,quick=false){

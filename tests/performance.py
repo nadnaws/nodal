@@ -105,6 +105,52 @@ def session_reused(port, certificate):
         return handshake(first.session).session_reused
 
 
+def xray_client_reuse(core, local, folder):
+    # Use a disposable TLS endpoint to observe the real client's second handshake.
+    # Only the remote port changes. The VLESS payload is discarded, never logged.
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_3
+    context.load_cert_chain(folder / 'fullchain.pem', folder / 'privkey.pem')
+    context.set_alpn_protocols(['http/1.1'])
+    observations = []
+    with socket.socket() as listener:
+        listener.bind((HOST, 0))
+        listener.listen()
+        listener.settimeout(TIMEOUT)
+        config = json.loads(json.dumps(core.applied))
+        config['outbounds'][0]['settings']['port'] = listener.getsockname()[1]
+        core.apply(config)
+        for _ in range(2):
+            with socket.create_connection((HOST, local), timeout=TIMEOUT) as src:
+                src.sendall(b'probe')
+                with listener.accept()[0] as conn:
+                    conn.settimeout(TIMEOUT)
+                    with context.wrap_socket(conn, server_side=True) as tls:
+                        observations.append(tls.session_reused)
+                        assert tls.recv(65536), 'Expected a request after verified TLS'
+                # Wait until Xray reads the ticket and sees the fixture close.
+                try:
+                    assert not src.recv(1)
+                except ConnectionResetError:
+                    pass
+        # The Go TLS selection must still fail closed on an SNI mismatch.
+        if observations[1]:
+            wrong = json.loads(json.dumps(config))
+            wrong['outbounds'][0]['streamSettings']['tlsSettings']['serverName'] = 'wrong.invalid'
+            core.apply(wrong)
+            with socket.create_connection((HOST, local), timeout=TIMEOUT) as src:
+                src.sendall(b'probe')
+                with listener.accept()[0] as conn:
+                    conn.settimeout(TIMEOUT)
+                    try:
+                        with context.wrap_socket(conn, server_side=True):
+                            raise AssertionError('Client accepted the wrong TLS identity')
+                    except ssl.SSLError as error:
+                        assert 'CERTIFICATE' in str(error).upper(), str(error)
+    assert observations[0] is False
+    return observations[1]
+
+
 def compare_open_times(connect, normal, enabled):
     # Alternate the order within each pair. Time through the first verified
     # reply over a fresh VLESS connection, excluding process startup and close.
@@ -267,6 +313,11 @@ def run(binary, folder, baseline, stack):
             assert reused is expected, f'Unexpected TLS session reuse for {name}: {reused}'
             result['tls_reused_' + name] = reused
         result.update(compare_open_times(connect, local, enabled_port))
+        for name, core, entry, expected in [('default', first, local, False),
+                                            ('opt_in', enabled_core, enabled_port, True)]:
+            reused = xray_client_reuse(core, entry, folder)
+            assert reused is expected, f'Unexpected Xray TLS 1.3 reuse for {name}: {reused}'
+            result['xray_tls13_reused_' + name] = reused
         assert first.running() and enabled_core.running() and server.running()
     print(json.dumps(result, sort_keys=True))
 
