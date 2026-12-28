@@ -77,6 +77,14 @@ Run `sudo nodal status` and open the printed HTTPS URL, including the configured
 
 Certbot installations register a deploy hook. Verify the host's renewal timer and check `sudo nodal certs`. `sudo nodal renew` requests renewal for managed certificates when due. Manually imported certificate files are copied, so repeat the import after renewal. The administrative service reloads its identity on restart. This interrupts active sessions and may briefly interrupt traffic.
 
+### Cloudflare and panel response time
+
+Run `sudo nodal cloudflare-check` or select **Cloudflare check** under menu 10. The check resolves your HTTPS panel domain and checks one public address with certificate verification. It requests only `/`, without credentials or redirects. A 404 can be normal if you set a private panel path. The result reflects the server’s route. It does not test access from your phone.
+
+[Cloudflare’s standard HTTPS proxy](https://developers.cloudflare.com/fundamentals/reference/network-ports/) does not support Nodal’s default port 54321. If you use that proxy, a supported port such as 8443 must be free on the server and reachable through the firewall. DNS-only records do not have this restriction. Using DNS validation for a certificate does not turn on proxying.
+
+In **Settings → Connection check**, measure five HTTP requests from this browser to the panel. Compare the median, range and successful count. These include panel processing time. If Cloudflare [flags a challenge](https://developers.cloudflare.com/cloudflare-challenges/challenge-types/challenge-pages/detect-response/), reopen the panel and complete the browser check. Use the Ray ID to look up the event. For repeated challenges on another site, [check the browser and contact its owner](https://developers.cloudflare.com/cloudflare-challenges/troubleshooting/challenge-solve-issues/). Nodal has no access to responses from other tabs.
+
 ## Set up client access
 
 For a matching hostname, choose **panel** under option 19 → 2, or run `sudo nodal clients-from-panel`. This shares the panel identity with client listeners and follows certificate renewals. The command defaults to loopback and disabled subscriptions. For remote clients, review the firewall and use `sudo nodal clients-from-panel --visibility public --sub-port 9443` to enable both inbound traffic and optional subscriptions. The HTTPS panel keeps its own access policy. To change the linked panel hostname or turn HTTPS off, first select a separate client certificate with option 19 → 2.
@@ -96,6 +104,12 @@ The supported inbound families are VLESS, VMess, Trojan, Shadowsocks, HTTP, Mixe
 ### Connection options
 
 Leave advanced fields blank to use the configured domain. **Address** is the DNS name or IP the client connects to. **SNI** is the TLS server name and must match the served certificate. **Host** is the HTTP host for WebSocket, HTTPUpgrade and XHTTP. **Authority** is the gRPC equivalent. The transport determines whether a path or a service name applies. TLS fingerprint and ALPN choices depend on the protocol and transport.
+
+### VLESS latency
+
+Start with VLESS over TCP, TLS and Vision for a direct connection. For repeat connections, try **TLS session resumption** in the connection options with the default fingerprint. It is off by default. Save and reimport the native Xray JSON profile or refresh its subscription. URI and Mihomo exports omit this Xray-specific option. The certificate and SNI still have to match.
+
+Session reuse can reduce handshake work. It cannot shorten the network route. Compare the same destination from the same device and network with and without the proxy. Repeat the same client latency test at least ten times per profile. Compare typical and slow responses, failures and performance under load. A client URL test can include DNS, connection setup, the route from the server to the destination and the destination’s own response time.
 
 ## Engine updates and accounting
 

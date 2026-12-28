@@ -74,6 +74,7 @@ Open the dashboard with `sudo nodal`. Use **← →** to switch sections, **↑ 
 | Check the service and panel URL | `sudo nodal status` |
 | Configure domains, TLS and clients | `sudo nodal setup` |
 | Allow any IPv4 address on an existing HTTPS panel | `sudo nodal allow any` |
+| [Check Cloudflare and panel HTTPS](docs/guide.md#cloudflare-and-panel-response-time) | `sudo nodal cloudflare-check` |
 | Inspect certificates | `sudo nodal certs` |
 | View recent logs | `sudo nodal logs -n 40` |
 | Back up settings and clients | `sudo nodal backup` |

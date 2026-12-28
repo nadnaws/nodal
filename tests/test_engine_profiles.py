@@ -57,6 +57,29 @@ class Profiles(unittest.TestCase):
         self.assertEqual(self.store.data,before)
         self.assertEqual(self.store.path.read_bytes(),disk)
 
+    def test_session_tickets_opt_in_native_profile_only(self):
+        for opts in [dict(protocol='vmess'),dict(network='ws'),dict(fingerprint='chrome')]:
+            self.reject(sessionResumption=True,**opts)
+        self.reject(sessionResumption='true')
+        result=self.create(sessionResumption=True)
+        row=self.store.data['items'][0]
+        user=row['clients'][0]
+        client=json.loads(self.store.subscription(user['token'],'xray'))['outbounds'][0]
+        for side in [self.core.applied['inbounds'][0],client]:
+            tls=side['streamSettings']['tlsSettings']
+            self.assertTrue(tls['enableSessionResumption'])
+            self.assertNotIn('allowInsecure',tls)
+        self.assertEqual(client['streamSettings']['tlsSettings']['serverName'],self.domain)
+        for fmt in ('uri','clash'):
+            self.assertNotIn('sessionresumption',profile(row,user,self.domain,fmt).lower())
+        for port,options in [(8444,{}),(8445,{'sessionResumption':False})]:
+            self.change('clone-inbound',id=result['id'],name=str(port),port=port,**options)
+        self.assertEqual([r.get('sessionResumption',False) for r in self.store.data['items']],[True,True,False])
+        self.change('inbound',id=result['id'],name='Personal',port=8443,protocol='vless',network='tcp',
+                    vision=True,enabled=True,limit=0,expiry=0,fingerprint='chrome')
+        self.assertNotIn('sessionResumption',self.store.data['items'][0])
+        self.assertNotIn('enableSessionResumption',self.core.applied['inbounds'][0]['streamSettings']['tlsSettings'])
+
     def test_certificate_suggestions(self):
         names=self.store.view()['tlsNames']
         self.assertEqual(names,[self.domain,self.alias,'*.edge.example.test'])

@@ -496,6 +496,15 @@ function sniFeedback(value){
  if(!inventory.tlsNames?.length)return ['', 'The server will check this name against the certificate when you save.'];
  return ['warn',`No matching certificate name found. Choose a suggested name or leave SNI blank.${help}`];
 }
+const canResumeTLS=(protocol,network,fingerprint)=>protocol==='vless'&&network==='tcp'&&!fingerprint;
+function sessionResumptionField(t){
+ const available=canResumeTLS(t.protocol||'vless',t.network||'tcp',t.fingerprint);
+ return `<div id="sessionResumptionOptions" ${available?'':'hidden'}>
+  ${check('sessionResumption','TLS session resumption',available&&t.sessionResumption===true,
+   (available?'':'disabled ')+'aria-describedby="sessionResumptionHint"')}
+  <p class="hint" id="sessionResumptionHint">Applies only to the server and native Xray JSON profiles. Resuming a session can shorten repeated TLS handshakes. It does not reduce ping.</p>
+ </div>`;
+}
 function inboundFields(t,quick=false){
  const dns='maxlength="253" autocomplete="off" autocapitalize="none" spellcheck="false"';
  const domain=esc(inventory.domain||'example.org');
@@ -520,6 +529,7 @@ function inboundFields(t,quick=false){
   <p class="hint"><span id="endpointHint"></span> <span id="sniHint" role="status"></span></p>
   ${pair(pick('alpn','ALPN',t.alpn||'',tcpAlpn),
     pick('fingerprint','TLS fingerprint',t.fingerprint||'',{'':'Client default',chrome:'Chrome',firefox:'Firefox',safari:'Safari',ios:'iOS',edge:'Edge'}))}
+  ${sessionResumptionField(t)}
   ${check('rejectUnknownSni','Reject unknown SNI',t.rejectUnknownSni)}
   ${field('listen','Listen on IPv4',t.listen,'text',dns+' placeholder="'+esc(inventory.listen)+'"')}
   ${hint(inventory.listen==='127.0.0.1'?'Only loopback addresses are available in local mode.':'Leave blank to follow the server’s listener policy.')}
@@ -541,6 +551,12 @@ function wireTransport(form,t){
   if(hint.textContent!==message)hint.textContent=message;
  };
  f.sni.oninput=placeholders;
+ const updateResumption=()=>{
+  const available=canResumeTLS(protocol.value,network.value,f.fingerprint.value);
+  $('#sessionResumptionOptions').hidden=f.sessionResumption.disabled=!available;
+  if(!available)f.sessionResumption.checked=false;
+ };
+ f.fingerprint.onchange=updateResumption;
  const update=()=>{
   const net=network.value,proto=protocol.value,mode=connectionMode(proto,net);
   const hasPath=mode.host||mode.grpc,ss=proto==='shadowsocks';
@@ -548,6 +564,7 @@ function wireTransport(form,t){
   show(f.multiMode,mode.grpc);
   show(f.method,ss);show(f.udpIdleTimeout,mode.hysteria);
   show(f.address,!mode.shared);show(f.fingerprint,mode.fingerprint);
+  updateResumption();
   $('#pathOptions').hidden=!hasPath;
   if(lastNetwork)paths[lastNetwork]=f.path.value;
   lastNetwork=net;
@@ -590,6 +607,7 @@ function transportPayload(data,row){
   tlsMin:mode.hysteria?'1.3':data.get('tlsMin'),address:mode.shared?'':value('address'),sni:value('sni'),
   host:mode.host?value('host'):'',authority:mode.grpc?value('authority'):'',multiMode:mode.grpc&&data.has('multiMode'),
   alpn:mode.fixedAlpn?'':value('alpn'),fingerprint:mode.fingerprint?value('fingerprint'):''};
+ result.sessionResumption=canResumeTLS(protocol,network,result.fingerprint)&&data.has('sessionResumption');
  if(protocol==='shadowsocks')result.method=data.get('method');
  if(mode.hysteria)result.udpIdleTimeout=Number(data.get('udpIdleTimeout'));
  return result;
@@ -680,10 +698,15 @@ function copyForm(row){
  all.onclick=()=>{for(const c of $$('input',selection))c.checked=all.textContent==='Select all';summarize()};
  update();
 }
+function clonePayload(data,row){
+ return {action:'clone-inbound',id:row.id,name:data.get('name'),port:Number(data.get('port')),withClients:data.has('withClients'),
+  sessionResumption:canResumeTLS(row.protocol,row.network,row.fingerprint)&&data.has('sessionResumption')};
+}
 function cloneForm(row){
  editor('Clone '+row.name,field('name','New inbound name',row.name.slice(0,59)+' copy','text','maxlength="64" required')+
-  field('port','New port',nextFreePort(row.port+1),'number','min="1024" max="65535" required')+check('withClients','Copy clients with new credentials'),
-  'Clone inbound',data=>({action:'clone-inbound',id:row.id,name:data.get('name'),port:Number(data.get('port')),withClients:data.has('withClients')}),
+  field('port','New port',nextFreePort(row.port+1),'number','min="1024" max="65535" required')+
+  (canResumeTLS(row.protocol,row.network,row.fingerprint)?sessionResumptionField(row):'')+check('withClients','Copy clients with new credentials'),
+  'Clone inbound',data=>clonePayload(data,row),
   'Apply the copied access settings on a separate port with empty counters.');
 }
 function importForm(){
@@ -1569,7 +1592,7 @@ function catalogToggle(row,client){
   expiry:item.startDays?0:item.expiry,resetInterval:item.resetInterval};
  if(client)Object.assign(payload,{comment:client.comment,startDays:client.startDays});
  else for(const key of ['port','protocol','network','path','vision','listen','tlsMin','rejectUnknownSni','method','udpIdleTimeout',
-  'address','sni','host','authority','multiMode','alpn','fingerprint','sniff','sniffProtocols','sniffExcludedDomains',
+  'address','sni','host','authority','multiMode','alpn','fingerprint','sessionResumption','sniff','sniffProtocols','sniffExcludedDomains',
   'sniffExcludedIps','sniffMetadata','sniffRouteOnly'])payload[key]=row[key];
  const summary=(client?client.name+' · ':'')+row.name+' · '+describe(row)+' · Port '+row.port;
  editor(title,hint(summary),title,()=>payload,enabled?'Apply this change. Active connections may be interrupted.':
@@ -1782,6 +1805,45 @@ function expiryText(role){
  const days=Math.ceil((seconds*1000-Date.now())/86400000);
  return `<span class="${days<15?'warn':''}">${new Date(seconds*1000).toLocaleDateString()} · ${days<=0?'Expired':days+'d left'}</span>`;
 }
+function connectionCheck(run=false){
+ dialog('Connection check',hint('Five requests measure HTTP response time from this browser to the panel. This includes server processing and any proxy on this route. VLESS latency to other sites is separate.')+
+  '<div id="probeResult" role="status">'+(run?'Measuring…':'')+'</div>'+
+  '<div class="actions">'+btn('Measure response time','measure-panel','primary')+'</div>'+
+  '<h3>Cloudflare on this panel</h3>'+hint('Run the command below on the server to check DNS, TLS, the HTTPS port and challenge headers. The standard Cloudflare proxy does not support port 54321.')+
+  '<code>sudo nodal cloudflare-check</code>'+
+  '<h3>Repeated challenges on another site?</h3>'+hint('Check that JavaScript and cookies work. Compare the same page with the proxy disconnected. If it keeps looping, send the Ray ID, time and error code to the site owner. Nodal cannot inspect other tabs.'));
+ if(run)return measurePanel();
+}
+async function measurePanel(){
+ const sheet=sheetCounter,key=token,result=$('#probeResult'),times=[];
+ const active=()=>layer.open&&sheet===sheetCounter&&key===token;
+ const button=$('[data-action="measure-panel"]',layer);
+ if(button)button.disabled=true;
+ try{
+  for(let i=0;i<5&&active();i++){
+   result.textContent='Measuring request '+(i+1)+' of 5…';
+   const start=performance.now();
+   try{
+    const reply=await request('ping',null,key,4000);
+    if(reply.ok===true)times.push(performance.now()-start);
+   }catch(e){
+    if(!active())return;
+    if(e.status===401)return lockConsole();
+    if(e.challenge||e.status){
+     result.textContent=e.challenge?e.message:'Panel returned HTTP '+e.status+'. Check access to this panel.';
+     return;
+    }
+   }
+  }
+  if(!active())return;
+  times.sort((a,b)=>a-b);
+  const n=times.length;
+  result.innerHTML=stat('Successful requests',n+' of 5')+(n?
+   stat('Median response',((times[(n-1)>>1]+times[n>>1])/2).toFixed(1)+' ms')+
+   stat('Range',times[0].toFixed(1)+' – '+times[n-1].toFixed(1)+' ms'):
+   hint('No valid replies. Check your connection and panel URL.'));
+ }finally{if(active()&&button){button.disabled=false;button.textContent='Measure again'}}
+}
 function settingsView(){
  const head=pageHead('Settings','Nodal'+(statusInfo.version?' · '+esc(statusInfo.version):''),btn(icon('refresh')+' Refresh','refresh')+btn(icon('server')+' Server commands','guide','primary'));
  if(inventory.state!=='ready')return head+stateMessage();
@@ -1792,7 +1854,7 @@ function settingsView(){
  ${stat('HTTPS panel',esc(panel||'Off'))}
  ${panel?stat('Certificate expires',expiryText('panel')):''}
  ${stat('Recovery address','127.0.0.1:8765')}
- <div class="actions">${btn(panel?'Manage HTTPS':'Set up HTTPS','guide:panel')}</div></section>
+ <div class="actions">${btn(panel?'Manage HTTPS':'Set up HTTPS','guide:panel')}${btn('Connection check','connection-check')}</div></section>
  <section class="card live-card"><h3>Client access</h3>
  ${stat('TLS domain',esc(inventory.domain||'Setup required'))}
  ${inventory.domain?stat('Certificate expires',expiryText('clients')):''}
@@ -1945,13 +2007,20 @@ function render(){
  if(['overview','inbounds','clients'].includes(page)&&inventory.state==='ready')liveCatalogInit();
  revealWorkspace();
 }
-async function request(path,body,key=token){
+let challengePaused=false;
+async function request(path,body,key=token,timeoutMs=20000){
  const headers={};
  if(key)headers.Authorization='Bearer '+key;
  if(body)headers['Content-Type']='application/json';
- const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),20000);
+ const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),timeoutMs);
  try{
   const response=await fetch('api/'+path,{method:body?'POST':'GET',headers,body:body?JSON.stringify(body):undefined,cache:'no-store',signal:controller.signal});
+  if(response.headers?.get?.('cf-mitigated')?.trim().toLowerCase()==='challenge'){
+   const ray=response.headers.get('cf-ray')||'';
+   const id=/^[0-9a-f]{16,32}(?:-[a-z]{3})?$/i.test(ray)?' Ray ID '+ray+'.':'';
+   if(key&&key===token)challengePaused=true;
+   throw Object.assign(new Error('Cloudflare challenged this panel request.'+id+' Reopen the panel to complete the browser check.'),{challenge:true});
+  }
   if(!response.ok){const info=await response.json().catch(()=>({}));throw Object.assign(new Error(info.message||''),{status:response.status})}
   return await response.json();
  }finally{clearTimeout(timeout)}
@@ -1963,16 +2032,16 @@ async function refresh(manual=false,includeInbounds=true){
   if(id!==sequence||consoleLocked)return;
   host=status.host;statusInfo=status;
   if(data)inventory=data;
-  lastPoll=Date.now();error='';
+  lastPoll=Date.now();error='';challengePaused=false;
  }catch(e){
   if(id!==sequence||consoleLocked)return;
   if(e.status===401){lockConsole();return}
-  error='Connection interrupted. Readings may be out of date.';
+  error=e.challenge?e.message:'Connection interrupted. Readings may be out of date.';
  }
  if(manual||(!layer.open&&!['settings','activity'].includes(page)&&!screenEl.contains(document.activeElement)&&!$('.line-chart-plot:hover,.live-plot:hover')))render();
 }
 function lockConsole(){
- const old=token;sequence++;token='';deadline=0;clearInterval(timer);clearTimeout(expiry);
+ const old=token;sequence++;token='';deadline=0;clearInterval(timer);clearTimeout(expiry);challengePaused=false;
  closeSheet();screenEl.innerHTML='';
  statusInfo={};routingDraft=null;autoInbounds=0;lastPoll=0;
  const feedback=$('#feedback');if(feedback){feedback.hidden=true;feedback.textContent='';clearTimeout(announce.timeout)}
@@ -1987,7 +2056,7 @@ function startSession(session){
 
  timer=setInterval(()=>{
   if(Date.now()>=deadline)return lockConsole();
-  if(document.hidden||busy||saving||layer.open||unlockSweepActive)return;
+  if(challengePaused||document.hidden||busy||saving||layer.open||unlockSweepActive)return;
   if(['overview','xray'].includes(page)||(['inbounds','clients'].includes(page)&&autoInbounds&&Date.now()-lastPoll>=autoInbounds*1000-500))refresh(false,true);
  },5000);
  screenEl.innerHTML='<p role="status">Reading host counters…</p>';
@@ -2004,13 +2073,13 @@ function initAuth(){
   let session;
   try{session=await request('unlock',{pin:input.value},'')}
   catch(e){
-   $('#authError').textContent=e.status===429?'Too many attempts. Try again in five minutes.':e.status===401?'Incorrect PIN. Try again.':'Could not reach Nodal.';
+   $('#authError').textContent=e.challenge?e.message:e.status===429?'Too many attempts. Try again in five minutes.':e.status===401?'Incorrect PIN. Try again.':'Could not reach Nodal.';
    input.setAttribute('aria-invalid','true');input.focus();input.select()
   }finally{busy=false;submit.disabled=false}
   if(session)startSession(session);
  };
 }
-const choices=[['Host details','host','server'],['Activity log','events','logs'],['Generated configuration','config','config'],
+const choices=[['Connection check · Cloudflare','connection-check','server'],['Host details','host','server'],['Activity log','events','logs'],['Generated configuration','config','config'],
  ['Server commands','guide','menu'],['Backup and restore','guide:backup','backup'],['Set up panel HTTPS','guide:panel','lock'],['Set up client TLS','guide:clients','lock'],['Import inbound','edit:import','plus'],
  ['Subscription settings','edit:feeds','settings'],['Session length','edit:session','lock'],
  ['Quick create','edit:quick','plus'],['New inbound','edit:new','plus'],['Clients','clients','Clients'],['Activity','activity','Activity'],['Overview','overview','Overview'],['Inbounds','inbounds','inbounds'],['Xray','xray','xray'],['Settings','settings','settings'],['CPU history','cpu','history'],['Refresh','refresh','refresh'],['Appearance','theme','sun'],['Lock console','lock','lock']];
@@ -2051,6 +2120,7 @@ function act(a){
  if(a==='save-events'&&activity)return download('nodal-events.json',pretty(selectedActivity()));
  if(a.startsWith('edit:'))return editAction(a);
  if(a.startsWith('route:'))return routeAction(a);
+ if(a==='connection-check'||a==='measure-panel')return connectionCheck(a==='measure-panel');
  if(a==='host')return hostDetails();
  if(a==='events'||a==='config')return inspect(a);
  if(a==='guide'||a.startsWith('guide:'))return guide(a.split(':')[1]);

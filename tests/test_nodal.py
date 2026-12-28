@@ -73,6 +73,7 @@ class Tests(unittest.TestCase):
             self.assertNotIn(b'293000',content)
             self.assertNotIn(b'064928',content)
         req('/api/status',401)
+        req('/api/ping',401)
         req('/api/inbounds',401)
         req('/api/manage',401,{'action':'restart'})
         req('/api/unlock',403,{'pin':'064928'},extra={'Origin':'https://example.com'})
@@ -81,6 +82,7 @@ class Tests(unittest.TestCase):
         req('/',403,extra={'Host':'127.0.0.1:9876','Origin':'http://127.0.0.1:9877'})
         req('/api/unlock',401,{'pin':'293000'})
         t=json.loads(req('/api/unlock',payload={'pin':'064928'}))['token']
+        self.assertEqual(json.loads(req('/api/ping',token=t)),{'ok':True})
         self.assertEqual(json.loads(req('/api/status',token=t))['host']['cores'],2)
         self.assertEqual(json.loads(req('/api/inbounds',token=t))['state'],'ready')
         req('/server.py',404,token=t)

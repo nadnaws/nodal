@@ -41,7 +41,7 @@ COMMON = {'id','name','enabled','expiry','limit','resetInterval'}
 CLIENT_FIELDS = COMMON | {'comment','startDays'}
 INBOUND_FIELDS = COMMON | {'port','protocol','network','path','vision','sniff','clients',
                            'listen','tlsMin','rejectUnknownSni','method','udpIdleTimeout',
-                           'address','sni','host','authority','multiMode','alpn','fingerprint',
+                           'address','sni','host','authority','multiMode','alpn','fingerprint','sessionResumption',
                            'sniffProtocols','sniffExcludedDomains','sniffExcludedIps','sniffMetadata','sniffRouteOnly'}
 USAGE = {'up','down','totalUp','totalDown','firstUsed','lastOnline','createdAt','updatedAt','nextReset'}
 
@@ -287,6 +287,8 @@ def sniff_settings(row,b):
 def stream_settings(row,server_name=None):
     net=row['network']
     tls=dict(minVersion=row.get('tlsMin','1.2'),alpn=(row.get('alpn') or alpn(net)).split(','))
+    if row.get('sessionResumption'):
+        tls['enableSessionResumption']=True
     if server_name is not None:
         tls['serverName']=server_name
         if row.get('fingerprint'):
@@ -700,6 +702,13 @@ class Store:
         require(fingerprint in FINGERPRINTS,'Choose a supported TLS client fingerprint.')
         require(not fingerprint or not proxy and net not in ('kcp','hysteria'),
                 'This connection does not support a TLS client fingerprint.')
+        resume=boolean(b.get('sessionResumption',previous.get('sessionResumption',False) if not fingerprint else False))
+        require(not resume or (protocol=='vless' and net=='tcp' and not fingerprint),
+                'TLS session resumption requires VLESS over TCP with the default fingerprint.')
+        if resume:
+            row['sessionResumption']=True
+        else:
+            row.pop('sessionResumption',None)
         selected=b.get('alpn',previous.get('alpn',''))
         allowed=TCP_ALPNS if net=='tcp' and not proxy else (alpn(net),)
         require(selected=='' or selected in allowed,'Choose an ALPN compatible with this transport.')
@@ -1154,6 +1163,8 @@ class Store:
         if action=='clone-inbound':
             entry=self._template(row,boolean(b.get('withClients',False)))
             entry.update(name=b.get('name'),port=b.get('port'))
+            if 'sessionResumption' in b:
+                entry['sessionResumption']=b['sessionResumption']
             return self._new_inbound(rows,entry,entry['clients'],now)
         if action=='inbound':
             return self._set_inbound(rows,row,b,now)

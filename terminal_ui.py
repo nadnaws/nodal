@@ -60,10 +60,11 @@ HELP = {
     'Trusted addresses only': 'Choose trusted IPv4 addresses or networks for the PIN screen.',
     'Any IPv4 address': 'Anyone who reaches the HTTPS port can try the PIN.',
     'Guided setup': 'Review the domain, certificate method and first client.',
+    'Cloudflare check': 'Check panel DNS, TLS and Cloudflare headers without signing in.',
 }
 HELP = {label.lower(): hint for label, hint in HELP.items()}
 ALIASES = {
-    1: 'setup install', 10: 'backup restore settings subscription diagnostics doctor',
+    1: 'setup install', 10: 'backup restore settings subscription diagnostics doctor cloudflare check',
     14: 'engine', 15: 'health check', 16: 'journal', 19: 'ssl tls https certbot domain renew',
     20: 'dns ssl tls domain certificate', 21: 'allowlist limit ipv4', 22: 'ufw',
     23: 'tunnel', 25: 'geosite geoip', 26: 'speedtest',

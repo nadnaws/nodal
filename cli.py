@@ -7,6 +7,7 @@ import fcntl
 import grp
 import hashlib
 import http.client
+import io
 import ipaddress
 import json
 import os
@@ -586,6 +587,88 @@ def doctor():
     print('Check external DNS, firewall and access from an allowed address separately.')
 
 
+def _panel_ip(host):
+    # Resolve once through the host's resolver. Pin the connection to a checked IP.
+    result = subprocess.run(['getent', 'ahosts', host + '.'], capture_output=True, timeout=3)
+    addresses = [ipaddress.ip_address(row.split()[0].decode('ascii'))
+                 for row in result.stdout.splitlines() if row.strip()]
+    check(not result.returncode and addresses, 'Panel DNS lookup failed.')
+    for ip in addresses:
+        public = ip.is_global and not ip.is_multicast and not ip.is_reserved
+        if ip.version == 6:
+            public = (public and ip in ipaddress.ip_network('2000::/3') and not ip.scope_id
+                      and not ip.ipv4_mapped and not ip.sixtofour and not ip.teredo
+                      and ip not in ipaddress.ip_network('3fff::/20'))
+        else:
+            public = public and not str(ip).startswith(('192.0.0.', '192.88.99.'))
+        check(public, 'Panel DNS includes a non-public or special address. No request sent.')
+    return addresses[0]
+
+
+def _panel_headers(host, port, ip):
+    # Direct TLS avoids proxy environment variables, cookies and redirects.
+    context = ssl.create_default_context()
+    deadline = time.monotonic() + 6
+
+    def remaining():
+        seconds = deadline - time.monotonic()
+        if seconds <= 0:
+            raise TimeoutError
+        return seconds
+
+    with socket.socket(socket.AF_INET if ip.version == 4 else socket.AF_INET6) as raw:
+        raw.settimeout(remaining())
+        raw.connect((str(ip), port))
+        raw.settimeout(remaining())
+        with context.wrap_socket(raw, server_hostname=host) as conn:
+            conn.settimeout(remaining())
+            conn.sendall(f'GET / HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\n\r\n'.encode('ascii'))
+            data = bytearray()
+            while b'\r\n\r\n' not in data:
+                conn.settimeout(remaining())
+                chunk = conn.recv(4096)
+                check(chunk and len(data) + len(chunk) <= 32768, 'Incomplete or oversized HTTPS headers.')
+                data.extend(chunk)
+    status, _, headers = bytes(data).partition(b'\r\n')
+    match = re.match(rb'HTTP/1\.[01] ([1-5][0-9]{2})(?: |$)', status)
+    check(match, 'Invalid HTTPS status line.')
+    return int(match[1]), http.client.parse_headers(io.BytesIO(headers))
+
+
+def cloudflare_check():
+    settings = current()
+    print('Certbot Cloudflare DNS-01 verifies domain ownership. It does not enable proxying.')
+    if settings['PANEL_PORT'] == '0' or not settings['PANEL_DOMAIN']:
+        print('HTTPS panel is off or has no domain. No request sent.')
+        return
+    host = domain_name(settings['PANEL_DOMAIN'])
+    port = port_number(settings['PANEL_PORT'])
+    print(f'Checking {host} on HTTPS port {port}.')
+    if port not in (443, 2053, 2083, 2087, 2096, 8443):
+        print('For orange-cloud proxying, Cloudflare supports HTTPS ports 443, 2053, 2083, '
+              '2087, 2096 and 8443. This restriction does not apply to DNS-only records.')
+    try:
+        ip = _panel_ip(host)
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        raise ValueError('Panel DNS lookup failed or timed out.') from None
+    print('Panel DNS returned public addresses.')
+    try:
+        status, headers = _panel_headers(host, port, ip)
+    except ssl.SSLCertVerificationError:
+        raise ValueError('Panel TLS certificate or hostname verification failed.') from None
+    except (OSError, http.client.HTTPException):
+        raise ValueError('Panel HTTPS request failed. Check TLS, the port and source IP restrictions.') from None
+    print(f'TLS verified. GET / returned HTTP {status}.')
+    ray = headers.get('cf-ray', '')
+    challenge = headers.get('cf-mitigated', '').strip().lower() == 'challenge'
+    if re.fullmatch(r'[0-9a-fA-F]{16,32}(?:-[A-Z]{3})?', ray):
+        print('Cloudflare Ray ID', ray)
+    elif not challenge:
+        print('No Cloudflare indicator detected. This can be normal for DNS-only records.')
+    if challenge:
+        print('Cloudflare reported a challenge. Review the event in your Cloudflare dashboard.')
+
+
 def guide():
     print(f"""
 Nodal {VERSION} · Host administration
@@ -602,6 +685,7 @@ Nodal {VERSION} · Host administration
   source IPv4 address or any to accept all IPv4 addresses. A PIN is
   required on both consoles. Nodal leaves the host firewall unchanged.
     sudo nodal panel --help
+    sudo nodal cloudflare-check
     sudo nodal certbot panel --help
     sudo nodal allow any
     sudo nodal panel-off
@@ -758,6 +842,8 @@ def run(args):
         status()
     elif command == 'doctor':
         doctor()
+    elif command == 'cloudflare-check':
+        cloudflare_check()
     elif command == 'certs':
         certificates(current())
     elif command == 'logs':
@@ -825,6 +911,7 @@ def parser():
         ('version', 'Show the installed Nodal version'),
         ('status', 'Show service state, listeners and autostart'),
         ('doctor', 'Check configuration, certificates and local service health'),
+        ('cloudflare-check', 'Check DNS, TLS and Cloudflare response headers for the HTTPS panel'),
         ('start', 'Start Nodal'), ('stop', 'Stop Nodal'), ('restart', 'Restart Nodal'),
         ('enable', 'Enable autostart'), ('disable', 'Disable autostart'),
         ('restart-xray', 'Restart the managed Xray process'),
@@ -1416,6 +1503,7 @@ def menu_action(p, title, command, ui=None):
                 items += (('View current settings', 'show-settings'),)
             else:
                 describe(current())
+            items += (('Cloudflare check', 'cloudflare-check'),)
         command = submenu(title, items, ui)
         if command == 'show-settings':
             describe(current())
@@ -1456,7 +1544,7 @@ def menu_action(p, title, command, ui=None):
             return
         command = 'update'
     args = p.parse_args(menu_args(command, ui))
-    if (command not in ('status', 'doctor', 'logs', 'certs', 'backup', 'backups', 'guide', 'reset-pin', 'setup')
+    if (command not in ('status', 'doctor', 'cloudflare-check', 'logs', 'certs', 'backup', 'backups', 'guide', 'reset-pin', 'setup')
             and not (command == 'geo' and args.action == 'status')):
         if command == 'restore':
             print('This replaces state, TLS keys, settings and PIN.')

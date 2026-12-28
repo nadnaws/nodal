@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import select
 import socket
+import ssl
 import statistics
 import subprocess
 import sys
@@ -88,6 +89,42 @@ def measure(stream, pid):
                 server_rss_mib=round(rss / 1024, 2))
 
 
+def session_reused(port, certificate):
+    # Python 3.10's SSLSession API targets TLS 1.2. Constrain only this probe.
+    # Native Xray clients below still negotiate their normal TLS version.
+    ctx = ssl.create_default_context(cafile=str(certificate))
+    ctx.minimum_version = ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+    ctx.set_alpn_protocols(['http/1.1'])
+    with ExitStack() as sockets:
+        def handshake(session=None):
+            raw = sockets.enter_context(socket.create_connection((HOST, port), timeout=TIMEOUT))
+            return sockets.enter_context(ctx.wrap_socket(raw, server_hostname='localhost', session=session))
+
+        first = handshake()
+        assert first.version() == 'TLSv1.2' and not first.session_reused
+        return handshake(first.session).session_reused
+
+
+def compare_open_times(connect, normal, enabled):
+    # Alternate the order within each pair. Time through the first verified
+    # reply over a fresh VLESS connection, excluding process startup and close.
+    samples = {'default': [], 'opt_in': []}
+    modes = [('default', normal), ('opt_in', enabled)]
+    count = 16
+    for i in range(count + 2):
+        for name, local in modes:
+            with ExitStack() as sockets:
+                started = perf_counter()
+                connect(local, sockets)
+                elapsed = (perf_counter() - started) * 1000
+            if i >= 2:
+                samples[name].append(elapsed)
+        modes.reverse()
+    return dict(vless_open_count_per_mode=count,
+                vless_open_default_median_ms=round(statistics.median(samples['default']), 3),
+                vless_open_opt_in_median_ms=round(statistics.median(samples['opt_in']), 3))
+
+
 def run(binary, folder, baseline, stack):
     subprocess.run(['openssl', 'req', '-new', '-x509', '-newkey', 'rsa:2048', '-nodes',
                     '-days', '1', '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost',
@@ -115,12 +152,17 @@ def run(binary, folder, baseline, stack):
     def change(action, **params):
         return store.change(dict(action=action, confirmed=True, revision=store.data['revision'], **params))
 
-    def client(user):
+    def client(user, resumption=False):
         config = json.loads(store.subscription(user['token'], 'xray'))
         outbound = config['outbounds'][0]
         assert outbound['protocol'] == 'vless'
         outbound['settings']['address'] = HOST
-        outbound['streamSettings']['tlsSettings']['useSystemCA'] = True
+        settings = outbound['streamSettings']
+        assert settings['network'] == 'tcp' and settings['security'] == 'tls'
+        tls = settings['tlsSettings']
+        assert tls['serverName'] == 'localhost' and not tls.get('allowInsecure')
+        assert tls.get('enableSessionResumption', False) is resumption
+        tls['useSystemCA'] = True
         path = folder / user['id']
         path.mkdir(mode=0o700)
         core = Core(binary, path, port())
@@ -133,10 +175,10 @@ def run(binary, folder, baseline, stack):
         core.apply(config)
         return core, local
 
-    def connect(local):
-        source = stack.enter_context(socket.create_connection((HOST, local), timeout=TIMEOUT))
+    def connect(local, sockets=stack):
+        source = sockets.enter_context(socket.create_connection((HOST, local), timeout=TIMEOUT))
         source.sendall(b'open')
-        dest = stack.enter_context(sink.accept()[0])
+        dest = sockets.enter_context(sink.accept()[0])
         dest.settimeout(TIMEOUT)
         receive(dest, b'open')
         dest.sendall(b'ready')
@@ -207,6 +249,25 @@ def run(binary, folder, baseline, stack):
     assert second.running() and first.running() and server.running()
     exchange(stream, b'still active')
     result.update(baseline=baseline, server_pids=pids, added_client=True, revoked_client=True)
+    if not baseline:
+        # Adding a separate listener can restart Xray. Do it only after the
+        # continuity and telemetry measurements on the original listener.
+        for sock in stream:
+            sock.close()
+        opt = change('quick-create', name='Resumption', clientName='Opt-in', port=port(),
+                     protocol='vless', network='tcp', sessionResumption=True)
+        enabled_row = next(item for item in store.data['items'] if item['id'] == opt['id'])
+        enabled_core, enabled_port = client(enabled_row['clients'][0], resumption=True)
+        result['tls_probe_version'] = 'TLSv1.2'
+        for name, listener, expected in [('default', row, False), ('opt_in', opt, True)]:
+            inbound = next(item for item in server.applied['inbounds'] if item['tag'] == listener['id'])
+            tls = inbound['streamSettings']['tlsSettings']
+            assert tls.get('enableSessionResumption', False) is expected
+            reused = session_reused(listener['port'], folder / 'fullchain.pem')
+            assert reused is expected, f'Unexpected TLS session reuse for {name}: {reused}'
+            result['tls_reused_' + name] = reused
+        result.update(compare_open_times(connect, local, enabled_port))
+        assert first.running() and enabled_core.running() and server.running()
     print(json.dumps(result, sort_keys=True))
 
 

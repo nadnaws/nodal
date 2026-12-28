@@ -98,8 +98,11 @@ async function quickProfile(width){
    for(const event of ['input','change'])input.dispatchEvent(new Event(event,{bubbles:true}));
   };
   set('name','Test ${width}');set('clientName','Phone ${width}');set('port','${width+20000}');
+  if(f.sessionResumption.checked||f.sessionResumption.disabled)throw Error('Unexpected session ticket default');
+  f.sessionResumption.checked=true;
   if(${width}===1440){
    set('network','ws');
+   if(f.sessionResumption.checked||!f.sessionResumption.disabled)throw Error('Stale session setting');
    document.querySelector('#connectionOptions').open=true;
    set('address','192.0.2.44');set('sni','test.invalid');set('host','edge.example.org');set('path','/first');
   }
@@ -253,6 +256,13 @@ async function main(){
    if(tab==='clients')await clients(width);
    if(tab==='activity')await activity();
    if(tab==='overview')await telemetry(width);
+   if(tab==='settings'){
+    await click('#screen [data-action="connection-check"]');
+    await click('#layer [data-action="measure-panel"]');
+    await until("document.querySelector('#probeResult')?.textContent.includes('5 of 5')",'panel response time');
+    assert(await page("document.querySelector('#probeResult').textContent.includes('Median response')"));
+    await dismiss();
+   }
    const form={inbounds:['edit:new::','protocol'],xray:['route:dns','dns']}[tab];
    if(form){
     const [action,name]=form;

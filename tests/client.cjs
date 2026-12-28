@@ -3,7 +3,7 @@ const vm=require('node:vm'),assert=require('node:assert/strict');
 const base=process.argv[2], key=process.argv[3];
 const nodes={};
 function element(){
- return {value:'',style:{setProperty(){}},classList:{add(){},remove(){},toggle(){}},dataset:{},setAttribute(){},focus(){},select(){},contains(){return false},querySelectorAll(){return[]},showModal(){this.open=true},close(){this.open=false}};
+ return {value:'',style:{setProperty(){}},classList:{add(){},remove(){},toggle(){}},dataset:{},setAttribute(){},focus(){},select(){},contains(){return false},querySelector(){return null},querySelectorAll(){return[]},showModal(){this.open=true},close(){this.open=false}};
 }
 const document={documentElement:element(),body:element(),querySelector:s=>nodes[s]||null,querySelectorAll:()=>[],addEventListener(){}};
 const window={matchMedia:()=>({matches:true}),scrollTo(){},addEventListener(){}};
@@ -21,8 +21,50 @@ async function request(path,options){
  }
  return fetch(url,options);
 }
-const ctx=vm.createContext({document,window,localStorage:{getItem(){},setItem(){}},console,fetch:request,URL,URLSearchParams,AbortController,setTimeout,clearTimeout,setInterval,clearInterval});
+const ctx=vm.createContext({document,window,localStorage:{getItem(){},setItem(){}},console,performance,fetch:request,URL,URLSearchParams,AbortController,setTimeout,clearTimeout,setInterval,clearInterval});
 const run=s=>vm.runInContext(s,ctx);
+function testSessionResumption(){
+ for(const quick of [false,true]){
+  const markup=run('inboundFields({},'+quick+')');
+  assert.match(markup,/name="sessionResumption"\s+aria-describedby="sessionResumptionHint"/);
+  assert.match(markup,/native Xray JSON.*handshakes.*ping/);
+ }
+ assert.match(run('inboundFields({sessionResumption:true})'),/name="sessionResumption" checked/);
+ const base='protocol=vless&network=tcp';
+ const opt='&sessionResumption=on';
+ const config=query=>run("transportPayload(new URLSearchParams('"+query+"')).sessionResumption");
+ assert.equal(config(base),false);
+ assert.equal(config(base+opt),true);
+ for(const query of ['protocol=vmess&network=tcp','protocol=vless&network=ws',base+'&fingerprint=chrome']){
+  assert.equal(config(query+opt),false);
+ }
+ assert.equal(run("quickPayload(new URLSearchParams('name=A&clientName=B&"+base+opt+"')).sessionResumption"),true);
+ const row="{protocol:'vless',network:'tcp',sessionResumption:true}";
+ assert.equal(run("recordPayload(new URLSearchParams('network=tcp"+opt+"'),"+row+",null,false).sessionResumption"),true);
+ assert.equal(run("clonePayload(new URLSearchParams('"+opt+"'),"+row+").sessionResumption"),true);
+ assert.equal(run('clonePayload(new URLSearchParams(),'+row+').sessionResumption'),false);
+ assert.equal(run("clonePayload(new URLSearchParams('"+opt+"'),{..."+row+",fingerprint:'chrome'}).sessionResumption"),false);
+ // Clearing the option must survive switching back to a compatible connection.
+ const ids=['#sessionResumptionOptions','#sniHint','#endpointHint','#networkHint','#networkOptions','#pathOptions'];
+ for(const id of ids)nodes[id]=element();
+ const fields={};
+ for(const key of ['protocol','network','tlsMin','alpn','sni','host','authority','fingerprint','address','sessionResumption',
+  'vision','path','multiMode','method','udpIdleTimeout'])fields[key]={...element(),parentElement:{firstChild:{}}};
+ fields.protocol.value='vless';fields.network.value='tcp';
+ ctx.resumptionForm={elements:fields};
+ run('wireTransport(resumptionForm,{})');
+ for(const [key,value] of [['fingerprint','chrome'],['network','ws'],['protocol','vmess']]){
+  const input=fields[key],original=input.value;
+  fields.sessionResumption.checked=true;
+  input.value=value;input.onchange();
+  assert(nodes['#sessionResumptionOptions'].hidden&&fields.sessionResumption.disabled);
+  input.value=original;input.onchange();
+  assert(!nodes['#sessionResumptionOptions'].hidden&&!fields.sessionResumption.disabled);
+  assert.equal(fields.sessionResumption.checked,false);
+ }
+ delete ctx.resumptionForm;
+ for(const id of ids)delete nodes[id];
+}
 async function test(){
  const html=await (await fetch(base+'/')).text();
  for(const [,id] of html.matchAll(/ id="([^"]+)"/g))nodes['#'+id]=element();
@@ -31,6 +73,11 @@ async function test(){
  assert(nodes['#consoleApp'].hidden);
  assert.equal(requests.length,0);
  const submit=async value=>{nodes['#authSecret'].value=value;await nodes['#authForm'].onsubmit({preventDefault(){}})};
+ const challenge=(ray,status=403)=>new Response('<html>challenge</html>',{status,headers:{'cf-mitigated':'challenge','cf-ray':ray}});
+ ctx.fetch=async()=>challenge('1234567890abcdef-SIN');
+ await submit('293000');
+ assert.match(nodes['#authError'].textContent,/Cloudflare.*1234567890abcdef-SIN/);
+ ctx.fetch=request;
  await submit('293000');
  assert.equal(nodes['#authError'].textContent,'Incorrect PIN. Try again.');
  assert(nodes['#consoleApp'].hidden);
@@ -55,6 +102,26 @@ async function test(){
  assert(run('settingsView()').includes('Lock now'));
  assert(run('inboundView()').includes('New inbound'));
  assert(run('settingsView()').includes('HTTPS panel'));
+ assert(run('settingsView()').includes('Connection check'));
+ nodes['#probeResult']=element();
+ run("act('connection-check')");
+ assert.match(nodes['#layer'].innerHTML,/sudo nodal cloudflare-check/);
+ await run("act('measure-panel')");
+ assert.equal(requests.filter(path=>path==='/api/ping').length,5);
+ assert.match(nodes['#probeResult'].innerHTML,/5 of 5.*Median response/s);
+ let probes=0;
+ ctx.fetch=async()=>{probes++;return challenge('<bad>',200)};
+ await run("act('measure-panel')");
+ assert.equal(probes,1);
+ assert.match(nodes['#probeResult'].textContent,/Cloudflare/);
+ assert.doesNotMatch(nodes['#probeResult'].textContent,/bad|html/);
+ assert(run('challengePaused'));
+ run("act('close')");
+ ctx.fetch=async()=>new Response('Forbidden',{status:403});
+ await assert.rejects(run("request('ping')"),e=>e.status===403&&!e.challenge);
+ ctx.fetch=request;
+ await run('refresh(true)');
+ assert(!run('challengePaused'));
  assert(run('processesView()').includes('Routing and DNS'));
  assert(run('overview()').includes('5 hours'));
  assert(run('inboundFields({})').includes('Hysteria 2'));
@@ -73,6 +140,7 @@ async function test(){
   assert(run('inboundFields({})').includes('name="'+name+'"'));
  }
  assert(run('inboundFields({},true)').includes('name="vision" checked'));
+ testSessionResumption();
  run("const beforeNames=inventory;inventory={...inventory,tlsNames:['test.invalid','Alias.Example.org','*.edge.example.org']}");
  for(const quick of [false,true]){
   const markup=run('inboundFields({},'+quick+')');

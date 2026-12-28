@@ -203,6 +203,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200,data,mime)
         if not self.server.auth.check(self.token()):
             return self.send(401)
+        if path=='/api/ping':
+            return self.send(200,dict(ok=True))
         if path=='/api/status':
             return self.send(200,dict(host=self.server.monitor.snapshot(),version=VERSION,
                 events=self.server.activity.recent(20),xrayVersion=self.server.xray_version,
