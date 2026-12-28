@@ -13,7 +13,7 @@ async function request(path,options){
  requests.push(url.pathname);
  return fetch(url,options);
 }
-const ctx=vm.createContext({document,window,localStorage:{getItem(){},setItem(){}},console,fetch:request,URLSearchParams,AbortController,setTimeout,clearTimeout,setInterval,clearInterval});
+const ctx=vm.createContext({document,window,localStorage:{getItem(){},setItem(){}},console,fetch:request,URL,URLSearchParams,AbortController,setTimeout,clearTimeout,setInterval,clearInterval});
 const run=s=>vm.runInContext(s,ctx);
 async function test(){
  const html=await (await fetch(base+'/')).text();
@@ -29,11 +29,18 @@ async function test(){
  await submit(key);
  assert(!nodes['#consoleApp'].hidden);
  await run('refresh(true)');
+ assert.deepEqual(JSON.parse(run('JSON.stringify(liveReadings().map(p=>[p.x,p.down,p.up]))')),[[0,1,2],[1,2,1]]);
+ assert.equal(run('host.history[1][0]-host.history[0][0]'),5);
  assert(run('overview()').includes('Network activity'));
  assert(run('overview()').includes('2 logical CPUs'));
  assert(run('overview()').includes('Xray process'));
  assert(run('overview()').includes('class="line download-line"'));
+ assert(run('overview()').includes('class="line upload-line"'));
  assert(!run('overview()').includes('NaN'));
+ assert(run('liveGraph([],false)').includes('Collecting'));
+ const idleGraph=run('liveGraph([{time:100,x:0,down:0,up:0},{time:105,x:1,down:0,up:0}],false)');
+ assert(idleGraph.includes('No traffic'));
+ assert.doesNotMatch(idleGraph,/NaN|Infinity/);
  assert(!run('inboundView()').includes('<script>'));
  assert(run('inboundView()').includes('&lt;script&gt;'));
  assert(run('processesView()').includes('Running'));
@@ -44,9 +51,15 @@ async function test(){
  assert(run('overview()').includes('5 hours'));
  assert(run('inboundFields({})').includes('Hysteria 2'));
  assert(run('inboundFields({})').includes('XHTTP'));
+ assert.deepEqual(Array.from(run('Object.keys(names)')).sort(),['activity','clients','inbounds','overview','settings','xray']);
+ assert(run("commands('Clients')").includes('data-action="clients"'));
+ assert(!run("liveCatalog('clients')").includes('edit:details:'));
  for(const view of ['overview()','inboundView()']){
-  assert(run(view).includes('edit:quick::'));
-  assert(run(view).includes('Create your first profile'));
+  const markup=run(view);
+  for(const action of ['edit:quick::','edit:new::','add-client']){
+   assert(markup.includes('data-action="'+action+'"'),view+' missing '+action);
+  }
+  assert(markup.includes('Create your first profile'));
  }
  for(const name of ['address','sni','alpn','host','authority','multiMode','fingerprint']){
   assert(run('inboundFields({})').includes('name="'+name+'"'));
@@ -119,11 +132,13 @@ async function test(){
  assert(nodes['#layer'].innerHTML.includes('&lt;img&gt;'));
  assert(!run('JSON.stringify(inventory)').includes('secret'));
  const uid=run('inventory.items[0].clients[0].id');
- for(const view of ['overview()','inboundView()']){
-  assert(run(view).includes('edit:profile:'+rid+':'+uid));
-  assert(run(view).includes('&lt;img&gt;'));
-  assert(!run(view).includes('vless://'));
+ for(const view of ['overview()','inboundView()',"liveCatalog('clients')"]){
+  const markup=run(view);
+  assert(markup.includes('edit:profile:'+rid+':'+uid),view+' missing single-client profile');
+  assert(markup.includes('&lt;img&gt;'),view+' missing escaped client');
+  assert.doesNotMatch(markup,/<img>|<script>|vless:\/\//i);
  }
+ assert(run("liveCatalog('clients')").includes('edit:details:'+rid+':'+uid));
  run("act('edit:details:"+rid+":"+uid+"')");
  assert(nodes['#layer'].innerHTML.includes('Subscription QR'));
  run("act('close')");
@@ -170,6 +185,21 @@ async function test(){
  await run(`(async()=>{const save=manage({...quickPayload(new URLSearchParams('name=Dismissed&clientName=Tablet&protocol=vless&network=tcp&port=8501&tlsMin=1.3&vision=on')),confirmed:true,revision:inventory.revision});closeSheet();await save})()`);
  assert.equal(run('inventory.revision'),rev+2);
  assert(!nodes['#layer'].open);
+ // Exercise sorting and filtering on three real records without rewriting
+ // server order or requesting fresh credentials.
+ const ports=()=>Array.from(run("catalogData('inbounds').entries.map(e=>e.row.port)"));
+ const unsorted=Array.from(run("inventory.items.map(r=>r.port)"));
+ const previousRequests=requests.length;
+ run("liveCatalogAct('catalog:sort:port')");
+ assert.deepEqual(ports(),[8443,8500,8501]);
+ run("liveCatalogAct('catalog:sort:port')");
+ assert.deepEqual(ports(),[8501,8500,8443]);
+ run("catalogState.text=' pHoNe '");
+ assert.deepEqual(ports(),[8500]);
+ assert.deepEqual(Array.from(run("catalogData('clients').entries.map(e=>e.client.name)")),['Phone']);
+ run("liveCatalogAct('catalog:clear')");
+ assert.deepEqual(ports(),unsorted);
+ assert.equal(requests.length,previousRequests);
  for(const name of ['Dismissed','Quick']){
   const row=run("inventory.items.find(i=>i.name==='"+name+"')");
   await run(`manage({action:'delete-client',id:'${row.id}',client:'${row.clients[0].id}',confirmed:true,revision:inventory.revision})`);
@@ -232,16 +262,31 @@ async function test(){
  assert.equal(document.documentElement.dataset.theme,'oled');
  run("act('cpu')");
  assert(nodes['#layer'].innerHTML.includes('CPU history'));
- run("stageRoutes(routes(),inventory.revision)");
+ await run("act('activity')");
+ assert(!nodes['#layer'].open);
+ assert(nodes['#screen'].innerHTML.includes('id="downloadEvents"'));
+ assert(nodes['#screen'].innerHTML.includes('new client'));
+ assert(!nodes['#screen'].innerHTML.includes('vless://'));
+ run("activityResult='failed'");
+ assert(run("selectedActivity().some(e=>e.action==='unlock'&&!e.ok)"));
+ assert(run("selectedActivity().every(e=>!e.ok)"));
+ run("activityResult='ok';activityLimit=10");
+ assert.equal(run("selectedActivity().length"),10);
+ assert(run("selectedActivity().every(e=>e.ok)"));
+ run("stageRoutes(routes(),inventory.revision);catalogState.text='private client name'");
+ const pendingActivity=run('loadActivity()');
  run("act('lock')");
+ await pendingActivity;
  assert(nodes['#consoleApp'].hidden);
  assert.equal(nodes['#screen'].innerHTML,'');
  assert.equal(run('token'),'');
  assert.equal(run('host'),null);
  assert.equal(run('routingDraft'),null);
+ assert.equal(run('catalogState.text'),'');
+ assert.equal(run('activity'),null);
  assert.equal(run('JSON.stringify(statusInfo)'),'{}');
  assert.equal(nodes['#layer'].innerHTML,'');
  assert(requests.includes('/api/lock'));
- console.log('PASS: authenticated client, server metrics, 4 pages, TLS setup, quick profiles, transport fields, exports, QR, routes, redaction, activity, lifecycle, escaping, themes and lock');
+ console.log('PASS: authenticated client, server metrics, six navigation destinations, TLS setup, quick profiles, transport fields, clients, exports, QR, routes, redaction, activity, lifecycle, escaping, themes and lock');
 }
 test().catch(e=>{console.error(e);process.exit(1)});

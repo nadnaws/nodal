@@ -1,4 +1,4 @@
-# Nodal Standalone 0.4.3
+# Nodal Standalone 0.5.0
 
 Nodal manages one Ubuntu host. The PIN console, client records, traffic accounting, HTTPS subscriptions, TLS setup and service controls are native Nodal components. A bundled Xray-core process handles network traffic. No external dashboard or database server is required.
 
@@ -39,10 +39,10 @@ Leave advanced fields blank to use the configured domain. **Address** is the DNS
 Use an interactive shell on Ubuntu Server 22.04 or 24.04 with systemd 249+, tar, gzip, Bash and coreutils. The installer prepares Python 3, OpenSSL, CA certificates and Certbot before PIN setup. If packages are missing it needs access to Ubuntu mirrors. It enables Universe if APT cannot find Certbot. The Ubuntu Certbot timer is enabled for automatic renewal. An existing Certbot installation is reused. The installer contains Linux AMD64 and ARM64 builds. Check the SHA-256 digest against a trusted copy before running with administrator privileges.
 
 ```bash
-sudo bash nodal-install-0.4.3.sh
+sudo bash nodal-install-0.5.0.sh
 ```
 
-From an extracted source archive, use `sudo bash install.sh` instead. To check a self-contained package without installing it, use `bash nodal-install-0.4.3.sh --verify-only`. This tests integrity, not publisher identity. The first installation prompts twice for a six-digit PIN. An upgrade of a marked standalone installation reuses the verifier, settings, client credentials and usage records. Back up before upgrading. A fresh installation starts the service and enables autostart.
+From an extracted source archive, use `sudo bash install.sh` instead. To check a self-contained package without installing it, use `bash nodal-install-0.5.0.sh --verify-only`. This tests integrity, not publisher identity. The first installation prompts twice for a six-digit PIN. An upgrade of a marked standalone installation reuses the verifier, settings, client credentials and usage records. Back up before upgrading. A fresh installation starts the service and enables autostart.
 
 After the startup check, the installer offers setup for missing HTTPS and client TLS identities. Rerun `sudo nodal setup` at any time. The panel has its own IP access policy and PIN. Clients use their own ports, even when both services share a certificate. Declining client TLS leaves clients disabled until setup is complete.
 
@@ -143,6 +143,8 @@ Shared software, external certificate originals, custom backups outside Nodal di
 
 ## How the console works
 
+- Use the floating navigation bar to switch between Overview, Inbounds, Clients, Xray and Activity. On phones it sits at the bottom. The gear opens Settings. The appearance button switches between Light, Dark and OLED. Search (Ctrl/⌘ K) finds commands, inbounds and client names.
+- Expand an inbound to manage individual clients or use the Clients page to search across all inbounds. Open a traffic chart to inspect historical rates. The Activity page filters and exports recent console actions as JSON.
 - The overview samples Linux counters every five seconds. History and activity are memory-only. The client online indicator means recent observed traffic within 60 seconds. Usage-based limits are enforced on polling boundaries.
 - Inbounds and clients support quotas, UTC reset schedules, expiry, start after first use, bulk creation, copying, cloning, import and export. Templates create fresh credentials. To preserve credentials use a full backup. Share links, QR codes and subscription URLs are bearer credentials.
 - The Xray page edits DNS, static hosts, routing order, outbounds and balancers. The built-in private destination block precedes user rules. Optional Geo matches require the corresponding dataset. The generated preview masks credentials. Applying a changed runtime configuration can disconnect active clients.

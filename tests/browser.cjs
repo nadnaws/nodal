@@ -25,7 +25,8 @@ browser.stdio[4].on('data',part=>{
    pending.get(obj.id)(obj);
    pending.delete(obj.id);
   }else if(obj.method==='Runtime.exceptionThrown'){
-   errors.push(obj.params.exceptionDetails.text);
+   const details=obj.params.exceptionDetails;
+   errors.push(details.exception?.description||details.text);
   }
  }
 });
@@ -40,7 +41,7 @@ function command(method,params={}){
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function page(expression){
  const r=await command('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});
- if(r.exceptionDetails)throw Error(r.exceptionDetails.text);
+ if(r.exceptionDetails)throw Error(r.exceptionDetails.exception?.description||r.exceptionDetails.text);
  return r.result.value;
 }
 async function until(expr,label){
@@ -50,10 +51,43 @@ async function until(expr,label){
  }
  throw Error('Timed out waiting for '+label);
 }
+async function click(selector){
+ // A hidden desktop-only control must not count as working mobile navigation.
+ await until(`(()=>{
+  const target=[...document.querySelectorAll(${JSON.stringify(selector)})]
+   .find(el=>!el.disabled&&!el.closest('[inert]')&&el.getClientRects().length);
+  if(!target)return false;
+  target.scrollIntoView({block:'center',inline:'center',behavior:'instant'});
+  const r=target.getBoundingClientRect();
+  if(!target.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)))return false;
+  target.click();return true;
+ })()`,'clickable '+selector);
+}
+async function input(selector,value,event='input'){
+ await page(`(()=>{
+  const field=document.querySelector(${JSON.stringify(selector)});
+  field.value=${JSON.stringify(value)};
+  field.dispatchEvent(new Event('${event}',{bubbles:true}));
+ })()`);
+}
+async function dismiss(){
+ await click('#layer[open] [data-action=close]');
+ await until("!document.querySelector('#layer').open && !document.querySelector('#layer').innerHTML",'cleared dialog');
+}
+async function navigate(tab,width){
+ const selector=(tab==='settings'?'.shell-actions':'#nav')+' [data-page="'+tab+'"]';
+ await click(selector);
+ await until(`!!document.querySelector('${selector}[aria-current="page"]')`,tab);
+ await wait(170);
+ const layout=await page(`(()=>{
+  const screen=document.querySelector('#screen');
+  return [document.documentElement.scrollWidth,innerWidth,screen.innerText.length,
+   document.querySelectorAll('.shell-header [aria-current="page"]').length];
+ })()`);
+ assert(layout[0]<=layout[1]+1 && layout[2]>40 && layout[3]===1,tab+' layout failed at '+width+': '+layout);
+}
 async function quickProfile(width){
- const action='edit:quick::';
- await until(`!!document.querySelector('#screen [data-action="${action}"]')`,'quick profile launch');
- await page(`document.querySelector('#screen [data-action="${action}"]').click()`);
+ await click('#screen [data-action="edit:quick::"]');
  await until("!!document.querySelector('#record [name=network]')",'quick profile form');
  const fields=await page(`(()=>{
   const form=document.querySelector('#record'),f=form.elements;
@@ -92,8 +126,107 @@ async function quickProfile(width){
   assert.equal(details.path,'/first');
  }
  assert(details.copy);
- await page("document.querySelector('#layer [data-action=close]').click()");
- await until("!document.querySelector('#layer').open",'dismiss profile');
+ await dismiss();
+}
+async function telemetry(width){
+ const range=width<600?'5m':'15m';
+ if(width<600)await input('#screen .live-ranges select',range,'change');
+ else await click('#screen [data-action="telemetry:'+range+'"]');
+ await until(`document.querySelector('#screen .live-ranges select')?.value==='${range}' &&
+  !!document.querySelector('#screen [data-action="telemetry:${range}"][aria-pressed="true"]')`,'selected chart range');
+ const readings=await page(`(()=>{
+  const plot=document.querySelector('#screen .live-telemetry .live-plot');
+  plot.focus();
+  return ['Home','End'].map(key=>{
+   plot.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true}));
+   return plot.querySelector('.live-hair:not([hidden]) .live-tip')?.innerText;
+  });
+ })()`);
+ assert.match(readings[0],/↓ 1\.0 KiB\/s[\s\S]*↑ 2\.0 KiB\/s/);
+ assert.match(readings[1],/↓ 2\.0 KiB\/s[\s\S]*↑ 1\.0 KiB\/s/);
+ await click('#screen [data-action="telemetry:expand"]');
+ await until("!!document.querySelector('#layer[open] .live-plot')",'expanded network chart');
+ await dismiss();
+}
+async function inbounds(width){
+ await quickProfile(width);
+ await input('#find','phone '+width);
+ await until(`document.querySelectorAll('#rows [data-row]').length===1 &&
+  document.querySelector('#rows').innerText.includes('Test ${width}')`,'inbound filtered by client');
+ const expand='#rows [data-action^="catalog:expand:"]';
+ await until(`!!document.querySelector('${expand}[aria-expanded="true"]')`,'automatically expanded search match');
+ await click(expand);
+ await until(`!!document.querySelector('${expand}[aria-expanded="false"]') && !document.querySelector('#rows .lc-child')`,'collapsed clients');
+ await click(expand);
+ await until(`!!document.querySelector('${expand}[aria-expanded="true"]') &&
+  document.querySelector('#rows .lc-child')?.innerText.includes('Phone ${width}')`,'expanded client row');
+ await click('#rows .lc-child [data-action^="edit:details:"]');
+ assert.equal(await page("document.querySelector('#dialog-title').textContent"),'Phone '+width);
+ await dismiss();
+ for(const checked of [false,true]){
+  await click('#rows [role=switch]');
+  await click('#record input[name=confirmed]');
+  await click('#record [type=submit]');
+  await until(`!!document.querySelector('#rows [role=switch][aria-checked="${checked}"]') &&
+   !document.querySelector('#layer').open`,'persisted inbound switch '+checked);
+ }
+ await input('#find','');
+ await click('#screen [data-action="catalog:filters"]');
+ await until("!!document.querySelector('#record [name=state]') && !!document.querySelector('#record [name=protocol]')",'catalog filters');
+ await input('#record [name=protocol]','vmess','change');
+ await click('#record [type=submit]');
+ await until("!document.querySelector('#rows [data-row]')",'protocol filter excludes VLESS');
+ await click('#rows [data-action="catalog:clear"]');
+ await until("document.querySelectorAll('#rows [data-row]').length>=2",'restored inbounds');
+}
+async function clients(width){
+ const name='Tablet '+width;
+ await click('#screen [data-action="catalog:tab:online"]');
+ await until("!document.querySelector('#rows [data-row]')",'no online clients on idle test listeners');
+ await click('#screen [data-action="catalog:tab:all"]');
+ await until("document.querySelectorAll('#rows [data-row]').length>=2",'all clients');
+ await click('#screen [data-action=add-client]');
+ await until(`document.querySelectorAll('#layer [data-action^="edit:add:"]').length>=2`,'choose an inbound');
+ await click('#layer [data-action^="edit:add:"]');
+ await until("!!document.querySelector('#record [name=validity]')",'new-client form');
+ await input('#record [name=name]',name);
+ await input('#record [name=validity]','days','change');
+ await input('#record [name=startDays]','7');
+ assert(await page(`(()=>{
+  const form=document.querySelector('#record'),f=form.elements;
+  if(f.startDays.disabled||!f.expiry.disabled||!f.confirmed.required||form.checkValidity())return false;
+  f.confirmed.click();
+  if(!form.checkValidity())return false;
+  form.requestSubmit();return true;
+ })()`),'new client must require explicit confirmation before saving');
+ await until(`document.querySelector('#clientRows')?.innerText.includes('${name}')`,'saved client on selected inbound');
+ await dismiss();
+ await input('#find',name.toLowerCase());
+ await until(`document.querySelectorAll('#rows [data-row]').length===1 &&
+  document.querySelector('#rows').innerText.includes('${name}')`,'saved client in searchable catalog');
+ await click('#rows [data-action^="catalog:more:"]');
+ await click('#layer [data-action^="catalog:toggle:"]');
+ assert(await page("!!document.querySelector('#record input[name=confirmed]:required:not(:checked)')"),'client switch requires confirmation');
+ await dismiss();
+ await click('#rows [data-action^="edit:details:"]');
+ assert.equal(await page("document.querySelector('#dialog-title').textContent"),name);
+ await click('#layer [data-action^="edit:profile:"]');
+ await until(`document.querySelector('#shareValue')?.value.startsWith('vless://') &&
+  !!document.querySelector('#layer [aria-label="Scan to import"]')`,'active client profile after cancelling toggle');
+ await dismiss();
+ assert(!await page("document.querySelector('#screen').innerHTML.includes('vless://')"));
+ await input('#find','');
+}
+async function activity(){
+ await until("!!document.querySelector('#screen #downloadEvents') && !!document.querySelector('#screen #events li')",'activity history');
+ await input('#eventLimit','100','change');
+ await input('#eventFilter','failed','change');
+ await until(`[...document.querySelectorAll('#events li')].some(row=>/unlock/i.test(row.innerText)) &&
+  !/success/i.test(document.querySelector('#events').innerText)`,'failed PIN in activity history');
+ await input('#eventFilter','ok','change');
+ await input('#eventLimit','10','change');
+ await until(`document.querySelectorAll('#events li').length===10 &&
+  [...document.querySelectorAll('#events li')].every(row=>/success/i.test(row.innerText))`,'ten successful events');
 }
 async function main(){
  const {targetId}=await command('Target.createTarget',{url:'about:blank'});
@@ -101,38 +234,55 @@ async function main(){
  await command('Runtime.enable');
  await command('Page.navigate',{url:process.argv[2]});
  await until("typeof document.querySelector('#authForm')?.onsubmit==='function'",'form');
+ assert(await page("document.querySelector('#consoleApp').hidden && document.querySelector('#authSecret').type==='password'"));
+ const wrongPin=String((Number(process.argv[3])+1)%1000000).padStart(6,'0');
+ await input('#authSecret',wrongPin);
+ await page("document.querySelector('#authForm').requestSubmit()");
+ await until("document.querySelector('#authError').textContent.includes('Incorrect PIN') && document.querySelector('#consoleApp').hidden",'reject incorrect PIN');
  await page("document.querySelector('#authSecret').value="+JSON.stringify(process.argv[3])+";document.querySelector('#authForm').requestSubmit()");
  await until("!document.querySelector('#consoleApp').hidden && !document.querySelector('#consoleApp').inert && document.querySelector('#screen').innerText.length>40",'dashboard');
  for(const [width,height] of [[1440,960],[375,812]]){
   await command('Emulation.setDeviceMetricsOverride',{width,height,mobile:width<600,deviceScaleFactor:1});
-  for(const tab of ['inbounds','xray','settings','overview']){
-   await page(`document.querySelector('#nav [data-page="${tab}"]').click()`);
-   await until(`document.querySelector('#nav [aria-current="page"]')?.dataset.page==='${tab}'`,tab);
-   await wait(170);
-   const layout=await page('[document.documentElement.scrollWidth,innerWidth,document.querySelector("#screen").innerText.length]');
-   assert(layout[0]<=layout[1]+1 && layout[2]>40,tab+' layout failed at '+width+': '+layout);
-   if(tab==='inbounds')await quickProfile(width);
+  const theme=width<600?'dark':'light';
+  await click('.shell-actions [data-action=theme]');
+  await click('#layer [data-action=theme-'+theme+']');
+  assert.equal(await page("document.documentElement.dataset.theme"),theme);
+  for(const tab of ['inbounds','clients','activity','xray','settings','overview']){
+   await navigate(tab,width);
+   if(tab==='inbounds')await inbounds(width);
+   if(tab==='clients')await clients(width);
+   if(tab==='activity')await activity();
+   if(tab==='overview')await telemetry(width);
    const form={inbounds:['edit:new::','protocol'],xray:['route:dns','dns']}[tab];
    if(form){
     const [action,name]=form;
-    await page(`document.querySelector('#screen [data-action="${action}"]').click()`);
+    await click('#screen [data-action="'+action+'"]');
     await until(`!!document.querySelector('#layer[open] #record [name="${name}"]')`,action);
     if(tab==='inbounds'){
      const transport=await page(`(()=>{const f=document.querySelector('#record').elements;f.protocol.value='hysteria';
        f.protocol.dispatchEvent(new Event('change',{bubbles:true}));return f.network.value})()`);
      assert.equal(transport,'hysteria');
     }
-    await page("document.querySelector('#layer [data-action=close]').click()");
-    await until("!document.querySelector('#layer').open",'dismiss form');
+    await dismiss();
    }
   }
+  await click('.shell-actions [data-action=command]');
+  await input('#commands','Tablet '+width);
+  await click('#search-results [data-action^="edit:details:"]');
+  assert.equal(await page("document.querySelector('#dialog-title').textContent"),'Tablet '+width);
+  await dismiss();
+  await click('.shell-actions [data-action=command]');
+  await input('#commands','Clients');
+  await click('#search-results [data-action=clients]');
+  await until(`!!document.querySelector('#nav [data-page=clients][aria-current="page"]') &&
+   !document.querySelector('#layer').open`,'command search navigation');
  }
- await page("document.querySelector('[data-action=operations]').click()");
- await until("!!document.querySelector('[data-action=lock]')",'lock option');
- await page("document.querySelector('[data-action=lock]').click()");
- await until("document.querySelector('#consoleApp').hidden && !document.querySelector('#screen').innerHTML",'session cleanup');
+ await click('.shell-actions [data-action=operations]');
+ await click('#layer [data-action=lock]');
+ await until(`document.querySelector('#consoleApp').hidden && !document.querySelector('#screen').innerHTML &&
+  !document.querySelector('#layer').innerHTML && !document.querySelector('#authSecret').value`,'session cleanup');
  assert.deepEqual(errors,[]);
- console.log('PASS Chrome PIN unlock, desktop and mobile navigation, VLESS quick profiles, SNI and Host, layout and lock.');
+ console.log('PASS Chrome PIN, desktop and mobile navigation, themes, traffic charts, quick profiles, SNI and Host, client creation and filtering, activity, search, layout and lock.');
 }
 main().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>{
  closing=true;

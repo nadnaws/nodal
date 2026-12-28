@@ -91,7 +91,7 @@ def install(first=True,any_ip=False):
     assert run('systemctl','is-enabled','nodal')=='enabled'
     assert run('stat','-c','%a:%U','/etc/nodal/pin')=='600:root'
     assert run('stat','-c','%a:%U','/etc/nodal/nodal.conf')=='600:root'
-    assert '0.4.3' in run(cli,'version')
+    assert '0.5.0' in run(cli,'version')
     run(cli,'status')
 
 def dns_fixture():

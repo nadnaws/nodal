@@ -4,6 +4,46 @@ const iconPaths={"nodal":"<path d=\"M4 18V8m0 5c0-6 10-6 10 0v5M17 18h4\"/>","ov
 Object.assign(iconPaths,{lock:iconPaths.lock||'<rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',save:'<path d="M5 4h12l3 3v13H4V4z"/><path d="M8 4v6h8V4M8 20v-6h8v6"/>',stop:'<rect x="6" y="6" width="12" height="12" rx="2"/>',up:'<path d="m6 11 6-6 6 6M12 5v15"/>'});
 iconPaths.down='<path d="m6 13 6 6 6-6M12 19V5"/>';
 iconPaths.oled='<circle cx="12" cy="12" r="8"/><path d="M12 4v16a8 8 0 0 0 0-16Z" fill="currentColor"/>';
+Object.assign(iconPaths,{
+ "Overview": "<rect x=\"3\" y=\"3\" width=\"7\" height=\"7\" rx=\"1.6\"/><rect x=\"14\" y=\"3\" width=\"7\" height=\"7\" rx=\"1.6\"/><rect x=\"3\" y=\"14\" width=\"7\" height=\"7\" rx=\"1.6\"/><rect x=\"14\" y=\"14\" width=\"7\" height=\"7\" rx=\"1.6\"/>",
+ "Inbounds": "<path d=\"M4 6.5 7 3h10l3 3.5L22 14v5a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-5z M2 14h6l2 3h4l2-3h6 M12 6v6m-3-3 3 3 3-3\"/>",
+ "Clients": "<path d=\"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 1 0 0 8 M16 3.5a4 4 0 0 1 0 7.5m2 4a4 4 0 0 1 4 4v2\"/>",
+ "Xray": "<path d=\"M2 12h5l3.2-9 4.1 18 3.1-9H22\"/>",
+ "Activity": "<path d=\"M3 5v5h5 M3.5 10a9 9 0 1 1 .9 7 M12 7v5l3 2\"/>",
+ "Settings": "<path d=\"M10 2h4l.8 2.6 2 .95 2.4-1.1 2.2 3.8-1.9 1.9.1 3.2 1.8 2.1-2.1 3.8-2.8-.9-1.8 1.1L14 22h-4l-.8-2.7-2-1-2.5 1-2.1-3.8L4.5 13v-2L2.6 8.5l2.1-3.8 2.6.95 1.9-1.2Z M15.4 12a3.4 3.4 0 1 1-6.8 0 3.4 3.4 0 1 1 6.8 0\"/>",
+ "search": "<path d=\"M18 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0M16 15.6l5.2 5.2\"/>",
+ "plus": "<path d=\"M12 4v16M4 12h16\"/>",
+ "down": "<path d=\"M12 3v17m-7-7 7 7 7-7\"/>",
+ "up": "<path d=\"M12 21V4m-7 7 7-7 7 7\"/>",
+ "sort": "<path d=\"M6 17V4M2 8l4-4 4 4m8-1v13m-4-4 4 4 4-4\"/>",
+ "expand": "<path d=\"M4 9V4h5M15 4h5v5m0 6v5h-5M9 20H4v-5\"/>",
+ "filter": "<path d=\"M3 7h4m4 0h10M3 17h10m4 0h4 M11 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M17 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0\"/>",
+ "dense": "<path d=\"M4 5h16M4 10h16M4 15h16M4 20h16\"/>",
+ "loose": "<path d=\"M4 4h16M4 12h16M4 20h16\"/>",
+ "pause": "<path d=\"M9 6v12M15 6v12\" stroke-width=\"2.7\"/>",
+ "play": "<path d=\"m8 5 11 7-11 7z\" fill=\"currentColor\"/>",
+ "more": "<g fill=\"currentColor\" stroke=\"none\"><circle cx=\"4\" cy=\"12\" r=\"2\"/><circle cx=\"12\" cy=\"12\" r=\"2\"/><circle cx=\"20\" cy=\"12\" r=\"2\"/></g>",
+ "chevron": "<path d=\"m9 6 6 6-6 6\"/>",
+ "lock": "<rect x=\"4.5\" y=\"10\" width=\"15\" height=\"11\" rx=\"2.5\"/><path d=\"M8 10V7a4 4 0 1 1 8 0v3M12 14v3\"/>",
+ "moon": "<path d=\"M21 14a9 9 0 1 1-11-11 9 9 0 0 0 11 11Z\"/>",
+ "sun": "<path d=\"M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5M17.5 17.5 19 19M5 19l1.5-1.5M17.5 6.5 19 5\"/>",
+ "copy": "<rect x=\"8\" y=\"8\" width=\"13\" height=\"13\" rx=\"2\"/><path d=\"M16 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2\"/>",
+ "close": "<path d=\"M6 6l12 12M18 6 6 18\"/>",
+ "refresh": "<path d=\"M21 3v6h-6M3 21v-6h6 M4 9a8.6 8.6 0 0 1 15-3l2 3M3 15l2 3a8.6 8.6 0 0 0 15-3\"/>",
+ "server": "<rect x=\"3\" y=\"3\" width=\"18\" height=\"7\" rx=\"2\"/><rect x=\"3\" y=\"14\" width=\"18\" height=\"7\" rx=\"2\"/><path d=\"M7 6.5h1M7 17.5h1\"/>",
+ "edit": "<path d=\"M4 16 16.5 3.5a2 2 0 0 1 3 0l1 1a2 2 0 0 1 0 3L8 20l-5 1zM15 5l4 4\"/>",
+ "link": "<path d=\"M10 14a5 5 0 0 0 7 0l3-3a5 5 0 1 0-7-7l-1 1M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1\"/>",
+ "download": "<path d=\"M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5\"/>",
+ "trash": "<path d=\"M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7\"/>",
+ "VLESS": "<path d=\"m2 4 7.5 16h4L6.2 4Zm7.1 0L14 14.6 19.1 4h-4.5l-.6 1.6L13.3 4Z\" stroke=\"none\" fill=\"currentColor\" transform=\"translate(1.2 0)\"/>",
+ "VMess": "<path d=\"M3 5l9 15 9-15H3Zm5.4 0L12 11l3.6-6\"/>",
+ "Trojan": "<path d=\"M12 2.7c3.5 2.6 6 2.8 8 3.2v5.3c0 5-4.6 8.7-8 10.3-3.5-1.6-8-5.3-8-10.3V5.9c2-.4 4.5-.6 8-3.2Z M9 11.6l2.1 2.2 4.2-4.3\"/>",
+ "Shadowsocks": "<path d=\"m2 10 20-7-7 18-4-7-9-4ZM11 14 22 3M11 14l-3 5 1-6\"/>",
+ "addUser": "<path d=\"M14 20v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M12 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M19 7v6m-3-3h6\"/>",
+ "qr": "<path d=\"M3 3h7v7H3ZM14 3h7v7h-7ZM3 14h7v7H3ZM14 14h3v3h-3ZM21 14v4M14 21h3m4 0h-.1\"/>",
+ "launch": "<path d=\"M6 18 18 6M6 6h12v12\"/>",
+ "bolt": "<path d=\"M14 2 4 14h7l-1 8 10-12h-7Z\"/>"
+});
 const icon=(name)=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(iconPaths[name]||'')+'</svg>';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
@@ -15,34 +55,10 @@ function chartTime(i,n,duration){const seconds=Math.round(duration*60*(n-1-i)/(n
 function chart(kind='network'){const d=chartData(kind),n=d.first.length,index=n-1,x=i=>i/(n-1)*600,y=v=>180-v/d.scale*180,curve=arr=>arr.reduce((path,v,i)=>{if(i===0)return `M0,${y(v).toFixed(2)}`;const mid=((x(i-1)+x(i))/2).toFixed(2);return path+` C${mid},${y(arr[i-1]).toFixed(2)} ${mid},${y(v).toFixed(2)} ${x(i).toFixed(2)},${y(v).toFixed(2)}`},''),area=arr=>`${curve(arr)} L600,180 L0,180 Z`;let guide=100,firstY=100-d.first[index]/d.scale*100,secondY=d.second?100-d.second[index]/d.scale*100:0;const series=(name,val,color,cls)=>`<div class="traffic-number" style="--series-color:var(${color})"><small><i></i>${name}</small><strong><b class="${cls}" style="font-weight:inherit">${val.toFixed(1)}</b> <span>${d.unit}</span></strong></div>`;return `<figure class="traffic-figure" data-chart="${kind}" data-index="${index}"><div class="traffic-readout">${series(kind==='cpu'?'CPU load':'Download',d.first[index],'--accent','readout-first')}${d.second?series('Upload',d.second[index],'--accent2','readout-second'):''}<span class="traffic-time">Latest</span></div><div class="line-chart"><div class="line-chart-labels">${[d.scale,d.scale*.75,d.scale*.5,d.scale*.25,0].map(v=>`<span>${v}${kind==='cpu'?'%':''}</span>`).join('')}</div><div class="line-chart-plot" tabindex="0" role="group" aria-label="${kind==='cpu'?'CPU history':'Network traffic history'}; use left and right arrows to inspect readings"><svg viewBox="0 0 600 180" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="${kind}-download" x1="0" y1="0" x2="0" y2="1"><stop stop-color="var(--accent)" stop-opacity=".36"/><stop offset="1" stop-color="var(--accent)" stop-opacity=".015"/></linearGradient><linearGradient id="${kind}-upload" x1="0" y1="0" x2="0" y2="1"><stop stop-color="var(--accent2)" stop-opacity=".21"/><stop offset="1" stop-color="var(--accent2)" stop-opacity=".01"/></linearGradient></defs><path d="${area(d.first)}" fill="url(#${kind}-download)"/>${d.second?`<path d="${area(d.second)}" fill="url(#${kind}-upload)"/><path class="line upload-line" d="${curve(d.second)}"/>`:''}<path class="line download-line" d="${curve(d.first)}"/></svg><i class="chart-guide" style="left:${guide}%"></i><i class="chart-point first-point" style="--series-color:var(--accent);left:${guide}%;top:${firstY}%"></i>${d.second?`<i class="chart-point second-point" style="--series-color:var(--accent2);left:${guide}%;top:${secondY}%"></i>`:''}</div></div><div class="line-chart-times">${[0,1,2,3,4].map(i=>chartTime(i,5,d.duration).replace(' ago','')).map(x=>`<span>${x}</span>`).join('')}</div></figure>`}
 function initCharts(base=document){$$('[data-chart]',base).forEach(figure=>{const d=chartData(figure.dataset.chart),n=d.first.length,plot=$('.line-chart-plot',figure);const show=i=>{i=Math.max(0,Math.min(n-1,i));figure.dataset.index=i;const x=i/(n-1)*100;$('.readout-first',figure).textContent=d.first[i].toFixed(1);$('.traffic-time',figure).textContent=chartTime(i,n,d.duration)+'';$('.chart-guide',figure).style.left=x+'%';const first=$('.first-point',figure);first.style.left=x+'%';first.style.top=100-d.first[i]/d.scale*100+'%';if(d.second){$('.readout-second',figure).textContent=d.second[i].toFixed(1);const second=$('.second-point',figure);second.style.left=x+'%';second.style.top=100-d.second[i]/d.scale*100+'%'}plot.setAttribute('aria-label',`${chartTime(i,n,d.duration)}: ${d.first[i]} ${d.unit}${d.second?', upload '+d.second[i]+' '+d.unit:''}. Use left and right arrows to inspect readings.`)};const move=e=>{const r=plot.getBoundingClientRect();if(r.width)show(Math.round((e.clientX-r.left)/r.width*(n-1)))};plot.onpointermove=move;plot.onpointerdown=move;plot.onpointerleave=()=>show(n-1);plot.onkeydown=e=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key)){e.preventDefault();show(e.key==='Home'?0:e.key==='End'?n-1:Number(figure.dataset.index)+(e.key==='ArrowLeft'?-1:1))}}})}
 
-function vital(name,glyph,value,detail,pct,caption){
- return `<div class="vital"><span class="vital-icon">${icon(glyph)}</span><div class="vital-text">
-  <div class="vital-label"><span>${name}</span><strong>${value}</strong></div>
-  <div class="vital-track" role="meter" aria-label="${name}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-valuetext="${pct}% utilization"><i style="--used:${pct}%"></i></div>
-  <div class="vital-detail"><span>${detail}</span><span>${caption}</span></div></div></div>`
-}
-
-function nodePicture(){return `<svg class="node-picture" aria-hidden="true" viewBox="0 0 160 126" fill="none">
- <defs>
-  <linearGradient id="metal" x1=".06" y1="0" x2=".85" y2="1"><stop stop-color="#fff"/><stop offset=".37" stop-color="#dfe1e7"/><stop offset=".86" stop-color="#b5bac3"/><stop offset="1" stop-color="#cdd1d8"/></linearGradient>
-  <linearGradient id="edge"><stop stop-color="#7c818a"/><stop offset=".025" stop-color="#dce0e6"/><stop offset=".08" stop-color="#9399a4"/><stop offset=".31" stop-color="#afb4bc"/><stop offset=".57" stop-color="#d8dbe2"/><stop offset=".625" stop-color="#f2f4f9"/><stop offset=".67" stop-color="#9ba1aa"/><stop offset=".76" stop-color="#606874"/><stop offset=".97" stop-color="#9196a0"/><stop offset="1" stop-color="#575d65"/></linearGradient>
-  <radialGradient id="shade"><stop stop-opacity=".68"/><stop offset="1" stop-opacity="0"/></radialGradient>
-  <g id="rack">
-   <path d="M9 29v16q0 6 10 8l68 14q11 2 19-2l40-19q6-3 6-8V22Z" fill="url(#edge)"/>
-   <path d="M14 24 55 5q6-3 15-2l73 13q16 3 4 10l-42 20q-7 4-19 2L17 34Q2 31 14 24Z" fill="url(#metal)" stroke="#fafaff" stroke-opacity=".75" stroke-width="1.1"/>
-   <path d="M22 43l13 2.6m5 1 6 1.2" stroke="#2b3039" stroke-width="3.5" stroke-linecap="round"/>
-   <circle cx="85" cy="56" r="2.2" fill="#41464d"/><circle cx="85" cy="56" r="1.45" fill="#79ffb9"/>
-   <path d="m112 53 31-15" stroke="#2d333d" stroke-width="6" stroke-dasharray="1.5 2.7"/>
-  </g>
- </defs>
- <ellipse cx="79" cy="101" rx="79" ry="24" fill="url(#shade)"/>
- <use href="#rack" y="47"/><use href="#rack" y="24"/><use href="#rack" y="1"/>
- <path d="m64 26 12-6m-9 4.4c15-7 27-2 18 2l-8 4m7 1 7 1.4" stroke="#646974" stroke-width="3.8" stroke-linecap="round"/>
-</svg>`}
 iconPaths.eye='<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.8"/>';
 iconPaths.eyeoff='<path d="M3 3l18 18M10 6.2A13 13 0 0 1 12 6c6.5 0 10 6 10 6a15 15 0 0 1-2.4 2.9M16.7 17A11 11 0 0 1 12 18c-6.5 0-10-6-10-6a15 15 0 0 1 3.1-3.6"/>';
 function setTheme(theme,remember=true){if(theme==='ultra')theme='dark';if(!['light','dark','oled'].includes(theme)||!document.documentElement)return false;document.documentElement.dataset.theme=theme;$$('[data-action="theme"]').forEach(control=>control.innerHTML=icon(theme==='light'?'sun':theme==='oled'?'oled':'moon'));if(remember){try{localStorage.setItem('nodal.monitor.theme',theme)}catch{}}return true}
-function restoreAppearance(){try{setTheme(localStorage.getItem('nodal.monitor.theme')||'dark',false)}catch{}}
+function restoreAppearance(){try{setTheme(localStorage.getItem('nodal.monitor.theme')||'light',false)}catch{}}
 
 let consoleLocked=true,secretRevealed=false;
 function resetAuthError(){
@@ -91,7 +107,7 @@ function startCosmos(run,w,h,x,y,reach,box){
  const canvas=$('#unlockStars'),ctx=canvas?.getContext?.('2d');
  if(!ctx||!window.requestAnimationFrame)return;
  const light=document.documentElement.dataset.theme==='light';
- const palette=light?['#34399f','#4b5bd1','#175eac','#7855c5']:['#fff','#f3faff','#a5ddff','#c5adff'];
+ const palette=light?['#00776f','#5576dc','#006660','#00988c']:['#fff','#f9e4d7','#ffc1a4','#ff7779'];
  const ratio=Math.min(window.devicePixelRatio||1,2,Math.sqrt(4200000/(w*h)));
  canvas.width=Math.ceil(w*ratio);canvas.height=Math.ceil(h*ratio);
  ctx.setTransform(ratio,0,0,ratio,x*ratio,y*ratio);
@@ -183,9 +199,9 @@ syncToolbar();
 
 // Session and measurements are kept in memory only.
 let token='',page='overview',range='5m',host=null,inventory={state:'off'};
-let timer,expiry,sequence=0,busy=false,offset=0,query='',filter='all',error='',deadline=0;
+let timer,expiry,sequence=0,busy=false,error='',deadline=0;
 const layer=$('#layer'),screenEl=$('#screen');
-const names={overview:'Overview',inbounds:'Inbounds',xray:'Xray',settings:'Settings'};
+const names={overview:'Overview',inbounds:'Inbounds',clients:'Clients',activity:'Activity',xray:'Xray',settings:'Settings'};
 function bytes(n){
  if(n==null)return '—';
  const i=Math.min(5,Math.floor(Math.log(Math.max(n,1))/Math.log(1024)));
@@ -213,15 +229,6 @@ function cpuDetails(){
  dialog('CPU history',`<div class="native-detail">${chartRange('cpu')}<div id="cpuPlot">${graph('cpu')}</div>${hint('History starts with the first measurements after Nodal starts.')}</div>`,true);
  initCharts(layer);
 }
-function shortcutStrip(){
- return `<nav class="tool-strip" aria-label="Server tools">${[['Host details','host','server'],['Activity log','events','logs'],['View config','config','config'],['Server commands','guide','menu']]
-  .map(([title,action,glyph])=>`<button type="button" class="tool-item" data-action="${action}"><span class="tool-icon">${icon(glyph)}</span>${title}${icon('chevron')}</button>`).join('')}</nav>`;
-}
-function meter(label,key){
- const [used,total]=host[key],pct=total?Math.round(used*1000/total)/10:0;
- return vital(label,key,total?bytes(used):'Off',bytes(total)+' total',pct,total?pct+'% used':'');
-}
-
 let saving=false,statusInfo={},sheetCounter=0,routingDraft=null;
 let autoInbounds=0,lastPoll=0;
 const GiB=1073741824;
@@ -880,41 +887,6 @@ function quickShortcut(){
  return inventory.state==='ready'&&inventory.domain&&!inventory.paused&&inventory.items.some(r=>r.clients.length)?quickButton():'';
 }
 function stateMessage(){return '<div class="card live-card">Waiting for Nodal…</div>'}
-function table(rows){
- if(!rows.length)return '<div class="card live-card"><h3>'+(inventory.items.length?'No matching inbounds':'No inbounds yet')+'</h3>'+
-  (inventory.items.length?hint('Try another client name, port or protocol.'):actionBtn('Create inbound','new',null,null,'primary'))+'</div>';
- const headings=['Inbound','State','Transport','Port','Traffic','All time','Expires'];
- return `<div class="card live-card data-table"><table><thead><tr>${headings.map(x=>`<th scope="col">${x}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>{
-  const clients=r.clients.length,online=r.clients.filter(isOnline).length;
-  const only=clients===1&&inventory.running&&r.clients[0].status==='Active'&&inventory.items.length>1;
-  const details=[statusBadge(r),esc(describe(r)),r.port,usage(r),bytes(lifetime(r)),esc(whenEnds(r))];
-  return `<tr><td>${actionBtn(esc(r.name)+' '+icon('chevron'),'row',r,null,'ghost small')}
-   <small>${clients} client${clients===1?'':'s'}${online?` · ${online} online`:''}</small>
-   ${only?actionBtn('Profile QR','profile',r,r.clients[0],'small ghost profile-shortcut'):''}</td>
-   ${details.map((s,i)=>`<td data-label="${headings[i+1]}">${s}</td>`).join('')}</tr>`;
- }).join('')}</tbody></table></div>`;
-}
-function matchInbound(r,term){
- if(![r.name,r.port,describe(r),r.network,r.protocol,r.address,r.sni,r.host,r.authority].join(' ').toLowerCase().includes(term)&&
-    !r.clients.some(c=>[c.name,c.comment].join(' ').toLowerCase().includes(term)))return false;
- switch(filter){
-  case 'enabled':return r.enabled;
-  case 'disabled':return !r.enabled;
-  case 'expired':return depleted(r)||r.clients.some(depleted);
-  case 'low':return [r,...r.clients].some(item=>['Expiring soon','Low quota'].includes(statusText(item)));
-  case 'online':return r.clients.some(isOnline);
-  default:return true;
- }
-}
-function list(){
- if(inventory.state!=='ready')return stateMessage();
- const term=query.toLowerCase().trim(),rows=inventory.items.filter(r=>matchInbound(r,term));
- offset=Math.max(0,Math.min(offset,Math.floor((rows.length-1)/pageSize())*pageSize()));
- return table(rows.slice(offset,offset+pageSize()))+(rows.length>pageSize()?
-  `<div class="pager"><button type="button" class="btn small" data-action="prev" ${offset?'':'disabled'}>Previous</button>
-  <span class="muted">${offset+1}–${Math.min(rows.length,offset+pageSize())} of ${rows.length}</span>
-  <button type="button" class="btn small" data-action="next" ${offset+pageSize()<rows.length?'':'disabled'}>Next</button></div>`:'');
-}
 function inboundSummary(){
  let up=0,down=0,all=0,clients=0,online=0;
  for(const r of inventory.items){
@@ -925,18 +897,6 @@ function inboundSummary(){
  ${metric('Clients',clients,`${online} online · 60s`)}${metric('Traffic',bytes(up+down),`↑ ${bytes(up)} · ↓ ${bytes(down)}`)}
  ${metric('All time',bytes(all),'Includes past resets')}</div>`;
 }
-function inboundView(){
- const ready=inventory.state==='ready';
- const head=pageHead('Inbounds',ready?'Updated '+when(inventory.timestamp):'Loading',btn(icon('refresh')+' Refresh','refresh')+
-  (ready?actionBtn('Actions','tools')+actionBtn(icon('plus')+' New inbound','new')+quickShortcut():''));
- if(!ready)return head+stateMessage();
- return head+profileStart()+inboundSummary()+`<div class="live-tools">
- <input type="search" id="find" placeholder="Find an inbound, client, host or port" aria-label="Search inbounds" value="${esc(query)}">
- <select id="state" aria-label="State">${options(filter,{all:'All states',enabled:'Enabled',disabled:'Disabled',expired:'Expired or depleted',low:'Expiring or low quota',online:'Online clients'})}</select>
- <select id="refreshInterval" aria-label="Auto-refresh inbounds">${options(autoInbounds,{0:'Manual refresh',5:'Every 5s',15:'Every 15s',30:'Every 30s',60:'Every minute'})}</select></div>
- <div id="rows">${list()}</div>`;
-}
-
 // Routing drafts stay in the unlocked tab. Capture the revision together with the
 // first edit so a concurrent change is never overwritten by a later refresh.
 const routeDefaults=()=>({dns:[],hosts:{},outbounds:[],rules:[],balancers:[]});
@@ -1128,22 +1088,636 @@ function routeAction(code){
  if(key==='outbounds')setOutboundMode(form);
 }
 
+
+// Host history contains Unix seconds, received KiB/s, sent KiB/s and CPU usage.
+function liveReadings(){
+ const samples=(host?.history||[]).filter(p=>Number.isFinite(p[0])&&Number.isFinite(p[1])&&Number.isFinite(p[2]));
+ if(!samples.length)return [];
+ const end=samples.at(-1)[0],cutoff=end-parseInt(range,10)*60;
+ const rows=samples.filter(p=>p[0]>=cutoff);
+ const start=rows[0][0],elapsed=end-start;
+ // Timestamps have second resolution. Keep every observation if the host clock repeats.
+ const timed=elapsed>0&&rows.every((p,i)=>!i||p[0]>rows[i-1][0]);
+ return rows.map(([time,down,up],i)=>({time,down,up,x:timed?(time-start)/elapsed:i/Math.max(1,rows.length-1)}));
+}
+function liveRate(rate,precise=false){
+ if(!Number.isFinite(rate))return ['—',''];
+ const units=['KiB/s','MiB/s','GiB/s','TiB/s'];
+ let unit=0;
+ while(rate>=1024&&unit<units.length-1){rate/=1024;unit++}
+ const value=precise||rate>0&&rate<1?rate.toFixed(2).replace(/0$/,''):rate.toFixed(rate>=100?0:1);
+ return [value,units[unit]];
+}
+function liveClock(t,seconds=true){
+ const d=new Date(t*1000);
+ return [d.getHours(),d.getMinutes(),...(seconds?[d.getSeconds()]:[])].map(n=>String(n).padStart(2,'0')).join(':');
+}
+function liveDescription(p){
+ return `${liveClock(p.time)}, download ${liveRate(p.down,true).join(' ')}, upload ${liveRate(p.up,true).join(' ')}`;
+}
+function liveCurve(points,key,peak,full){
+ // Bound the SVG size for long windows without losing short peaks or troughs.
+ // Inspection always uses every original reading.
+ const step=Math.ceil(points.length/(full?720:360)),last=points.length-1;
+ let path='',prevX=0,prevY;
+ function add(index){
+  const p=points[index],x=+(1000*p.x).toFixed(2),y=+(200-184*p[key]/(peak||1)).toFixed(2);
+  const mid=(prevX+x)/2;
+  path+=index?` C${mid} ${prevY} ${mid} ${y} ${x} ${y}`:`M${x} ${y}`;
+  prevX=x;prevY=y;
+ }
+ add(0);
+ for(let i=1;i<last;i+=step){
+  let low=i,high=i;
+  for(let j=i+1;j<Math.min(i+step,last);j++){
+   if(points[j][key]<points[low][key])low=j;
+   if(points[j][key]>points[high][key])high=j;
+  }
+  add(Math.min(low,high));
+  if(high!==low)add(Math.max(low,high));
+ }
+ add(last);
+ const id='live-'+key+(full?'-wide':'');
+ return `<path d="${path} L1000 200 H0Z" fill="url(#${id})"/>
+ <path class="line ${key==='down'?'download':'upload'}-line" d="${path}" fill="none" stroke="var(--${key})"
+ stroke-width="${key==='down'?2.15:1.9}" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`;
+}
+function liveGraph(points,full){
+ if(points.length<2)return '<div class="live-wait" role="status">Collecting the first two readings…</div>';
+ const latest=points.at(-1),start=points[0].time,span=latest.time-start;
+ const peak=points.reduce((v,p)=>Math.max(v,p.down,p.up),0);
+ const ticks=span<=0?1:span<6?2:7;
+ return `<div class="live-plot" tabindex="0" role="slider" aria-label="Network activity history. Use arrow keys to inspect readings."
+ aria-valuemin="1" aria-valuemax="${points.length}" aria-valuenow="${points.length}" aria-valuetext="${liveDescription(latest)}">
+ <svg viewBox="0 0 1000 200" preserveAspectRatio="none" aria-hidden="true"><defs>
+ ${['down','up'].map(c=>`<linearGradient id="live-${c}${full?'-wide':''}" x1="0" y1="0" x2="0" y2="1">
+ <stop stop-color="var(--${c})" stop-opacity="${c==='down'?.29:.18}"/><stop offset="1" stop-color="var(--${c})" stop-opacity=".015"/></linearGradient>`).join('')}
+ </defs>${[0,50,100,150,200].map(y=>`<path d="M0 ${y}H1000" stroke="var(--edge)" stroke-dasharray="${y===200?'none':'3 5'}" vector-effect="non-scaling-stroke"/>`).join('')}
+ ${liveCurve(points,'down',peak,full)}${liveCurve(points,'up',peak,full)}</svg>
+ ${peak?'':'<span class="live-idle">No traffic in this window</span>'}
+ <div class="live-hair" aria-hidden="true" hidden><div class="live-tip"><strong></strong><span></span><span></span></div></div>
+ </div><div class="live-axis${span<360?' with-seconds':''}" aria-hidden="true">
+ ${Array.from({length:ticks},(_,i)=>`<span>${liveClock(ticks===1?latest.time:start+Math.round(span*i/(ticks-1)),span<360)}</span>`).join('')}</div>`;
+}
+function liveRanges(full){
+ const presets=['5m','15m','60m','300m'];
+ const short=v=>parseInt(v,10)>=60?parseInt(v,10)/60+'h':v;
+ return `<div class="live-tools-wrap"><div class="live-ranges" role="group" aria-label="Network history window">
+ ${presets.map(v=>`<button type="button" aria-pressed="${range===v}" data-action="telemetry:${v}" title="${windows[v]}">${short(v)}</button>`).join('')}
+ <span class="live-picker${presets.includes(range)?'':' selected'}"><span aria-hidden="true">${short(range)}</span>${icon('chevron')}
+ <select aria-label="Network history window">${options(range,windows)}</select></span></div>
+ ${full?'':`<button class="live-expand" type="button" data-action="telemetry:expand" aria-label="Expand graph" title="Expand graph">${icon('expand')}</button>`}</div>`;
+}
+function liveChartContent(full){
+ const points=liveReadings(),latest=points.at(-1);
+ const rate=(key,label)=>{
+  const [value,unit]=liveRate(latest?.[key]);
+  return `<div><div class="live-legend live-${key}">${icon(key)}${label}</div><div class="live-rate">${value}<small>${unit}</small></div></div>`;
+ };
+ const clients=full&&inventory.state==='ready'?inventory.items.flatMap(item=>item.clients||[]):null;
+ return `<div class="live-levels">${rate('down','Download')}${rate('up','Upload')}
+ ${clients?`<div class="live-clients"><div class="live-legend">${icon('Clients')}Online clients</div><div class="live-rate">${clients.filter(isOnline).length}<small>/ ${clients.length}</small></div></div>`:''}
+ ${liveRanges(full)}</div>${liveGraph(points,full)}
+ ${full?`<div class="live-summary"><span>Interface counters <b>${bytes(host.traffic)}</b></span>${latest?`<span>Latest reading <b>${liveClock(latest.time)}</b></span>`:''}</div>`:''}`;
+}
+function liveServerArt(){
+ return `<svg class="live-art" viewBox="0 0 190 171" aria-hidden="true">
+ <defs>
+ <linearGradient id="live-slab"><stop stop-color="#c2dada"/><stop offset=".05" stop-color="#f2ffff"/><stop offset=".45" stop-color="#c2dada"/><stop offset=".49" stop-color="#f2ffff"/><stop offset=".55" stop-color="#8daeb4"/><stop offset=".93" stop-color="#a6c5ca"/><stop offset="1" stop-color="#c2dada"/></linearGradient>
+ <linearGradient id="live-roof" x2=".35" y2="1"><stop stop-color="white"/><stop offset=".7" stop-color="#f2ffff"/><stop offset="1" stop-color="#d6f5f3"/></linearGradient>
+ <g id="live-unit">
+ <path d="M13 51 93 14l82 37v14q0 4-6 7l-66 32q-9 4-17 0L19 72q-6-3-6-7Z" fill="url(#live-slab)" stroke="var(--rim)" stroke-opacity=".22"/>
+ <path d="M19 45 86 14Q94 10 102 14l67 31q12 6 0 12l-67 32q-8 4-16 0L19 57Q7 51 19 45Z" fill="url(#live-roof)" stroke="white" stroke-width="1.4"/>
+ <path d="M18 57 86 89q8 4 16 0l67-32" stroke="white" fill="none" stroke-width="1.4"/>
+ <g transform="translate(26 66) skewY(25.5)" fill="${inventory.running?'var(--led)':'#999'}">
+ <rect y="-2" width="38" height="4" rx="2" fill="var(--slot)"/>
+ <rect y="-1.6" x="1" width="35" height="3.2" rx="1.6"/><circle cx="47" r="2"/><circle cx="54" r="2" fill="var(--lamp)"/></g>
+ <g transform="translate(110 90) skewY(-25.5)" stroke="var(--vent)" stroke-opacity=".6" stroke-width="1.5" stroke-linecap="round">
+ ${Array.from({length:17},(_,j)=>`<path d="M${(j*3.15).toFixed(2)} 0v6"/>`).join('')}</g></g>
+ </defs><use href="#live-unit" y="46"/><use href="#live-unit" y="23"/><use href="#live-unit"/>
+ <g transform="matrix(.31 .148 -.31 .148 71 30)">
+ <text x="2" y="55" fill="#132224" font-family="Arial, Helvetica, sans-serif" font-weight="800" font-size="65" letter-spacing="-4.9" textLength="176" lengthAdjust="spacingAndGlyphs">nodal</text>
+ <rect x="185" y="49" width="25" height="6.4" rx="1" fill="var(--accent)"/></g></svg>`;
+}
+function liveMeter(key,label){
+ const cpu=key==='cpu',[used,total]=cpu?[host.cpu,100]:(host[key]||[]);
+ const pct=Number.isFinite(used)&&total>0?Math.min(100,Math.max(0,Math.round(100*used/total))):null;
+ const value=pct===null?'—':pct+'%';
+ const detail=cpu?`${host.cores} logical CPUs · CPU history`:`${bytes(used)} of ${bytes(total)} · Host details`;
+ const title=esc(`${label} ${value} · ${detail}`);
+ return `<button class="live-meter" type="button" data-action="${cpu?'cpu':'host'}" title="${title}" aria-label="${title}">
+ <span class="live-meter-label"><span>${label}</span><b>${value}</b></span>
+ <span class="live-segments" aria-hidden="true">${Array.from({length:38},(_,i)=>i<Math.round(pct*.38)?'<i class="used"></i>':'<i></i>').join('')}</span></button>`;
+}
+function liveTelemetry(){
+ if(!host)return '<div class="card live-card" role="status">Host readings are unavailable. Check the Linux monitoring service.</div>';
+ const name=esc(inventory.domain||'Local host'),uptime=duration(host.uptime);
+ const title=`${name} · Uptime ${uptime} · Xray process ${inventory.running?'running':inventory.paused?'paused':'stopped'} · Host details`;
+ return `<div class="live-telemetry"><section class="live-chart" aria-label="Network activity">${liveChartContent(false)}</section>
+ <section class="live-server" aria-label="System resources"><button class="live-host" type="button" data-action="host" title="${title}" aria-label="${title}">
+ <span class="live-host-info"><span>Server</span><b>${name}</b><small>Uptime · ${uptime}</small></span>${icon('launch')}${liveServerArt()}</button>
+ <div class="live-meters">${liveMeter('cpu','CPU')}${liveMeter('memory','Memory')}${liveMeter('disk','Disk')}</div></section></div>`;
+}
+function liveInspect(plot,points){
+ const hair=$('.live-hair',plot),tip=$('.live-tip',plot),last=points.length-1;
+ let index=last;
+ function show(i){
+  if(i===index&&!hair.hidden)return;
+  const p=points[i];
+  index=i;
+  plot.setAttribute('aria-valuenow',i+1);
+  plot.setAttribute('aria-valuetext',liveDescription(p));
+  hair.style.left=100*p.x+'%';
+  hair.classList.toggle('leftward',p.x>.5);
+  tip.children[0].textContent=liveClock(p.time);
+  tip.children[1].textContent='↓ '+liveRate(p.down,true).join(' ');
+  tip.children[2].textContent='↑ '+liveRate(p.up,true).join(' ');
+  hair.hidden=false;
+ }
+ function move(e){
+  const rect=plot.getBoundingClientRect();
+  if(!rect.width)return;
+  const x=(e.clientX-rect.left)/rect.width;
+  let lo=0,hi=last;
+  while(hi-lo>1){
+   const mid=(lo+hi)>>1;
+   if(points[mid].x<x)lo=mid;else hi=mid;
+  }
+  show(x-points[lo].x<points[hi].x-x?lo:hi);
+ }
+ const hide=()=>{hair.hidden=true};
+ plot.addEventListener('pointermove',move);
+ plot.addEventListener('pointerdown',e=>{
+  // Keep a mouse click from pausing automatic refresh after the pointer leaves.
+  if(e.pointerType==='mouse')e.preventDefault();
+  move(e);
+ });
+ plot.addEventListener('pointerleave',e=>{if(e.pointerType!=='touch')hide()});
+ plot.addEventListener('pointercancel',hide);
+ plot.addEventListener('blur',hide);
+ plot.addEventListener('focus',()=>show(index));
+ plot.addEventListener('keydown',e=>{
+  const next={Home:0,End:last,ArrowLeft:index-1,ArrowDown:index-1,ArrowRight:index+1,ArrowUp:index+1};
+  if(!Object.hasOwn(next,e.key))return;
+  e.preventDefault();show(Math.max(0,Math.min(last,next[e.key])));
+ });
+}
+function liveTelemetryInit(){
+ for(const box of $$('.live-chart:not([data-ready])')){
+  box.dataset.ready='true';
+  const plot=$('.live-plot',box);
+  if(plot)liveInspect(plot,liveReadings());
+  $('.live-ranges select',box).addEventListener('change',e=>liveTelemetryAct('telemetry:'+e.target.value));
+ }
+}
+function liveTelemetryAct(a){
+ if(!host)return;
+ const key=a.slice('telemetry:'.length);
+ if(key==='expand'){
+  dialog('Network activity',`<div class="live-chart live-expanded">${liveChartContent(true)}</div>`,true);
+  liveTelemetryInit();
+  return;
+ }
+ if(!Object.hasOwn(windows,key)||key===range)return;
+ range=key;
+ for(const box of $$('.live-chart')){
+  const active=document.activeElement;
+  const restore=box.contains(active)&&active.matches(':focus-visible');
+  box.innerHTML=liveChartContent(box.classList.contains('live-expanded'));
+  delete box.dataset.ready;
+  if(restore)$(active.tagName==='SELECT'?'.live-ranges select':`[data-action="telemetry:${key}"]`,box)?.focus({preventScroll:true});
+  if(!window.matchMedia('(prefers-reduced-motion: reduce)').matches){
+   $('.live-plot>svg',box)?.animate?.([{opacity:.25,transform:'scaleY(.86)'},{opacity:1,transform:'scaleY(1)'}],{duration:320,easing:'cubic-bezier(.2,.78,.24,1)'});
+  }
+ }
+ liveTelemetryInit();
+}
+
+
+// The three list views share the same inventory and server-side edit actions.
+const catalogState={dense:false};
+function liveCatalogReset(){
+ Object.assign(catalogState,{text:'',status:'all',protocol:'',sort:'',asc:true,offset:0,opened:new Map(),childOffsets:new Map()});
+}
+liveCatalogReset();
+
+function catalogStatuses(clients){
+ return {
+  all:'All',...(clients?{online:'Online',offline:'Offline'}:{}),enabled:'Enabled',disabled:'Disabled',
+  expired:'Expired or depleted',low:'Expiring or low quota',...(!clients?{online:'Online clients'}:{})
+ };
+}
+function catalogMatches({row,client,online},state){
+ const item=client||row;
+ switch(state){
+  case 'online':return !!online;
+  case 'offline':return !online;
+  case 'enabled':return item.enabled;
+  case 'disabled':return !item.enabled;
+  case 'expired':return depleted(item)||(!client&&row.clients.some(depleted));
+  case 'low':{
+   const warning=x=>['Expiring soon','Low quota'].includes(statusText(x));
+   return warning(item)||(!client&&row.clients.some(warning));
+  }
+  default:return true;
+ }
+}
+function catalogData(mode){
+ const {protocol,status,text,sort,asc}=catalogState,term=text.trim().toLowerCase(),clients=mode==='clients';
+ const entries=[],tabs=Object.keys(catalogStatuses(clients)).slice(0,3),counts={all:0};
+ let onlineCount=0;
+ const matchClient=c=>[c.name,c.comment].join(' ').toLowerCase().includes(term);
+ function include(entry,match){
+  for(const key of tabs)if(catalogMatches(entry,key))counts[key]=(counts[key]||0)+1;
+  if(match&&catalogMatches(entry,status))entries.push(entry);
+ }
+ for(const row of inventory.items){
+  const online=row.clients.filter(isOnline).length;
+  onlineCount+=online;
+  if(protocol&&row.protocol!==protocol)continue;
+  const base=!term||[row.name,row.port,describe(row),row.network,row.protocol,row.address,row.sni,row.host,row.authority]
+    .join(' ').toLowerCase().includes(term);
+  if(clients){
+   for(const client of row.clients)include({row,client,online:isOnline(client)},base||matchClient(client));
+  }else{
+   const matches=base?null:row.clients.filter(matchClient);
+   include({row,online,matches},base||matches.length);
+  }
+ }
+ if(sort){
+  const byName=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
+  const key=({row,client,online})=>{
+   const item=client||row;
+   switch(sort){
+    case 'port':return row.port;
+    case 'protocol':return protocols[row.protocol];
+    case 'online':return online;
+    case 'traffic':return item.up+item.down;
+    case 'status':return Number(client?online:row.enabled);
+    default:return item.name;
+   }
+  };
+  entries.sort((a,b)=>{
+   const x=key(a),y=key(b);
+   return (typeof x==='string'?byName.compare(x,y):x-y)*(asc?1:-1);
+  });
+ }
+ return {entries,tabs,counts,onlineCount};
+}
+function catalogButton(action,label,glyph,cls=''){
+ return `<button type="button" class="lc-icon ${cls}" data-action="${esc(action)}" title="${esc(label)}" aria-label="${esc(label)}">${icon(glyph)}</button>`;
+}
+function catalogTools(row,client){
+ const name=client?.name??row.name;
+ const first=client?catalogButton(codeFor('client',row,client),'Edit '+name,'edit','lc-edit'):
+  row.clients.length<500?catalogButton(codeFor('add',row),'Add client to '+name,'addUser','lc-edit'):'';
+ let share='';
+ if(inventory.running&&row.status==='Active'){
+  const eligible=client?[client]:row.clients.filter(c=>c.status==='Active');
+  if(eligible.length===1&&eligible[0].status==='Active'){
+   share=catalogButton(codeFor('profile',row,eligible[0]),'Profile QR for '+eligible[0].name+' · '+row.name,'qr');
+  }else if(eligible.length>1)share=catalogButton('catalog:share:'+row.id,'Share profile from '+name,'qr');
+ }
+ return `<div class="lc-tools">${first}${share}${catalogButton('catalog:more:'+row.id+':'+(client?.id||''),'Actions for '+name,'more')}</div>`;
+}
+function catalogClientState(c){
+ const on=isOnline(c),state=statusText(c);
+ const label=on?'Online':!c.enabled?'Disabled':state==='Active'?'Offline':state==='Inbound unavailable'?'Unavailable':state;
+ return `<span class="lc-state ${on?'lc-on':''}" title="${esc(state)}"><i></i>${esc(label)}</span>`;
+}
+function catalogTraffic(item,client){
+ const used=item.up+item.down;
+ const quota=item.limit?bytes(item.limit):'∞';
+ const progress=item.limit?Math.min(100,100*used/item.limit):0;
+ return `<div class="lc-traffic" title="${esc(usage(item)+' · All time '+bytes(lifetime(item))+' · Expires '+whenEnds(item))}">
+  <span>${bytes(used)}</span>${client?'':` <span class="lc-quota">/ ${quota}</span>
+  <progress max="100" value="${progress}" aria-label="Traffic quota for ${esc(item.name)}" aria-valuetext="${esc(usage(item))}"></progress>`}</div>`;
+}
+function catalogChildren(row,users){
+ const size=pageSize(),offset=Math.max(0,Math.min(catalogState.childOffsets.get(row.id)||0,Math.floor((users.length-1)/size)*size));
+ // A refresh can remove the last page while its parent is still open.
+ catalogState.childOffsets.set(row.id,offset);
+ const children=users.slice(offset,offset+size).map(c=>`<div class="lc-child">
+  <button type="button" class="lc-child-name" data-action="${esc(codeFor('details',row,c))}">
+   <i>${esc(Array.from(c.name)[0]?.toUpperCase())}</i><span class="lc-name">${esc(c.name)}</span>
+  </button><small>${bytes(c.up+c.down)}</small>${catalogClientState(c)}${catalogTools(row,c)}</div>`).join('');
+ return `<div class="lc-children" id="clients-${esc(row.id)}">${children||hint('No clients yet.')}
+  ${catalogPager(users.length,offset,row.id)}
+  ${row.clients.length<500?`<button type="button" class="lc-add" data-action="${esc(codeFor('add',row))}">${icon('addUser')}Add client</button>`:''}
+ </div>`;
+}
+function catalogEntry({row,client,online,matches}){
+ const item=client||row,open=!client&&(catalogState.opened.get(row.id)??!!matches);
+ const expand=`data-action="catalog:expand:${esc(row.id)}" aria-expanded="${open}"${open?` aria-controls="clients-${esc(row.id)}"`:''}`;
+ const protocol=protocols[row.protocol]||row.protocol;
+ const glyph=Object.hasOwn(iconPaths,protocol)?protocol:row.protocol==='hysteria'?'Xray':row.protocol==='http'?'link':'Inbounds';
+ const state=statusText(row),detail=client?codeFor('details',row,client):codeFor('row',row);
+ return `<div class="lc-entry lc-grid${open?' lc-open':''}" data-row="${client?'client':'in'}-${esc(item.id)}">
+  <div class="lc-lead">
+   ${client?'':`<button type="button" class="lc-expand" ${expand} aria-label="Clients for ${esc(row.name)}">${icon('chevron')}</button>`}
+   <button type="button" data-action="${esc(detail)}" class="lc-person" title="${esc(item.name)}">
+    <span class="lc-badge" data-protocol="${esc(row.protocol)}">${icon(glyph)}</span>
+    <span class="lc-description"><span class="lc-name">${esc(item.name)}</span>
+     <span class="lc-sub">${esc(client?row.name:describe(row))}<span> · ${esc(row.port)}</span></span>
+    </span>
+   </button>
+  </div>
+  <span class="lc-port">${esc(row.port)}</span>
+  ${client?`<span class="lc-protocol">${esc(protocol)}</span>`:
+   `<button type="button" class="lc-count" ${expand} aria-label="${online} of ${row.clients.length} clients online for ${esc(row.name)}">${icon('Clients')}${online} <span>/ ${row.clients.length}</span></button>`}
+  ${catalogTraffic(item,client)}
+  ${client?catalogClientState(client):`<button type="button" class="lc-switch" role="switch" aria-checked="${row.enabled}"
+   data-action="catalog:toggle:${esc(row.id)}" aria-label="Enable ${esc(row.name)}" title="${esc(state+' · Expires '+whenEnds(row))}">
+   <i></i><span>${esc(state==='Active'?'Enabled':state)}</span></button>`}
+  ${catalogTools(row,client)}
+ </div>${open?catalogChildren(row,matches||row.clients):''}`;
+}
+function catalogPager(total,offset,id=''){
+ const size=pageSize();
+ if(total<=size)return '';
+ return `<div class="lc-pager"><button type="button" data-action="catalog:prev:${esc(id)}" ${offset?'':'disabled'}>Previous</button>
+  <span>${offset+1}–${Math.min(offset+size,total)} of ${total}</span>
+  <button type="button" data-action="catalog:next:${esc(id)}" ${offset+size<total?'':'disabled'}>Next</button></div>`;
+}
+function catalogRows(mode,{entries,counts}){
+ const clients=mode==='clients',state=catalogState,total=entries.length,size=pageSize();
+ state.offset=Math.max(0,Math.min(state.offset,Math.floor((total-1)/size)*size));
+ const columns=[['name',clients?'Client':'Inbound'],['port','Port'],clients?['protocol','Protocol']:['online','Online'],['traffic','Traffic'],['status','Status']];
+ const headers=columns.map(([key,title])=>{
+  const sorted=state.sort===key;
+  return `<button type="button" data-action="catalog:sort:${key}" aria-label="Sort by ${title}${sorted?(state.asc?', ascending':', descending'):''}">
+   ${title}${sorted?icon(state.asc?'up':'down'):key==='name'?icon('sort'):''}</button>`;
+ }).join('');
+ const rows=entries.slice(state.offset,state.offset+size).map(catalogEntry).join('');
+ const filtered=state.protocol||state.status!=='all'||state.text.trim();
+ const empty=filtered?hint('No matches for these filters.')+btn('Clear search and filters','catalog:clear'):
+  clients?hint('No clients yet.')+btn('Add client','add-client','primary'):
+   hint('No inbounds yet.')+actionBtn('Create inbound','new',null,null,'primary');
+ const refresh=mode==='overview'?'':`<select id="refreshInterval" aria-label="Auto-refresh ${mode}">
+  ${options(autoInbounds,{0:'Manual refresh',5:'Every 5s',15:'Every 15s',30:'Every 30s',60:'Every minute'})}</select>`;
+ return `<div class="lc-grid lc-head">${headers}<span>Actions</span></div>
+  ${rows||`<div class="lc-empty">${empty}</div>`}
+  <div class="lc-foot"><span role="status">${total} of ${counts.all} ${clients?'clients':'inbounds'}</span>
+  ${catalogPager(total,state.offset)}${refresh}</div>`;
+}
+function liveCatalog(mode){
+ if(inventory.state!=='ready')return stateMessage();
+ const clients=mode==='clients',state=catalogState,labels=catalogStatuses(clients);
+ const data=catalogData(mode),{onlineCount,tabs,counts}=data;
+ const summary=mode==='overview'?`<div class="lc-summary">
+  <button type="button" data-action="inbounds">Inbounds <b>${inventory.items.length}</b></button>
+  <button type="button" data-action="catalog:online" title="Clients active in the last minute"><i></i>${onlineCount} online</button></div>`:
+  `<div class="lc-tabs">${tabs.map(k=>`<button type="button" data-action="catalog:tab:${k}" aria-pressed="${state.status===k}">${labels[k]}<small>${counts[k]||0}</small></button>`).join('')}</div>`;
+ const tag=(title,action)=>`<button type="button" data-action="catalog:${action}" class="lc-tag" aria-label="Clear ${esc(title)} filter">${esc(title)}${icon('close')}</button>`;
+ const tags=(state.protocol?tag(protocols[state.protocol],'protocol'):'')+
+  (state.status!=='all'&&(mode==='overview'||!tabs.includes(state.status))?tag(labels[state.status],'tab:all'):'');
+ return `<section class="live-catalog${state.dense?' lc-dense':''}" data-mode="${mode}" aria-label="${clients?'Clients':'Inbounds'}">
+  <div class="lc-bar">${summary}
+   <div class="lc-find"><label>${icon('search')}<input type="search" id="find" autocomplete="off" placeholder="${clients?'Search clients':'Search name, port or client'}" aria-label="Search ${clients?'clients':'inbounds'}" value="${esc(state.text)}"></label>
+    <button type="button" class="lc-filter" data-action="catalog:filters" aria-label="Filters" aria-haspopup="dialog" data-filtered="${!!state.protocol||state.status!=='all'}">${icon('filter')}<span>Filters</span></button>
+    ${catalogButton('catalog:dense',state.dense?'Comfortable rows':'Compact rows',state.dense?'loose':'dense','lc-density')}
+   </div>
+  </div>${tags?`<div class="lc-tags">${tags}</div>`:''}
+  <div id="rows">${catalogRows(mode,data)}</div></section>`;
+}
+
+function catalogFilterDialog(mode){
+ const clients=mode==='clients',s=catalogState;
+ const order={'':'Default',name:clients?'Client':'Inbound',port:'Port',...(clients?{protocol:'Protocol'}:{online:'Online'}),traffic:'Traffic',status:'Status'};
+ const fields=pick('state','Status',s.status,catalogStatuses(clients))+
+  pick('protocol','Protocol',s.protocol,{'':'All protocols',...protocols})+
+  pair(pick('sort','Sort by',s.sort,order),pick('direction','Order',s.asc?'asc':'desc',{asc:'Ascending',desc:'Descending'}))+
+  btn('Reset filters','catalog:reset');
+ editForm('Filters',fields,'Apply filters',data=>{
+  s.status=data.get('state');s.protocol=data.get('protocol');s.sort=data.get('sort');s.asc=data.get('direction')==='asc';
+  closeSheet();catalogRedraw(true);
+ });
+}
+function catalogMenu(row,client){
+ const item=client||row;
+ const toggle=btn(item.enabled?'Disable':'Enable','catalog:toggle:'+row.id+':'+(client?.id||''));
+ const actions=client?
+  actionBtn('Client details','details',row,client)+actionBtn('Edit client','client',row,client)+
+  actionBtn('View inbound','row',row)+toggle+actionBtn('Delete client','delete-client',row,client,'danger'):
+  actionBtn('Inbound details','row',row)+actionBtn('Edit inbound','inbound',row)+
+  (row.clients.length<500?actionBtn('Add client','add',row)+actionBtn('Add in bulk','bulk',row)+actionBtn('Copy clients','copy',row):'')+
+  toggle+actionBtn('More actions','tools',row);
+ dialog(item.name,`<div class="native-detail">${hint((client?row.name+' · ':'')+describe(row)+' · Port '+row.port)}
+  <div class="actions">${actions}</div></div>`);
+}
+function catalogShare(row){
+ const active=row.clients.filter(c=>c.status==='Active');
+ if(!inventory.running||!active.length)return inboundDetails(row);
+ dialog('Share profile',`<div class="native-detail">${hint(row.name+' · Choose a client to show its private profile.')}
+  <input type="search" id="clientSearch" placeholder="Find a client" aria-label="Search clients">
+  <div id="clientRows"></div></div>`);
+ const search=$('#clientSearch');
+ const update=()=>{
+  const q=search.value.trim().toLowerCase();
+  $('#clientRows').innerHTML=active.filter(c=>c.name.toLowerCase().includes(q)).map(c=>
+   `<button type="button" class="row-btn" data-action="${esc(codeFor('profile',row,c))}"><span>${esc(c.name)}</span>${icon('qr')}</button>`
+  ).join('')||hint('No matching clients.');
+ };
+ search.oninput=update;update();search.focus();
+}
+function catalogToggle(row,client){
+ const item=client||row,enabled=!item.enabled,title=(enabled?'Enable ':'Disable ')+(client?'client':'inbound');
+ if(enabled&&needsClientTLS()&&(client?wouldListen(row):row.clients.some(wouldListen)))return guide('clients');
+ // Reuse the revision-checked editor. Never send the client collection, counters or runtime state.
+ const payload={action:client?'client':'inbound',id:row.id,client:client?.id,enabled,name:item.name,limit:item.limit,
+  expiry:item.startDays?0:item.expiry,resetInterval:item.resetInterval};
+ if(client)Object.assign(payload,{comment:client.comment,startDays:client.startDays});
+ else for(const key of ['port','protocol','network','path','vision','listen','tlsMin','rejectUnknownSni','method','udpIdleTimeout',
+  'address','sni','host','authority','multiMode','alpn','fingerprint','sniff','sniffProtocols','sniffExcludedDomains',
+  'sniffExcludedIps','sniffMetadata','sniffRouteOnly'])payload[key]=row[key];
+ const summary=(client?client.name+' · ':'')+row.name+' · '+describe(row)+' · Port '+row.port;
+ editor(title,hint(summary),title,()=>payload,enabled?'Apply this change. Active connections may be interrupted.':
+  client?'Disable access for this client.':'Disable access for all clients on this inbound.');
+}
+function liveCatalogInit(){
+ const catalog=$('.live-catalog');
+ if(!catalog)return;
+ const mode=catalog.dataset.mode;
+ $('#find',catalog).oninput=e=>{
+  if(inventory.state!=='ready')return render();
+  catalogState.text=e.target.value;catalogRedraw(true,true);
+ };
+ catalog.onchange=e=>{
+  if(e.target.id!=='refreshInterval'||mode==='overview')return;
+  autoInbounds=Number(e.target.value);
+  if(autoInbounds)refresh(true);
+ };
+}
+function catalogRedraw(reset=false,typing=false){
+ const s=catalogState,old=$('.live-catalog');
+ if(reset){s.offset=0;s.opened.clear();s.childOffsets.clear()}
+ if(!old)return;
+ const mode=old.dataset.mode;
+ const positions=new Map();
+ if(!reducedMotion())for(const el of $$('[data-row]',old))positions.set(el.dataset.row,el.getBoundingClientRect().top);
+ const active=document.activeElement,focus=active?.matches(':focus-visible')?active.dataset.action:null;
+ if(typing)$('#rows',old).innerHTML=catalogRows(mode,catalogData(mode));
+ else{old.outerHTML=liveCatalog(mode);liveCatalogInit()}
+ const current=$('.live-catalog');
+ if(!current)return;
+ if(focus){
+  const targets=$$('button[data-action]',current).filter(b=>b.dataset.action===focus&&!b.disabled);
+  (targets.find(b=>b.className===active.className)||targets[0])?.focus({preventScroll:true});
+ }
+ if(!positions.size)return;
+ for(const el of $$('[data-row]',current)){
+  const top=el.getBoundingClientRect().top,before=positions.get(el.dataset.row);
+  if(top>window.innerHeight+70||top< -100||top===before)continue;
+  const dy=before==null?5:Math.max(-120,Math.min(120,before-top));
+  el.animate?.([{transform:'translateY('+dy+'px)',opacity:.48},{transform:'none',opacity:1}],{duration:240,easing:'ease-out'});
+ }
+}
+function liveCatalogAct(a){
+ if(saving||inventory.state!=='ready')return;
+ const [,action,id,clientId]=a.split(':'),s=catalogState;
+ if(action==='filters')return catalogFilterDialog(page);
+ if(action==='online'){
+  act('clients');s.status='online';return catalogRedraw(true);
+ }
+ if(action==='clear'||action==='reset'){
+  const text=s.text;liveCatalogReset();if(action==='reset')s.text=text;
+  return catalogRedraw();
+ }
+ if(action==='tab'){s.status=id;return catalogRedraw(true)}
+ if(action==='protocol'){s.protocol='';return catalogRedraw(true)}
+ if(action==='sort'){s.asc=s.sort!==id||!s.asc;s.sort=id;s.offset=0;return catalogRedraw()}
+ if(action==='dense'){s.dense=!s.dense;return catalogRedraw()}
+ if(action==='next'||action==='prev'){
+  const step=(action==='next'?1:-1)*pageSize();
+  if(id)s.childOffsets.set(id,(s.childOffsets.get(id)||0)+step);
+  else s.offset+=step;
+  catalogRedraw();
+  const target=id?document.getElementById('clients-'+id):$('#rows');
+  if(target&&target.getBoundingClientRect().top<0)target.scrollIntoView({block:'start'});
+  return;
+ }
+ const row=inventory.items.find(r=>r.id===id),client=row?.clients.find(c=>c.id===clientId);
+ if(!row||(clientId&&!client))return refresh(true);
+ if(action==='expand'){
+  const visible=!!document.getElementById('clients-'+id);
+  s.opened.set(id,!visible);s.childOffsets.delete(id);return catalogRedraw();
+ }
+ if(action==='more')return catalogMenu(row,client);
+ if(action==='share')return catalogShare(row);
+ if(action==='toggle')return catalogToggle(row,client);
+}
+
+// The desktop and phone toolbars share a single navigation state.
+let lastPage=null;
+const easing='cubic-bezier(.2,.78,.24,1)';
+function animateIn(el,frames,duration=340,delay=0){
+ if(!reducedMotion())el?.animate?.(frames,{duration,delay,easing,fill:'backwards'});
+}
+function lift(el,delay=0,y=9){
+ animateIn(el,[{opacity:0,translate:'0 '+y+'px'},{opacity:1,translate:'0 0'}],340,delay);
+}
+function syncLens(){
+ const target=$('#nav .active'),lens=$('#navLens');
+ if(!lens)return;
+ lens.hidden=!target;
+ if(!target)return;
+ lens.style.width=target.offsetWidth+'px';
+ lens.style.height=target.offsetHeight+'px';
+ lens.style.transform='translate3d('+target.offsetLeft+'px,'+target.offsetTop+'px,0)';
+}
+function initShell(){
+ const nav=$('#nav');
+ if(!nav)return;
+ if(window.ResizeObserver)new ResizeObserver(syncLens).observe(nav);
+ window.addEventListener?.('resize',syncLens);
+ nav.onpointermove=e=>{
+  if(e.pointerType==='mouse')nav.style.setProperty('--spot',e.clientX-nav.getBoundingClientRect().left+'px');
+ };
+ nav.onpointerleave=()=>nav.style.removeProperty('--spot');
+}
+function revealWorkspace(){
+ for(const b of $$('[data-page]',toolbar||document)){
+  const active=b.dataset.page===page;
+  b.classList.toggle('active',active);
+  if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');
+ }
+ syncLens();
+ if(lastPage===page)return;
+ lastPage=page;
+ if(reducedMotion())return;
+ const delay=unlockSweepActive?Math.max(0,pinchTime-100):0;
+ lift($('.page-head',screenEl),delay);
+ const stagger=(selector,wait,step,max)=>{
+  $$(selector,screenEl).slice(0,max).forEach((item,i)=>lift(item,delay+wait+i*step));
+ };
+ stagger('.live-chart,.live-server,.live-catalog,.panel-grid .card,.activity-sheet',30,42,10);
+ stagger('.lc-entry,.event-list li',95,22,10);
+ animateIn($('.live-plot>svg'),[{clipPath:'inset(-5px 100% -5px -5px)'},{clipPath:'inset(-5px)'}],790,delay+110);
+ animateIn($('.live-art'),[{opacity:0,translate:'0 9px',scale:'.94'},{opacity:1,translate:'0 0',scale:'1'}],520,delay+120);
+ $$('.live-segments').forEach((el,i)=>animateIn(el,[{transform:'scaleX(0)'},{transform:'scaleX(1)'}],530,delay+115+i*27));
+}
+function workspaceHead(mode){
+ const ready=inventory.state==='ready',home=mode==='overview',clients=mode==='clients';
+ const state=ready?`<button class="engine-state ${inventory.running?'ok':''}" data-page="xray"><i></i>Xray ${processState().toLowerCase()}</button>`:'';
+ const add=`<button class="btn ${clients?'primary':'add-client'}" data-action="add-client" aria-label="Add client" title="Add client">${icon('addUser')}<span>Add client</span></button>`;
+ const mini=(label,key,glyph)=>`<button class="btn icon-btn" data-action="${key}" title="${label}" aria-label="${label}">${icon(glyph)}</button>`;
+ const tools=(ready&&quickShortcut()&&!clients?mini('Quick create',codeFor('quick'),'bolt'):'')+(home?'':mini('Refresh','refresh','refresh')+(ready?mini('Inbound actions',codeFor('tools'),'more'):''));
+ const buttons=ready?(inventory.items.length?add:'')+(!clients||!inventory.items.length?actionBtn(icon('plus')+' New inbound','new',null,null,'primary'):''):'';
+ return `<div class="page-head fleet-head"><div class="title-group"><h1>${names[mode]}</h1>${home?state:''}</div>
+ <div class="actions">${tools}${buttons}</div></div>`;
+}
 function overview(){
- const title=pageHead('Overview',host?'Local host · Updated '+when(host.sampled):'Local host',btn(icon('refresh')+' Refresh','refresh')+quickShortcut())+profileStart();
- if(!host)return title+'<div class="card live-card">Host readings are unavailable. Check the Linux monitoring service.</div>';
- const x=inventory.running?(host.services.xray||{}):null;
- return title+`<div class="overview-bento">
-  <article class="card node-banner"><div class="node-profile">${nodePicture()}<div class="node-state"><h3>Xray process</h3>
-  <span class="healthy ${x?'':'missing'}"><i></i>${processState()}</span></div></div>
-  <div class="node-specs">${stat('Host uptime',duration(host.uptime))}${stat('Xray uptime',duration(x?.uptime))}${stat('Xray memory',bytes(x?.rss))}${stat('Nodal memory',bytes(host.services.nodal?.rss))}</div>
-  <button class="btn node-menu" data-page="xray" aria-label="Process details">${icon('chevron')}</button></article>
-  <article class="card traffic-card"><div class="card-head traffic-header"><h3>Network activity</h3>${chartRange()}</div>
-   ${graph()}<div class="summary-row"><span>Interface counters</span><strong>${bytes(host.traffic)}</strong></div></article>
-  <article class="card resource-card"><div class="card-head"><h3>System resources</h3>${btn('CPU history','cpu','small ghost')}</div>
-   <div class="resource-stack">${vital('CPU usage','cpu',host.cpu==null?'—':host.cpu+'%',host.cores+' logical CPUs',host.cpu||0,'Host load')}${meter('Memory','memory')}${meter('Disk usage','disk')}${meter('Swap','swap')}</div></article>
-  ${shortcutStrip()}
-  <section class="inbound-activity"><div class="section-title"><h2>Inbound activity</h2><button class="btn ghost small" data-page="inbounds">See all ${icon('chevron')}</button></div>
-  ${inventory.state==='ready'?table(inventory.items.slice(0,3)):stateMessage()}</section></div>`;
+ const live=host?liveTelemetry():'<div class="notice">Host readings are unavailable. Check the Linux monitoring service.</div>';
+ return workspaceHead('overview')+live+profileStart()+(inventory.state==='ready'?liveCatalog('overview'):stateMessage());
+}
+function inboundView(){
+ const head=workspaceHead('inbounds');
+ if(inventory.state!=='ready')return head+stateMessage();
+ return head+profileStart()+inboundSummary()+liveCatalog('inbounds');
+}
+function clientsView(){
+ return workspaceHead('clients')+(inventory.state==='ready'?liveCatalog('clients'):stateMessage());
+}
+function chooseInbound(){
+ if(inventory.state!=='ready'||saving)return;
+ const available=inventory.items.filter(row=>row.clients.length<500);
+ if(!inventory.items.length)return editAction('edit:new::');
+ if(available.length===1)return recordForm(available[0],null,true);
+ dialog('Add client',hint(available.length?'Choose an inbound for this client.':'Each inbound has reached its 500-client limit.')+
+  available.map(r=>btn(icon('Inbounds')+esc(r.name)+' <small>'+esc(describe(r))+' · '+r.port+'</small>',codeFor('add',r),'row-btn')).join('')+
+  actionBtn('New inbound','new'));
+}
+
+let activity=null,activityVersion=0,activityResult='all',activityLimit=20,activityError=false;
+function clearActivity(){
+ activityVersion++;activity=null;activityResult='all';activityLimit=20;activityError=false;
+}
+async function loadActivity(){
+ const requestId=++activityVersion;
+ try{
+  const data=await request('events');
+  if(requestId!==activityVersion||consoleLocked)return;
+  activity=data.events;activityError=false;
+ }catch(e){
+  if(requestId!==activityVersion||consoleLocked)return;
+  if(e.status===401)return lockConsole();
+  activityError=true;
+ }
+ if(page==='activity')render();
+}
+function activityView(){
+ const head=pageHead('Activity','Recent console actions since startup',
+  btn(icon('refresh')+' Refresh','reload-events')+`<button id="downloadEvents" data-action="save-events" class="btn primary">${icon('download')} Export log</button>`);
+ if(activityError)return head+'<div role="status" class="notice">Could not load the activity log. Refresh to retry.</div>';
+ if(!activity)return head+'<div role="status">Loading activity…</div>';
+ return head+`<section class="card activity-sheet"><div class="event-filters">
+ <select id="eventLimit" aria-label="Maximum entries">${options(activityLimit,{10:'10 entries',20:'20 entries',50:'50 entries',100:'100 entries',500:'500 entries'})}</select>
+ <select id="eventFilter" aria-label="Action result">${options(activityResult,{all:'All results',ok:'Success',failed:'Failed'})}</select>
+ ${btn('Service journal','guide:service','ghost')}</div>
+ <ul id="events" class="event-list">${eventRows(selectedActivity())}</ul></section>`;
+}
+function selectedActivity(){
+ return (activity||[]).filter(e=>activityResult==='all'||e.ok===(activityResult==='ok')).slice(0,activityLimit);
 }
 
 function processState(){return inventory.running?'Running':inventory.paused?'Paused':'Stopped'}
@@ -1208,7 +1782,7 @@ function settingsView(){
 }
 function hostDetails(){
  if(!host)return dialog('Host details',hint('Host readings are unavailable.'));
- const info=[['Kernel',esc(host.kernel||'—')],['Logical CPUs',host.cores],['Load · 1, 5, 15 min',host.load?.map(v=>v.toFixed(2)).join(' / ')||'—'],
+ const info=[['Kernel',esc(host.kernel||'—')],['Logical CPUs',host.cores],['Swap',host.swap?.[1]?bytes(host.swap[0])+' / '+bytes(host.swap[1]):'Off'],['Load · 1, 5, 15 min',host.load?.map(v=>v.toFixed(2)).join(' / ')||'—'],
   ['TCP sockets',host.tcp??'—'],['UDP sockets',host.udp??'—'],['Received',bytes(host.received)],['Sent',bytes(host.sent)],
   ['Nodal uptime',duration(host.services.nodal?.uptime)],['Nodal threads',host.threads??'—'],['Nodal memory',bytes(host.services.nodal?.rss)]];
  dialog('Host details',`<div class="native-detail"><div class="stat-list">${info.map(s=>stat(...s)).join('')}</div>
@@ -1322,9 +1896,11 @@ function render(){
   'Reuse the panel certificate to enable clients.':
   'Set up a certificate to enable clients.'):
   inventory.listen==='127.0.0.1'&&page==='inbounds'?clientTLSNotice('Client listeners are local only. Allow remote access on the server to connect from other devices.'):'';
- screenEl.innerHTML=(message?'<div class="notice" role="status">'+esc(message)+'</div>':'')+access+({overview,inbounds:inboundView,xray:processesView,settings:settingsView})[page]();
- $$('#nav button').forEach(b=>{b.classList.toggle('active',b.dataset.page===page);if(b.dataset.page===page)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
+ screenEl.innerHTML=(message?'<div class="notice" role="status">'+esc(message)+'</div>':'')+access+({overview,inbounds:inboundView,clients:clientsView,activity:activityView,xray:processesView,settings:settingsView})[page]();
  initCharts(screenEl);
+ if(page==='overview'&&host)liveTelemetryInit();
+ if(['overview','inbounds','clients'].includes(page)&&inventory.state==='ready')liveCatalogInit();
+ revealWorkspace();
 }
 async function request(path,body,key=token){
  const headers={};
@@ -1350,14 +1926,14 @@ async function refresh(manual=false,includeInbounds=true){
   if(e.status===401){lockConsole();return}
   error='Connection interrupted. Readings may be out of date.';
  }
- if(manual||(!layer.open&&page!=='settings'&&!screenEl.contains(document.activeElement)&&!$('.line-chart-plot:hover')))render();
+ if(manual||(!layer.open&&!['settings','activity'].includes(page)&&!screenEl.contains(document.activeElement)&&!$('.line-chart-plot:hover,.live-plot:hover')))render();
 }
 function lockConsole(){
  const old=token;sequence++;token='';deadline=0;clearInterval(timer);clearTimeout(expiry);
  closeSheet();screenEl.innerHTML='';
  statusInfo={};routingDraft=null;autoInbounds=0;lastPoll=0;
  const feedback=$('#feedback');if(feedback){feedback.hidden=true;feedback.textContent='';clearTimeout(announce.timeout)}
- host=null;inventory={state:'off'};page='overview';error='';saving=false;query='';filter='all';offset=0;
+ host=null;inventory={state:'off'};page='overview';error='';saving=false;clearActivity();liveCatalogReset();lastPage=null;
  consoleLocked=true;finishUnlockSweep(false);resetPIN(true);window.scrollTo(0,0);
  if(old)request('lock',{},old).catch(()=>{});
 }
@@ -1369,7 +1945,7 @@ function startSession(session){
  timer=setInterval(()=>{
   if(Date.now()>=deadline)return lockConsole();
   if(document.hidden||busy||saving||layer.open||unlockSweepActive)return;
-  if(['overview','xray'].includes(page)||(page==='inbounds'&&autoInbounds&&Date.now()-lastPoll>=autoInbounds*1000-500))refresh(false,true);
+  if(['overview','xray'].includes(page)||(['inbounds','clients'].includes(page)&&autoInbounds&&Date.now()-lastPoll>=autoInbounds*1000-500))refresh(false,true);
  },5000);
  screenEl.innerHTML='<p role="status">Reading host counters…</p>';
  if(!startUnlockSweep(origin))applyGate();
@@ -1394,11 +1970,25 @@ function initAuth(){
 const choices=[['Host details','host','server'],['Activity log','events','logs'],['Generated configuration','config','config'],
  ['Server commands','guide','menu'],['Backup and restore','guide:backup','backup'],['Set up panel HTTPS','guide:panel','lock'],['Set up client TLS','guide:clients','lock'],['Import inbound','edit:import','plus'],
  ['Subscription settings','edit:feeds','settings'],['Session length','edit:session','lock'],
- ['Quick create','edit:quick','plus'],['New inbound','edit:new','plus'],['Overview','overview','overview'],['Inbounds','inbounds','inbounds'],['Xray','xray','xray'],['Settings','settings','settings'],['CPU history','cpu','history'],['Refresh','refresh','refresh'],['Appearance','theme','sun'],['Lock console','lock','lock']];
+ ['Quick create','edit:quick','plus'],['New inbound','edit:new','plus'],['Clients','clients','Clients'],['Activity','activity','Activity'],['Overview','overview','Overview'],['Inbounds','inbounds','inbounds'],['Xray','xray','xray'],['Settings','settings','settings'],['CPU history','cpu','history'],['Refresh','refresh','refresh'],['Appearance','theme','sun'],['Lock console','lock','lock']];
 function commands(q=''){
- return choices.filter(([label])=>label.toLowerCase().includes(q.toLowerCase())).map(([label,key,glyph])=>'<button class="row-btn" data-action="'+key+'">'+icon(glyph)+label+'</button>').join('')||'<p>No matches</p>';
+ const term=q.trim().toLowerCase();
+ const results=choices.filter(([label])=>label.toLowerCase().includes(term)).map(([label,key,glyph])=>btn(icon(glyph)+label,key,'row-btn'));
+ if(term&&inventory.state==='ready'){
+  for(const row of inventory.items){
+   if(results.length>=32)break;
+   if(`${row.name} ${row.port} ${row.protocol}`.toLowerCase().includes(term))
+    results.push(btn(icon('Inbounds')+esc(row.name)+' <small>'+row.port+'</small>',codeFor('row',row),'row-btn'));
+   for(const c of row.clients){
+    if(results.length>=32)break;
+    if(c.name.toLowerCase().includes(term))results.push(btn(icon('Clients')+esc(c.name)+' <small>'+esc(row.name)+'</small>',codeFor('details',row,c),'row-btn'));
+   }
+  }
+ }
+ return results.join('')||'<p>No matches</p>';
 }
 function act(a){
+ if(a.startsWith('telemetry:')&&!consoleLocked&&!unlockSweepActive)return liveTelemetryAct(a);
  if(a==='guide:clients'&&!consoleLocked&&layer.open&&$('#clientTLSHelp')){
   const help=$('#clientTLSHelp');
   help.hidden=!help.hidden;
@@ -1412,13 +2002,18 @@ function act(a){
  if(a==='theme')return dialog('Appearance','<div class="actions">'+btn('Light','theme-light')+btn('Dark','theme-dark')+btn('OLED','theme-oled')+'</div>');
  if(a.startsWith('theme-')){setTheme(a.slice(6));render();return}
  if(consoleLocked||unlockSweepActive)return;
+ if(a.startsWith('catalog:'))return liveCatalogAct(a);
+ if(a==='add-client')return chooseInbound();
+ if(a==='reload-events'||(a==='events'&&page==='activity'))return loadActivity();
+ if(a==='save-events'&&activity)return download('nodal-events.json',pretty(selectedActivity()));
  if(a.startsWith('edit:'))return editAction(a);
  if(a.startsWith('route:'))return routeAction(a);
  if(a==='host')return hostDetails();
  if(a==='events'||a==='config')return inspect(a);
  if(a==='guide'||a.startsWith('guide:'))return guide(a.split(':')[1]);
  if(Object.hasOwn(names,a)){
-  page=a;render();window.scrollTo(0,0);
+  liveCatalogReset();clearActivity();page=a;render();window.scrollTo(0,0);
+  if(a==='activity')return loadActivity();
   refresh(a==='settings',true);
   return
  }
@@ -1429,18 +2024,18 @@ function act(a){
   $('#commands')?.focus();return
  }
  if(a==='cpu')return cpuDetails();
- if(a==='next'||a==='prev'){offset+=a==='next'?pageSize():-pageSize();$('#rows').innerHTML=list()}
+
 }
 document.addEventListener('change',e=>{
  if(e.target.id==='cpuRange'){cpuRange=e.target.value;$('#cpuPlot').innerHTML=graph('cpu');initCharts(layer)}
- if(e.target.id==='networkRange'){range=e.target.value;render()}
- if(e.target.id==='refreshInterval'){autoInbounds=Number(e.target.value);if(autoInbounds)refresh(true)}
+ if(page==='activity'&&!layer.open&&['eventLimit','eventFilter'].includes(e.target.id)){
+  activityLimit=Number($('#eventLimit').value);activityResult=$('#eventFilter').value;
+  $('#events').innerHTML=eventRows(selectedActivity());
+ }
 });
 document.addEventListener('input',e=>{
  if(e.target.id==='commands')$('#search-results').innerHTML=commands(e.target.value);
- if(e.target.id==='find'||e.target.id==='state'){
-  query=$('#find').value;filter=$('#state').value;offset=0;$('#rows').innerHTML=list();
- }
+
 });
 document.addEventListener('click',e=>{
  const b=e.target.closest('button');
@@ -1455,4 +2050,4 @@ document.addEventListener('keydown',e=>{
 window.addEventListener('pagehide',()=>{if(!consoleLocked)lockConsole()});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!consoleLocked&&Date.now()>=deadline)lockConsole()});
 layer.oncancel=()=>{sheetCounter++;layer.innerHTML=''};
-restoreAppearance();initAuth();initOpening();
+initShell();restoreAppearance();initAuth();initOpening();

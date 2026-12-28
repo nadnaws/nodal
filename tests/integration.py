@@ -11,10 +11,15 @@ with tempfile.TemporaryDirectory() as tmp:
     pin='064928'
     with server.make_server(salt+server.derive(pin,salt),store,0) as srv:
         srv.monitor=metrics.Monitor(fixture(directory))
+        # Run the real sampler with distinct timestamps and changing counters so
+        # the chart must distinguish the two measurements without sleeping.
+        now=int(time.time())
         with patch('metrics.time.monotonic',side_effect=[100,105,110]):
-            for i in range(3):
+            for i,(rx,tx) in enumerate([(1,2),(6,12),(16,17)]):
                 (directory/'stat').write_text('cpu '+str(20+i*10)+' 0 10 70 0 0 0 0 0 0\ncpu0 0\ncpu1 0\n')
-                srv.monitor.sample()
+                (directory/'net/dev').write_text(f'first\nsecond\neth0: {rx*1024} 0 0 0 0 0 0 0 {tx*1024}\n')
+                with patch('metrics.time.time',return_value=now-10+i*5):
+                    srv.monitor.sample()
         thread=threading.Thread(target=srv.serve_forever,daemon=True)
         thread.start()
         try:
