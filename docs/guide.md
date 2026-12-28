@@ -26,10 +26,10 @@ Use `sudo nodal menu --plain` for the classic list. The list also appears automa
 Use an interactive shell on Ubuntu Server 22.04 or 24.04 with systemd 249+, tar, gzip, Bash and coreutils. The installer prepares Python 3, OpenSSL, CA certificates and Certbot before PIN setup. If packages are missing it needs access to Ubuntu mirrors. It enables Universe if APT cannot find Certbot. The Ubuntu Certbot timer is enabled for automatic renewal. An existing Certbot installation is reused. The installer contains Linux AMD64 and ARM64 builds. Check the SHA-256 digest against a trusted copy before running with administrator privileges.
 
 ```bash
-sudo bash nodal-install-0.5.1.sh
+sudo bash nodal-install-0.6.0.sh
 ```
 
-From an extracted source archive, use `sudo bash install.sh` instead. To check a self-contained package without installing it, use `bash nodal-install-0.5.1.sh --verify-only`. This tests integrity, not publisher identity. The first installation prompts twice for a six-digit PIN. An upgrade of a marked standalone installation reuses the verifier, settings, client credentials and usage records. Back up before upgrading. A fresh installation starts the service and enables autostart.
+From an extracted source archive, use `sudo bash install.sh` instead. To check a self-contained package without installing it, use `bash nodal-install-0.6.0.sh --verify-only`. This tests integrity, not publisher identity. The first installation prompts twice for a six-digit PIN. An upgrade of a marked standalone installation reuses the verifier, settings, client credentials and usage records. Back up before upgrading. A fresh installation starts the service and enables autostart.
 
 After the startup check, the installer offers setup for missing HTTPS and client TLS identities. Rerun `sudo nodal setup` at any time. The panel has its own IP access policy and PIN. Clients use their own ports, even when both services share a certificate. Declining client TLS leaves clients disabled until setup is complete.
 
@@ -89,13 +89,21 @@ sudo nodal clients node.example.org /path/fullchain.pem /path/privkey.pem 9443 l
 
 For a Certbot-managed client identity use `sudo nodal certbot clients node.example.org --email admin@example.org --sub-port 9443 --visibility local`. In the console, create an inbound with an unused port, add a client and choose a share format. A row with no active clients has no listener. Check the generated configuration and verify the intended firewall policy before changing visibility.
 
-`sudo nodal visibility public` exposes the subscription service and inbounds that inherit the default binding on IPv4. Use `sudo nodal visibility local` to return to loopback after clearing explicit non-loopback bindings. Only permit selected traffic ports and transports. Keep the private console and core statistics port 18765 off public interfaces. The installer does not change DNS, SSH or firewall rules.
+`sudo nodal visibility public` exposes the subscription service and inbounds that inherit the default binding on IPv4. Use `sudo nodal visibility local` to return to loopback after clearing explicit non-loopback bindings. Only permit selected traffic ports and transports. The private console stays on loopback. Xray management and statistics use the service-only Unix socket `/run/nodal/xray.sock` (0600). No TCP management port is needed. The installer does not change DNS, SSH or firewall rules.
 
 The supported inbound families are VLESS, VMess, Trojan, Shadowsocks, HTTP, Mixed and Hysteria 2. Choose a compatible transport in the editor. Use Xray JSON when an application cannot represent the selected options in a URI. The console also offers Mihomo YAML on compatible rows. In Settings you can change the feed title, suggested refresh interval, URI encoding and URL path. Changing the path invalidates links at the previous path. Rotate credentials to permanently revoke a token.
 
 ### Connection options
 
 Leave advanced fields blank to use the configured domain. **Address** is the DNS name or IP the client connects to. **SNI** is the TLS server name and must match the served certificate. **Host** is the HTTP host for WebSocket, HTTPUpgrade and XHTTP. **Authority** is the gRPC equivalent. The transport determines whether a path or a service name applies. TLS fingerprint and ALPN choices depend on the protocol and transport.
+
+## Engine updates and accounting
+
+The client editor reports when an update applied live or required an Xray restart. Adding clients to a running, supported inbound and deleting an individual client can preserve other connections. Removing a client live denies new authentication. Already established streams may finish. To terminate them immediately, disable the client before deletion or restart Xray. Changes to active limits that revoke access, expiry, credential rotation, removing the last active account, transport changes and uncertain API responses can require a full restart.
+
+The engine samples cumulative counters every five seconds. On supported Ubuntu installations it reuses a local gRPC connection. Without the optional distribution package `python3-grpcio`, it uses the bundled Xray command. First use, quota-bearing traffic and scheduled resets are saved at sample time. Unlimited traffic is checkpointed every 30 seconds and on orderly shutdown or an edit. An abrupt shutdown can lose the latest uncheckpointed usage. A backup of the state file includes the last checkpoint.
+
+The SNI suggestions come from the installed client certificate. Keep SNI blank to use the configured TLS domain, or select a covered DNS name. A wildcard covers one label. The TLS server identity is verified when saving a custom name. The bundled Xray rejects the removed `allowInsecure` option.
 
 ## Daily operations
 
@@ -109,7 +117,7 @@ Leave advanced fields blank to use the configured domain. **Address** is the DNS
 | Configure subscriptions | `sudo nodal subscriptions 9443` or `sudo nodal subscriptions 0` |
 | Back up and restore | `sudo nodal backup`, `sudo nodal backups`, `sudo nodal restore /absolute/backup.json --yes` (replace the path) |
 | Manage optional routing data | `sudo nodal geo status`, `sudo nodal geo install geoip /absolute/geoip.dat --sha256 HEX --yes`. Use `geosite` for domain data. |
-| Apply a trusted local upgrade | `sudo nodal update /absolute/nodal-install-0.5.1.sh --sha256 HEX --yes`. Replace `HEX` with the trusted installer digest. |
+| Apply a trusted local upgrade | `sudo nodal update /absolute/nodal-install-0.6.0.sh --sha256 HEX --yes`. Replace `HEX` with the trusted installer digest. |
 | Remove the program and service | `sudo nodal uninstall --yes` retains data, settings, account, optional databases and backups for reinstallation. Review Certbot hooks separately. |
 
 Backups contain the PIN verifier, client secrets, state, settings and TLS private keys in recoverable form. Keep them root-owned, mode 0600, and encrypt off-host copies. Restore replaces the current data and saves a pre-restore backup. Keep the original Geo files and any Certbot account and renewal data separately. Avoid sharing logs or exported links publicly.

@@ -2,6 +2,8 @@
 import base64
 import copy
 import ipaddress
+import hotcore
+from telemetry import Counters
 import json
 import os
 import re
@@ -223,6 +225,29 @@ def profile_names(row,domain):
     return row.get('address') or default,sni
 
 
+def certificate_names(chain):
+    """Suggestions only. OpenSSL still verifies the selected name on save."""
+    if not chain.is_file():
+        return []
+    try:
+        san=subprocess.run(['openssl','x509','-in',str(chain),'-noout','-ext','subjectAltName'],
+                           check=True,capture_output=True,text=True,timeout=3).stdout
+        names=[]
+        for entry in re.findall(r'DNS:([^,\s]+)',san):
+            star='*.' if entry.startswith('*.') else ''
+            try:
+                name=star+domain_name(entry.removeprefix('*.'))
+            except ValueError:
+                continue
+            if name not in names:
+                names.append(name)
+            if len(names)>=100:
+                break
+        return names
+    except (OSError,ValueError,subprocess.SubprocessError):
+        return []
+
+
 def verify_sni(chain,name):
     """Check an extra TLS identity with the same system trust store used during setup."""
     try:
@@ -430,7 +455,10 @@ class Core:
         self.binary=str(binary)
         self.file=Path(folder)/'runtime.json'
         self.port=api_port
-        self.addr=f'127.0.0.1:{api_port}'
+        self.socket_path=self.file.absolute().with_name('xray.sock')
+        self.api_listen=str(self.socket_path)+',0600'
+        self.addr='unix://'+str(self.socket_path)
+        self.counters=Counters(self.binary,self.addr)
         self.listen='0.0.0.0' if public else '127.0.0.1'
         self.child=None
         self.applied=None
@@ -440,11 +468,10 @@ class Core:
         return self.child is not None and self.child.poll() is None
 
     def stats(self):
-        result=subprocess.run([self.binary,'api','statsquery','--server='+self.addr,'-timeout','1','-reset'],
-                              capture_output=True,timeout=3,check=True)
-        return json.loads(result.stdout).get('stat',[])
+        return self.counters.sample()
 
     def stop(self):
+        self.counters.close()
         if self.running():
             self.child.terminate()
             try:
@@ -459,7 +486,20 @@ class Core:
         atomic(self.file,config)
         # Xray binds gRPC in a goroutine. A failed listen can otherwise leave the
         # stats API healthy while a newly created profile is unreachable.
-        listeners=[('127.0.0.1',self.port)]
+        # A stale filesystem socket can survive SIGKILL. Never replace a live
+        # listener or a regular file. The service owns its private runtime dir.
+        if self.socket_path.is_socket():
+            with socket.socket(socket.AF_UNIX) as probe:
+                probe.settimeout(.25)
+                try:
+                    probe.connect(str(self.socket_path))
+                except ConnectionRefusedError:
+                    self.socket_path.unlink()
+                else:
+                    raise OSError('Xray control socket is already in use.')
+        require(config.get('api',{}).get('listen',self.api_listen)==self.api_listen,
+                'Xray control requires a private Unix socket.')
+        listeners=[]
         listeners.extend((item['listen'],item['port']) for item in config.get('inbounds',[])
                          if item.get('streamSettings',{}).get('network')=='grpc')
         for address in listeners:
@@ -474,9 +514,9 @@ class Core:
             if not self.running():
                 break
             try:
-                with socket.create_connection(('127.0.0.1',self.port),timeout=.1):
-                    pass
-                self.stats()
+                if not self.socket_path.is_socket():
+                    continue
+                self.counters.read()
                 if self.running():
                     self.applied=config
                     return
@@ -498,9 +538,19 @@ class Core:
         finally:
             candidate.unlink(missing_ok=True)
         old=self.applied
+        if not force and old and self.running() and hotcore.apply(self,config) and self.running():
+            try:
+                atomic(self.file,config)
+            except OSError:
+                self.stop()
+                self.launch(old)
+                raise
+            self.applied=config
+            return 'live'
         self.stop()
         try:
             self.launch(config)
+            return 'restart' if old is not None else 'start'
         except (Invalid,OSError,subprocess.SubprocessError):
             self.stop()
             if old is not None:
@@ -518,6 +568,10 @@ class Store:
             atomic(self.path,initial())
         self.data=json.loads(self.path.read_bytes())
         self._check_state(self.data)
+        self._dirty=False
+        self._saved_at=time.monotonic()
+        self._active=None
+        self.tls_names=certificate_names(self.tls/'fullchain.pem') if self.domain else []
         # The CLI checks the primary name at setup. Only custom aliases need extra checks.
         for name in {r['sni'] for r in self.data['items'] if r['sni'] and r['sni']!=self.domain}:
             verify_sni(self.tls/'fullchain.pem',name)
@@ -695,7 +749,7 @@ class Store:
         now=now_ms()
         prefs=state['prefs']
         result=dict(log=dict(loglevel=prefs['level'],access='none'),
-            stats={},api=dict(tag='metrics',listen=self.core.addr,services=['StatsService']),
+            stats={},api=dict(tag='metrics',listen=self.core.api_listen,services=['StatsService','HandlerService']),
             policy=dict(levels={'0':dict(statsUserUplink=True,statsUserDownlink=True)},
                         system=dict(statsInboundUplink=True,statsInboundDownlink=True)),
             routing=dict(domainStrategy=prefs['strategy'],rules=[
@@ -736,18 +790,30 @@ class Store:
         configure(result,state)
         return result
 
-    def collect(self):
+    def _membership(self,state):
+        # Only eligibility changes can affect runtime config between edits.
+        now=now_ms()
+        return frozenset(user['id'] for row in state['items'] if reason(row,now)=='Active'
+                         for user in row['clients'] if reason(user,now)=='Active')
+
+    def flush(self):
+        if self._dirty:
+            atomic(self.path,self.data)
+            self._dirty=False
+            self._saved_at=time.monotonic()
+
+    def collect(self, *, background=False):
         now=now_ms()
         targets={}
         for row in self.data['items']:
             targets[('inbound',row['id'])]=row
             for user in row['clients']:
                 targets[('user',client_email(user))]=user
-        dirty=False
+        urgent=False
         for record in targets.values():
             if record['nextReset'] and record['nextReset']<=now:
                 record.update(up=0,down=0,nextReset=next_reset(record['resetInterval'],now))
-                dirty=True
+                self._dirty=urgent=True
         if self.core.running():
             for metric in self.core.stats():
                 parts=metric['name'].split('>>>')
@@ -760,20 +826,25 @@ class Store:
                     dest['up' if up else 'down']+=amount
                     dest['totalUp' if up else 'totalDown']+=amount
                     dest['lastOnline']=now
+                    urgent=urgent or bool(dest['limit']) or not dest['firstUsed']
                     if not dest['firstUsed']:
                         dest['firstUsed']=now
                         if dest.get('startDays'):
                             dest['expiry']=now+dest['startDays']*DAY
-                    dirty=True
-        if dirty:
-            atomic(self.path,self.data)
+                    self._dirty=True
+        # First use, resets and capped accounts are durable on every sample.
+        if not background or urgent or time.monotonic()-self._saved_at>=30:
+            self.flush()
 
     def tick(self):
         with self.lock:
             try:
-                self.collect()
+                self.collect(background=True)
                 if not self.data['paused']:
-                    self.core.apply(self.config(self.data))
+                    active=self._membership(self.data)
+                    if self._active!=active or not self.core.running():
+                        # Enforce automatic expiry and caps on established sessions too.
+                        self._activate(self.data,force=bool(self._active and self._active-active))
                 self.warning=''
             except (ValueError,OSError,Invalid,subprocess.SubprocessError):
                 self.core.stop()
@@ -795,7 +866,7 @@ class Store:
                 if row['status']=='Active' and not any(c['status']=='Active' for c in row['clients']):
                     row['status']='Waiting'
                 row['online']=any(c['online'] for c in row['clients'])
-            result.update(state='ready',timestamp=now//1000,domain=self.domain,subscriptions=bool(self.sub_port),
+            result.update(state='ready',timestamp=now//1000,domain=self.domain,tlsNames=list(self.tls_names),subscriptions=bool(self.sub_port),
                           subscriptionPort=self.sub_port,running=running,warning=self.warning,listen=self.core.listen)
             return result
 
@@ -865,11 +936,15 @@ class Store:
         return result
 
     def _activate(self,state,force=False):
+        active=self._membership(state)
         config=self.config(state)
+        activation=None
         if state['paused']:
             self.core.stop()
         else:
-            self.core.apply(config,force=force)
+            activation=self.core.apply(config,force=force)
+        self._active=active
+        return activation
 
     def change(self,b):
         with self.lock:
@@ -910,11 +985,22 @@ class Store:
             else:
                 self.edit(candidate['items'],b,action)
             candidate['revision']+=1
-            self._activate(candidate,force=action=='restart')
+            removed=(self._active or frozenset())-self._membership(candidate)
+            # Only an explicit single deletion may let an existing stream drain.
+            # Other revocations (disable, quota, expiry) terminate active streams.
+            drain=action=='delete-client' and removed=={b.get('client')}
+            activation=self._activate(candidate,force=action=='restart' or bool(removed and not drain))
+            if activation in ('live','restart'):
+                created['activation']=activation
             try:
                 atomic(self.path,candidate)
             except OSError:
-                self._activate(self.data)
+                # Never keep a new account live after a failed durable commit.
+                try:
+                    self._activate(self.data,force=True)
+                except Exception:
+                    self.core.stop()
+                    raise
                 raise
             self.data=candidate
             self.warning=''

@@ -19,6 +19,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Check source and unit tests
         run: |
           set -euo pipefail
@@ -34,6 +35,15 @@ jobs:
       - name: Verify authenticated Xray traffic and HTTPS feeds
         if: success() || failure()
         run: /usr/bin/python3 -Bu tests/real_core.py ./dist/xray-amd64
+      - name: Check client continuity and collect local baseline measurements
+        if: success() || failure()
+        run: |
+          set -euo pipefail
+          base=$(mktemp -d)
+          git archive 33a1e9362c04bf8c03b10b18ca83bac2f52c48b4 -- '*.py' | tar -xf - -C "$base"
+          cp tests/performance.py "$base/tests/"
+          /usr/bin/python3 -Bu "$base/tests/performance.py" "$PWD/dist/xray-amd64" --baseline
+          /usr/bin/python3 -Bu tests/performance.py ./dist/xray-amd64
       - name: Verify browser and session behavior
         if: success() || failure()
         run: NODAL_CHROME=1 /usr/bin/python3 -B tests/integration.py
@@ -42,13 +52,13 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p /tmp/build
-          cp /tmp/nodal-install.sh /tmp/build/nodal-install-0.5.1.sh
-          git archive --format=zip --prefix=Nodal-Standalone-0.5.1/ -o /tmp/build/Nodal-Standalone-0.5.1.zip HEAD
+          cp /tmp/nodal-install.sh /tmp/build/nodal-install-0.6.0.sh
+          git archive --format=zip --prefix=Nodal-Standalone-0.6.0/ -o /tmp/build/Nodal-Standalone-0.6.0.zip HEAD
           (cd /tmp/build && sha256sum *.sh *.zip | tee SHA256SUMS)
       - uses: actions/upload-artifact@v4
         if: matrix.os == 'ubuntu-24.04'
         with:
-          name: nodal-051
+          name: nodal-060
           retention-days: 2
           compression-level: 0
           path: /tmp/build/

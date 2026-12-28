@@ -57,6 +57,11 @@ class Profiles(unittest.TestCase):
         self.assertEqual(self.store.data,before)
         self.assertEqual(self.store.path.read_bytes(),disk)
 
+    def test_certificate_suggestions(self):
+        names=self.store.view()['tlsNames']
+        self.assertEqual(names,[self.domain,self.alias,'*.edge.example.test'])
+        self.assertNotIn('tlsNames',self.store.data)
+
     def test_default_creation_one_apply_one_revision_and_no_secret_response(self):
         with patch.object(self.core,'apply',wraps=self.core.apply) as apply:
             result=self.change('quick-create',name='First')

@@ -29,9 +29,17 @@ if [[ ! -f /opt/nodal/.standalone ]]; then
 fi
 printf '%s  %s\n' "$sha" "dist/xray-$cpu" | sha256sum --check -
 /bin/bash ./prerequisites.sh
+# Optional acceleration. Keep upgrades working with only the bundled CLI on
+# minimal images or releases where the distribution package is unavailable.
+if ! /usr/bin/python3 -IsB -c 'import grpc, google.protobuf' 2>/dev/null; then
+  if command -v apt-get >/dev/null && apt-cache policy python3-grpcio | grep -E 'Candidate: [0-9]' >/dev/null; then
+    DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=120 install --no-install-recommends -y python3-grpcio python3-protobuf ||
+      echo 'Optional gRPC package unavailable. Using the bundled Xray statistics command.' >&2
+  fi
+fi
 if [[ ! -f /opt/nodal/.standalone ]]; then
   /usr/bin/python3 -IsB -c 'import socket
-for port in (8765,18765):
+for port in (8765,):
     with socket.socket() as s:
         s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
         s.bind(("127.0.0.1",port))
@@ -61,7 +69,7 @@ chmod 0600 /etc/nodal/nodal.conf /etc/nodal/pin
 install -m 0755 nodal /usr/local/bin/nodal
 install -m 0755 prerequisites.sh /opt/nodal/prerequisites.sh
 install -m 0755 configure-tls.sh /opt/nodal/configure-tls.sh
-install -m 0644 purge.py terminal_ui.py hostmenu.py control.py access.py routing.py cli.py server.py engine.py metrics.py qrcodegen.py /opt/nodal/
+install -m 0644 purge.py hotcore.py telemetry.py terminal_ui.py hostmenu.py control.py access.py routing.py cli.py server.py engine.py metrics.py qrcodegen.py /opt/nodal/
 install -m 0644 web/index.html web/app.js web/style.css /opt/nodal/web/
 install -m 0755 "dist/xray-$cpu" /opt/nodal/xray.next
 mv -f /opt/nodal/xray.next /opt/nodal/xray
@@ -79,7 +87,7 @@ c.request("GET","/")
 r=c.getresponse()
 assert r.status==200 and b"Nodal" in r.read()
 c.request("GET","/api/inbounds")
-assert c.getresponse().status==401' 2>/dev/null && { /usr/bin/python3 -IsB -c 'import json; raise SystemExit(0 if json.load(open("/var/lib/nodal/state.json")).get("paused") else 1)' 2>/dev/null || /opt/nodal/xray api statsquery --server=127.0.0.1:18765 -timeout 1 >/dev/null 2>&1; }; then
+assert c.getresponse().status==401' 2>/dev/null && { /usr/bin/python3 -IsB -c 'import json; raise SystemExit(0 if json.load(open("/var/lib/nodal/state.json")).get("paused") else 1)' 2>/dev/null || /opt/nodal/xray api statsquery --server=unix:///run/nodal/xray.sock -timeout 1 >/dev/null 2>&1; }; then
     if [[ -t 0 && -t 1 && ${NODAL_SKIP_SETUP:-0} != 1 ]]; then
       NODAL_INSTALL_SUMMARY=1 /usr/local/bin/nodal setup "$@"
     else
@@ -90,7 +98,7 @@ assert c.getresponse().status==401' 2>/dev/null && { /usr/bin/python3 -IsB -c 'i
   fi
   sleep 1
 done
-echo 'Startup check failed. Expected the console on 127.0.0.1:8765 and engine statistics on 127.0.0.1:18765.' >&2
+echo 'Startup check failed. Expected the console on 127.0.0.1:8765 and engine statistics on /run/nodal/xray.sock.' >&2
 systemctl show nodal.service -p ActiveState -p SubState -p ExecMainStatus --no-pager >&2 || true
 journalctl -u nodal.service -b -n 12 --no-pager -o cat >&2 || true
 exit 1

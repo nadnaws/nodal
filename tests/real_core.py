@@ -62,7 +62,7 @@ def round_trip(store,folder,proto,net):
         local=dict(listen='127.0.0.1',port=port,protocol='tunnel',
                    settings=dict(address='127.0.0.1',port=echo.getsockname()[1],network='tcp'))
         try:
-            client.apply(dict(log=dict(loglevel='debug'),api=dict(tag='metrics',listen=client.addr,services=['StatsService']),
+            client.apply(dict(log=dict(loglevel='debug'),api=dict(tag='metrics',listen=client.api_listen,services=['StatsService']),
                          stats={},inbounds=[local],outbounds=[outbound]))
             with socket.create_connection(('127.0.0.1',port),timeout=4) as request:
                 request.sendall(b'Nodal test')

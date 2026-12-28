@@ -267,15 +267,21 @@ function statusBadge(r){
  const state=statusText(r),style=state==='Active'?'ok':state==='Low quota'||state==='Expiring soon'?'warn':'';
  return `<span class="state-label ${style}">${esc(state)}</span>`;
 }
+function sheetContent(markup){
+ // Keep the live region when replacing or closing a modal that showed a toast.
+ const region=$('#feedback');
+ if(region&&layer.contains(region))layer.before(region);
+ layer.innerHTML=markup;
+}
 function closeSheet(){
  sheetCounter++;
  if(layer.open)layer.close();
- layer.innerHTML='';
+ sheetContent('');
 }
 function dialog(title,body,wide=false){
  sheetCounter++;
  layer.classList.toggle('wide',wide);
- layer.innerHTML=`<div class="card-head"><h2 id="dialog-title">${esc(title)}</h2><button type="button" class="btn icon-btn" data-action="close" aria-label="Close">×</button></div>${body}`;
+ sheetContent(`<div class="card-head"><h2 id="dialog-title">${esc(title)}</h2><button type="button" class="btn icon-btn" data-action="close" aria-label="Close">×</button></div>${body}`);
  layer.setAttribute('aria-labelledby','dialog-title');
  if(!layer.open)layer.showModal();
  layer.scrollTop=0;
@@ -368,7 +374,7 @@ function showShare(data,subscription,format,r,c){
  <div class="actions share-formats">${shareActions(r,c,current)}${actionBtn('Client details','details',r,c)}</div></div>`);
  wireCopy();
 }
-async function presentShare(payload,created=false){
+async function presentShare(payload,created=false,notice=''){
  const r=inventory.items.find(row=>row.id===payload.id),c=r?.clients.find(user=>user.id===payload.client);
  if(!c)return dialog('Profile unavailable',hint('Refresh Inbounds and check the client before sharing.')+btn('Refresh','refresh'));
  dialog(created?'Profile created':'Client profile','<p role="status">Preparing your profile…</p>');
@@ -377,6 +383,7 @@ async function presentShare(payload,created=false){
   const data=await request('manage',payload);
   if(session!==token||sheet!==sheetCounter)return;
   showShare(data,payload.subscription,payload.format,r,c);
+  if(notice)announce(notice);
  }catch(e){
   if(session!==token)return;
   if(e.status===401)return lockConsole();
@@ -469,10 +476,31 @@ function connectionMode(protocol,network){
   vision:protocol==='vless'&&network==='tcp',fingerprint:!shared&&!hysteria&&network!=='kcp',
   fixedAlpn:hysteria?'h3':['grpc','xhttp'].includes(network)?'h2':network==='tcp'&&!shared?'':'http/1.1'};
 }
+const normalizedSni=value=>value.trim().toLowerCase().replace(/\.$/,'');
+function sniNames(){
+ return [...new Set([inventory.domain,...(inventory.tlsNames||[])].filter(Boolean).map(normalizedSni))];
+}
+function sniFeedback(value){
+ // These names are suggestions. The server verifies the certificate on save.
+ if(needsClientTLS())return ['', 'You can set SNI after configuring client TLS.'];
+ const names=sniNames(),name=normalizedSni(value);
+ const wildcard=names.find(n=>n.startsWith('*.'));
+ const help=wildcard?` For ${wildcard}, replace * with a single DNS label.`:'';
+ if(!value.trim())return ['',`Leave SNI blank to use ${inventory.domain}.${help}`];
+ if(names.includes(name)&&!name.includes('*'))return ['ok','This name matches the client certificate.'];
+ const [label,...rest]=name.split('.');
+ const pattern='*.'+rest.join('.');
+ if(names.includes(pattern)&&/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)){
+  return ['ok',`This name matches ${pattern} on the client certificate.`];
+ }
+ if(!inventory.tlsNames?.length)return ['', 'The server will check this name against the certificate when you save.'];
+ return ['warn',`No matching certificate name found. Choose a suggested name or leave SNI blank.${help}`];
+}
 function inboundFields(t,quick=false){
  const dns='maxlength="253" autocomplete="off" autocapitalize="none" spellcheck="false"';
  const domain=esc(inventory.domain||'example.org');
- const endpoint=(key,title)=>field(key,title,t[key],'text',dns+' placeholder="'+domain+'"');
+ const endpoint=(key,title,extra='')=>field(key,title,t[key],'text',dns+' placeholder="'+domain+'" '+extra);
+ const suggestions=sniNames().filter(name=>!name.includes('*')).map(name=>`<option value="${esc(name)}"></option>`).join('');
  return pair(pick('protocol','Protocol',t.protocol||'vless',protocols),pick('network','Transport',t.network||'tcp',networksFor(t.protocol)))+
   pair(field('port','Port',t.port||nextFreePort(),'number','min="1024" max="65535" '+(quick?'placeholder="Automatic"':'required')),
    pick('tlsMin','Minimum TLS',t.tlsMin||'1.2',{'1.2':'TLS 1.2','1.3':'TLS 1.3'}))+
@@ -487,8 +515,9 @@ function inboundFields(t,quick=false){
   ${field('udpIdleTimeout','UDP idle timeout in seconds',t.udpIdleTimeout||60,'number','min="2" max="600" required')}
   <p id="networkHint" class="hint"></p></div>
   <details class="fold" id="connectionOptions"><summary>Address, SNI and TLS</summary><div>
-  ${pair(endpoint('address','Server address'),endpoint('sni','TLS server name (SNI)'))}
-  <p class="hint" id="endpointHint"></p>
+  ${pair(endpoint('address','Server address'),endpoint('sni','TLS server name (SNI)','list="sniNames" aria-describedby="sniHint"'))}
+  <datalist id="sniNames">${suggestions}</datalist>
+  <p class="hint"><span id="endpointHint"></span> <span id="sniHint" role="status"></span></p>
   ${pair(pick('alpn','ALPN',t.alpn||'',tcpAlpn),
     pick('fingerprint','TLS fingerprint',t.fingerprint||'',{'':'Client default',chrome:'Chrome',firefox:'Firefox',safari:'Safari',ios:'iOS',edge:'Edge'}))}
   ${check('rejectUnknownSni','Reject unknown SNI',t.rejectUnknownSni)}
@@ -505,7 +534,12 @@ function wireTransport(form,t){
  let lastNetwork='',tcpChoice=t.alpn||'',tlsChoice=t.tlsMin||'1.2';
  const paths={[t.network]:t.path};
  const show=(input,on)=>{input.disabled=input.parentElement.hidden=!on};
- const placeholders=()=>{f.host.placeholder=f.authority.placeholder=f.sni.value.trim()||inventory.domain||'example.org'};
+ const placeholders=()=>{
+  f.host.placeholder=f.authority.placeholder=f.sni.value.trim()||inventory.domain||'example.org';
+  const hint=$('#sniHint'),[style,message]=sniFeedback(f.sni.value);
+  hint.className=style;
+  if(hint.textContent!==message)hint.textContent=message;
+ };
  f.sni.oninput=placeholders;
  const update=()=>{
   const net=network.value,proto=protocol.value,mode=connectionMode(proto,net);
@@ -523,8 +557,7 @@ function wireTransport(form,t){
    f.path.value=paths[net]??(mode.grpc?'connect':'/connect');
   }
   placeholders();
-  $('#endpointHint').textContent=(mode.shared?'The server address follows SNI. ':'Enter a DNS name or IP for the server address. ')+
-   (f.sni.disabled?'You can set SNI after configuring client TLS.':'SNI must match the client certificate. Leave fields blank to use the client TLS domain.');
+  $('#endpointHint').textContent=mode.shared?'The server address follows SNI.':'Enter a DNS name or IP for the server address.';
   const notes=[];
   if(hasPath)notes.push((mode.grpc?'Authority':'Host')+' defaults to SNI. Enter a hostname without a port.');
   if(mode.grpc)notes.push('Custom authority and multi mode require an Xray client.');
@@ -843,9 +876,11 @@ async function manage(payload,form){
   const afterSave=sheetCounter;
   await refresh(true,true);
   if(token!==key||layer.open||afterSave!==sheetCounter)return;
+  const notice=result.activation==='live'?'Client access updated without restarting Xray.':
+   result.activation==='restart'?'Xray restarted to apply changes.':'';
   if(showProfile){
    if(error)return dialog('Profile saved',hint('Refresh Inbounds to open the new profile.')+btn('Refresh','refresh'));
-   return presentShare({action:'share',id:result.id,client:result.client,revision:result.revision,subscription:false,format:'uri'},true);
+   return presentShare({action:'share',id:result.id,client:result.client,revision:result.revision,subscription:false,format:'uri'},true,notice);
   }
   if(error)return;
   if(['new-client','client','bulk-clients','copy-clients','rotate','delete-client','reset-clients','reset-inbounds','delete-depleted'].includes(action)&&payload.id){
@@ -854,7 +889,8 @@ async function manage(payload,form){
   }else if(['new-inbound','clone-inbound','import-inbound'].includes(action)){
    const row=inventory.items.find(r=>r.port===(payload.port??payload.inbound?.port));
    if(row)inboundDetails(row);
-  }else announce('Saved changes');
+  }else if(!notice)announce('Saved changes');
+  if(notice)announce(notice);
  }catch(e){
   if(token!==key)return;
   if(e.status===401)return lockConsole();
@@ -1884,6 +1920,8 @@ async function inspect(path){
 function announce(message){
  const region=$('#feedback');
  if(!region)return;
+ // A modal makes the rest of the document inert, including the normal toast.
+ if(layer.open)layer.append?.(region);
  region.textContent=message;region.hidden=false;
  clearTimeout(announce.timeout);
  announce.timeout=setTimeout(()=>{region.hidden=true;region.textContent=''},3200);
@@ -2049,5 +2087,5 @@ document.addEventListener('keydown',e=>{
 });
 window.addEventListener('pagehide',()=>{if(!consoleLocked)lockConsole()});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!consoleLocked&&Date.now()>=deadline)lockConsole()});
-layer.oncancel=()=>{sheetCounter++;layer.innerHTML=''};
+layer.oncancel=()=>{sheetCounter++;sheetContent('')};
 initShell();restoreAppearance();initAuth();initOpening();

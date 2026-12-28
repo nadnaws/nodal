@@ -199,7 +199,7 @@ class CommandTests(unittest.TestCase):
     def test_staged_client_chain_must_cover_custom_sni_before_restart_or_restore(self):
         self.setup_fixtures()
         self.command('clients', 'client.example.org', 'chain', 'key', '0', 'local')
-        core = SimpleNamespace(port=cli.STATS, addr='127.0.0.1:18765', listen='127.0.0.1', running=lambda: False,
+        core = SimpleNamespace(port=cli.STATS, api_listen='/run/nodal/xray.sock,0600', listen='127.0.0.1', running=lambda: False,
                                apply=lambda config, force: None)
         store = cli.Store(self.root, core, domain='client.example.org')
         with patch('engine.verify_sni'):

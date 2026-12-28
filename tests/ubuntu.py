@@ -136,7 +136,11 @@ def install(first=True,any_ip=False,bootstrap=False):
     assert run('systemctl','is-enabled','nodal')=='enabled'
     assert run('stat','-c','%a:%U','/etc/nodal/pin')=='600:root'
     assert run('stat','-c','%a:%U','/etc/nodal/nodal.conf')=='600:root'
-    assert '0.5.1' in run(cli,'version')
+    assert '0.6.0' in run(cli,'version')
+    control=Path('/run/nodal/xray.sock')
+    assert control.is_socket() and control.stat().st_mode & 0o777 == 0o600
+    assert run('stat','-c','%a:%U','/run/nodal')=='700:nodal'
+    run('runuser','-u','nobody','--','test','-w',str(control),ok=False)
     run(cli,'status')
 
 def dns_fixture():

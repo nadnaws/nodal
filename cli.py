@@ -40,7 +40,7 @@ LIVE = Path('/etc/letsencrypt/live')
 UNIT = 'nodal.service'
 UNIT_PATH = Path('/etc/systemd/system') / UNIT
 COMMAND = Path('/usr/local/bin/nodal')
-PROGRAM = ('access.py', 'routing.py', 'cli.py', 'purge.py', 'hostmenu.py', 'terminal_ui.py', 'control.py', 'server.py', 'engine.py', 'metrics.py',
+PROGRAM = ('access.py', 'routing.py', 'cli.py', 'purge.py', 'hostmenu.py', 'terminal_ui.py', 'hotcore.py', 'telemetry.py', 'control.py', 'server.py', 'engine.py', 'metrics.py',
            'qrcodegen.py', 'configure-tls.sh', 'prerequisites.sh', 'xray', 'LICENSE-Xray',
            'web/index.html', 'web/app.js', 'web/style.css')
 DATABASES = {'geoip': 'ip', 'geosite': 'domain'}
@@ -228,7 +228,7 @@ def health(previous_pid=None):
         return
     if previous_pid is not None:
         check(child_pid() not in (None, previous_pid), 'Waiting for Xray to restart.')
-    subprocess.run([str(APP / 'xray'), 'api', 'statsquery', f'--server=127.0.0.1:{STATS}',
+    subprocess.run([str(APP / 'xray'), 'api', 'statsquery', '--server=unix:///run/nodal/xray.sock',
                     '-timeout', '1'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                    timeout=3, check=True)
 

@@ -47,7 +47,7 @@ class TestEngine(unittest.TestCase):
         new=Store(self.tmp.name,Fake(),'test.invalid')
         self.assertEqual(new.data,self.store.data)
         self.assertNotIn('test.invalid',json.dumps(self.core.applied['api']))
-        self.assertEqual(self.core.applied['api']['services'],['StatsService'])
+        self.assertEqual(self.core.applied['api']['services'],['StatsService','HandlerService'])
         self.assertEqual(self.core.applied['inbounds'][0]['listen'],'127.0.0.1')
     def test_quota(self):
         token=self.user()['token']

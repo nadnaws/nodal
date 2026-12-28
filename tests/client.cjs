@@ -7,10 +7,18 @@ function element(){
 }
 const document={documentElement:element(),body:element(),querySelector:s=>nodes[s]||null,querySelectorAll:()=>[],addEventListener(){}};
 const window={matchMedia:()=>({matches:true}),scrollTo(){},addEventListener(){}};
-let requests=[];
+let requests=[],activation='';
 async function request(path,options){
  const url=new URL(path,base+'/');
  requests.push(url.pathname);
+ if(activation&&url.pathname==='/api/manage'){
+  // The fixture core does not run Xray. Supply its activation report once.
+  const mode=activation;
+  activation='';
+  const response=await fetch(url,options);
+  if(!response.ok)return response;
+  return {ok:true,json:async()=>({...await response.json(),activation:mode})};
+ }
  return fetch(url,options);
 }
 const ctx=vm.createContext({document,window,localStorage:{getItem(){},setItem(){}},console,fetch:request,URL,URLSearchParams,AbortController,setTimeout,clearTimeout,setInterval,clearInterval});
@@ -65,6 +73,21 @@ async function test(){
   assert(run('inboundFields({})').includes('name="'+name+'"'));
  }
  assert(run('inboundFields({},true)').includes('name="vision" checked'));
+ run("const beforeNames=inventory;inventory={...inventory,tlsNames:['test.invalid','Alias.Example.org','*.edge.example.org']}");
+ for(const quick of [false,true]){
+  const markup=run('inboundFields({},'+quick+')');
+  assert.match(markup,/name="sni"[^>]*list="sniNames"[^>]*aria-describedby="sniHint"/);
+  const choices=markup.match(/<datalist id="sniNames">(.*?)<\/datalist>/)[1];
+  assert.deepEqual(Array.from(choices.matchAll(/value="([^"]+)"/g),m=>m[1]),['test.invalid','alias.example.org']);
+ }
+ const sni=value=>run('sniFeedback('+JSON.stringify(value)+')');
+ assert.match(sni('')[1],/test\.invalid.*single DNS label/);
+ for(const value of ['test.invalid',' Alias.Example.Org. ','front.edge.example.org'])assert.equal(sni(value)[0],'ok',value);
+ for(const value of ['*.edge.example.org','deep.front.edge.example.org','edge.example.org','-bad.edge.example.org',
+   '.edge.example.org','front.edge.example.org:443','elsewhere.invalid'])assert.equal(sni(value)[0],'warn',value);
+ run('inventory=beforeNames');
+ assert.equal(sni('test.invalid')[0],'ok');
+ assert.equal(sni('unlisted.invalid')[0],'');
  const payload=values=>run("transportPayload(new URLSearchParams('"+values+"&host=web.example.org&authority=rpc.example.org&fingerprint=chrome&alpn=h2&vision=on&multiMode=on&address=192.0.2.30'))");
  for(const network of ['ws','xhttp','httpupgrade']){
   const config=payload('protocol=vless&network='+network);
@@ -128,7 +151,10 @@ async function test(){
  run("act('edit:row:"+rid+"')");
  assert(nodes['#layer'].innerHTML.includes('Add client'));
  run("act('close')");
+ activation='live';
  await run("manage({action:'new-client',id:inventory.items[0].id,revision:inventory.revision,name:'<img>',enabled:true,limit:0,expiry:0,confirmed:true})");
+ assert.equal(nodes['#feedback'].textContent,'Client access updated without restarting Xray.');
+ assert.equal(nodes['#feedback'].hidden,false);
  assert(nodes['#layer'].innerHTML.includes('&lt;img&gt;'));
  assert(!run('JSON.stringify(inventory)').includes('secret'));
  const uid=run('inventory.items[0].clients[0].id');
@@ -202,7 +228,9 @@ async function test(){
  assert.equal(requests.length,previousRequests);
  for(const name of ['Dismissed','Quick']){
   const row=run("inventory.items.find(i=>i.name==='"+name+"')");
+  activation='restart';
   await run(`manage({action:'delete-client',id:'${row.id}',client:'${row.clients[0].id}',confirmed:true,revision:inventory.revision})`);
+  assert.equal(nodes['#feedback'].textContent,'Xray restarted to apply changes.');
   run("act('close')");
   await run(`manage({action:'delete-inbound',id:'${row.id}',confirmed:true,revision:inventory.revision})`);
  }
