@@ -66,6 +66,8 @@ If the `nodal` command is already gone, use the [standalone cleanup instructions
 
 ## Server commands
 
+Open the dashboard with `sudo nodal`. Use **← →** to switch sections, **↑ ↓** to move and **Enter** to select. Press **/** to search, or enter a number like **19** for TLS. Use `sudo nodal menu --plain` for the classic list.
+
 | Task | Command |
 | --- | --- |
 | Open the management menu | `sudo nodal` |

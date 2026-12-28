@@ -17,6 +17,7 @@ import secrets
 import shutil
 import socket
 import stat
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -26,6 +27,7 @@ import control
 import hostmenu
 import purge
 import server
+import terminal_ui
 from access import (VERSION, DEFAULT_PANEL, PRIVATE, STATS, TLS_NAMES,
                     allowed_networks, domain_name, panel_path, port_number, tls_context)
 from engine import Invalid, Store, verify_sni
@@ -38,7 +40,7 @@ LIVE = Path('/etc/letsencrypt/live')
 UNIT = 'nodal.service'
 UNIT_PATH = Path('/etc/systemd/system') / UNIT
 COMMAND = Path('/usr/local/bin/nodal')
-PROGRAM = ('access.py', 'routing.py', 'cli.py', 'purge.py', 'hostmenu.py', 'control.py', 'server.py', 'engine.py', 'metrics.py',
+PROGRAM = ('access.py', 'routing.py', 'cli.py', 'purge.py', 'hostmenu.py', 'terminal_ui.py', 'control.py', 'server.py', 'engine.py', 'metrics.py',
            'qrcodegen.py', 'configure-tls.sh', 'prerequisites.sh', 'xray', 'LICENSE-Xray',
            'web/index.html', 'web/app.js', 'web/style.css')
 DATABASES = {'geoip': 'ip', 'geosite': 'domain'}
@@ -833,6 +835,8 @@ def parser():
         ('deploy', 'Apply a matching Certbot renewal hook')
     ):
         command = commands.add_parser(name, help=help_text)
+        if name == 'menu':
+            command.add_argument('--plain', action='store_true', help='Use the classic numbered prompts')
         if name == 'setup':
             command.add_argument('--any-ip', action='store_true',
                                  help='Allow any IPv4 source on the PIN-protected HTTPS panel')
@@ -1198,10 +1202,30 @@ def setup(p, *, any_ip=False):
         print('Run sudo nodal setup to resume or sudo nodal for the management menu.')
 
 
-def menu_args(command):
+def menu_args(command, ui=None):
     parts = [command]
     if command in FOLDERS:
+        if ui:
+            options = [('Let’s Encrypt', 'certbot'), ('Import PEM files', 'import')]
+            if command == 'clients' and current()['PANEL_PORT'] != '0':
+                options.insert(0, ('Use panel certificate', 'panel'))
+            return tls_args(command, source=submenu('Certificate source', options, ui))
         return tls_args(command)
+    elif command == 'visibility' and ui:
+        parts.append(submenu('Client visibility', [('Loopback only', 'local'), ('Public IPv4', 'public')], ui))
+    elif command == 'allow' and ui:
+        mode = submenu('Panel IP access', [('Any IPv4 address', 'any'), ('Trusted addresses only', 'trusted')], ui)
+        if mode == 'any':
+            parts.append('any')
+        else:
+            addresses = prompt('Allowed IPv4 addresses or CIDRs', validate_value=allowed_networks)
+            check(addresses.lower() != 'any', 'Choose Any IPv4 address to remove the restriction.')
+            parts.append(addresses)
+    elif command == 'base-path' and ui:
+        mode = submenu('Web base path', [('Generate new path', 'generate'), ('Use root path', '/'),
+                                         ('Custom path', 'custom')], ui)
+        parts.append(prompt('New web base path') if mode == 'custom' else
+                     secrets.token_urlsafe(14) if mode == 'generate' else '/')
     elif command == 'base-path':
         parts.append(prompt('New web base path (Enter to generate, / for root)', secrets.token_urlsafe(14)))
     elif command == 'logs':
@@ -1209,10 +1233,16 @@ def menu_args(command):
     elif command == 'restore':
         parts += [prompt('Trusted backup path'), '--yes']
     elif command == 'uninstall':
+        if ui:
+            expected = submenu('Uninstall', [('Uninstall and retain data', 'UNINSTALL'),
+                                             ('Purge all Nodal data', 'PURGE')], ui)
         print('UNINSTALL keeps settings, clients and backups.')
         print(color('PURGE permanently erases PIN, clients, settings, Nodal certificates and backups.', 31))
         print('The service account and Nodal-managed firewall rules will also be removed.')
-        answer = input('Type UNINSTALL or PURGE (Enter cancels): ').strip()
+        label = expected if ui else 'UNINSTALL or PURGE'
+        answer = input(f'Type {label} (Enter cancels): ').strip()
+        if ui:
+            check(answer == expected, 'Uninstall cancelled.')
         check(answer in ('UNINSTALL', 'PURGE'), 'Uninstall cancelled.')
         if answer == 'PURGE':
             parts.append('--purge')
@@ -1221,10 +1251,13 @@ def menu_args(command):
         print('A verified local installer will run as root. Use a trusted Nodal release.')
         parts += [prompt('Installer path'), '--sha256', prompt('Published SHA-256'), '--yes']
     elif command == 'geo':
-        action = prompt('Database action (status/install/remove)', 'status')
+        action = (submenu('Geo files', [('Database status', 'status'), ('Install database', 'install'),
+                                         ('Remove database', 'remove')], ui)
+                  if ui else prompt('Database action (status/install/remove)', 'status'))
         parts.append(action)
         if action in ('install', 'remove'):
-            parts.append(prompt('Database (geoip/geosite)'))
+            parts.append(submenu('Database', [('GeoIP', 'geoip'), ('GeoSite', 'geosite')], ui)
+                         if ui else prompt('Database (geoip/geosite)'))
             if action == 'install':
                 parts += [prompt('Local .dat file'), '--sha256', prompt('Published SHA-256')]
             parts.append('--yes')
@@ -1344,7 +1377,10 @@ def display_menu():
     print()
 
 
-def submenu(title, items):
+def submenu(title, items, ui=None):
+    if ui:
+        labels = [(i, label) for i, (label, _) in enumerate(items, 1)]
+        return items[ui.select(title, labels)-1][1]
     print('\n' + color(title))
     for i, (label, _) in enumerate(items, 1):
         print(color(f'{i}.'), label)
@@ -1372,22 +1408,29 @@ def reset_panel():
             describe(baseline)
 
 
-def menu_action(p, title, command):
+def menu_action(p, title, command, ui=None):
     if command in SUBMENUS:
+        items = SUBMENUS[command]
         if command == 'settings':
+            if ui:
+                items += (('View current settings', 'show-settings'),)
+            else:
+                describe(current())
+        command = submenu(title, items, ui)
+        if command == 'show-settings':
             describe(current())
-        command = submenu(title, SUBMENUS[command])
+            return
         if not command:
             return
     if command in ('firewall', 'ssh', 'bbr', 'speedtest'):
-        hostmenu.run(command)
+        hostmenu.run(command, ui)
         return
     if command == 'reset-panel':
         reset_panel()
         return
     if command == 'cloudflare':
         baseline = current()
-        role = submenu(title, (('HTTPS Panel', 'panel'), ('Client TLS', 'clients')))
+        role = submenu(title, (('HTTPS Panel', 'panel'), ('Client TLS', 'clients')), ui)
         if role:
             args = p.parse_args(tls_args(role, source='certbot'))
             args.cloudflare = True
@@ -1398,11 +1441,12 @@ def menu_action(p, title, command):
         return
     if command in FOLDERS:
         baseline = current()
-        review(p.parse_args(menu_args(command)), baseline)
+        review(p.parse_args(menu_args(command, ui)), baseline)
         return
     if command == 'allow':
         print('Panel access:', access_label(current()) or 'HTTPS off')
-        print('Type any to make the PIN screen reachable from every IPv4 address.')
+        if not ui:
+            print('Type any to make the PIN screen reachable from every IPv4 address.')
     if command in ('menu-update', 'legacy'):
         if command == 'legacy':
             print('Use an older, compatible Nodal installer. Older versions may not understand newer data.')
@@ -1411,7 +1455,7 @@ def menu_action(p, title, command):
         if not confirm('Continue with a full installation from a local package?'):
             return
         command = 'update'
-    args = p.parse_args(menu_args(command))
+    args = p.parse_args(menu_args(command, ui))
     if (command not in ('status', 'doctor', 'logs', 'certs', 'backup', 'backups', 'guide', 'reset-pin', 'setup')
             and not (command == 'geo' and args.action == 'status')):
         if command == 'restore':
@@ -1422,18 +1466,66 @@ def menu_action(p, title, command):
     return command in ('update', 'uninstall')
 
 
-def menu(p):
+def tls_remaining():
+    """Show the nearest configured leaf expiry. Full trust checks stay in certs."""
+    settings = current()
+    remaining = []
+    for role, folder in FOLDERS.items():
+        if settings[DOMAINS[role]]:
+            path = ETC / folder / TLS_NAMES[0]
+            out = subprocess.run(['openssl', 'x509', '-in', str(path), '-noout', '-enddate'],
+                                 capture_output=True, text=True, check=True, timeout=3)
+            remaining.append(ssl.cert_time_to_seconds(out.stdout.strip().partition('=')[2]) - time.time())
+    if not remaining:
+        return 'Off', False
+    seconds = min(remaining)
+    if seconds <= 0:
+        return 'Expired', False
+    days = int(seconds // 86400)
+    return ('<1 day' if not days else '1 day' if days == 1 else f'{days} days'), days >= 7
+
+
+def dashboard_states():
+    try:
+        live = system('is-active', query=True) == 'active'
+        auto = system('is-enabled', query=True) in ('enabled', 'enabled-runtime')
+        running = live and bool(child_pid())
+        xray = 'Running' if running else 'Paused' if live and STATE.is_file() and paused() else 'Stopped'
+        states = [('Panel', 'Running' if live else 'Stopped', live), ('Xray', xray, running),
+                  ('Autostart', 'On' if auto else 'Off', auto)]
+    except FAILURES:
+        states = [(name, '?', False) for name in ('Panel', 'Xray', 'Autostart')]
+    try:
+        states.append(('TLS', *tls_remaining()))
+    except (FAILURES + (OverflowError,)):
+        states.append(('TLS', 'Check', False))
+    return states
+
+
+def menu(p, plain=False):
+    ui = None
+    if not plain and terminal_ui.supported():
+        ui = terminal_ui.Picker(VERSION, [command for _, command in MENU])
     while True:
-        display_menu()
-        number = input('Please enter your selection [0-26]: ').strip()
-        if number.lower() in ('0', 'q', 'quit', 'exit'):
-            return
-        if number not in {str(i) for i in range(1, len(MENU))}:
-            print(color('Please enter the correct number [0-26]', 31))
-            continue
-        try:
-            if menu_action(p, *MENU[int(number)]):
+        if ui:
+            ui.states = dashboard_states()
+            choice = ui.select()
+            if not choice:
                 return
+        else:
+            display_menu()
+            number = input('Please enter your selection [0-26]: ').strip()
+            if number.lower() in ('0', 'q', 'quit', 'exit'):
+                return
+            if number not in {str(i) for i in range(1, len(MENU))}:
+                print(color('Please enter the correct number [0-26]', 31))
+                continue
+            choice = int(number)
+        try:
+            if menu_action(p, *MENU[choice], ui=ui):
+                return
+        except terminal_ui.Back:
+            continue
         except SystemExit:
             continue
         except FAILURES as exc:
@@ -1453,7 +1545,7 @@ def main():
     check((APP / '.standalone').is_file(), 'Install Nodal before using this command.')
     os.umask(0o077)
     if args.command in (None, 'menu'):
-        menu(p)
+        menu(p, plain=getattr(args, 'plain', False))
     else:
         run(args)
 

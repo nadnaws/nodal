@@ -1,5 +1,6 @@
 """System-level acceptance. Restricted to a clean GitHub runner with disposable data."""
 import base64
+import fcntl
 import http.client
 import json
 import os
@@ -9,8 +10,10 @@ import select
 import signal
 import socket
 import hashlib
+import struct
 import subprocess
 import tempfile
+import termios
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -71,6 +74,44 @@ def tty(args,answers):
         print(pending.decode(errors='replace').replace(pin,'***').split('vless://')[0])
         raise AssertionError('Interactive command failed')
 
+def dashboard():
+    # The acceptance runner already runs under sudo. Keep the slave open to check restoration.
+    master,slave=pty.openpty()
+    try:
+        fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack('HHHH',28,90,0,0))
+        before=termios.tcgetattr(slave)
+        env=dict(os.environ,TERM='xterm-256color',COLUMNS='90',LINES='28')
+        with subprocess.Popen([cli],stdin=slave,stdout=slave,stderr=slave,env=env) as proc:
+            def expect(*labels,either=()):
+                pending=b''
+                deadline=time.monotonic()+12
+                while time.monotonic()<deadline:
+                    if select.select([master],[],[],0.2)[0]:
+                        pending=(pending+os.read(master,8192).lower())[-65536:]
+                        if all(s in pending for s in labels) and (not either or any(s in pending for s in either)):
+                            return
+                    elif proc.poll() is not None:
+                        break
+                raise AssertionError(('Dashboard did not show',labels,either,proc.poll()))
+            try:
+                expect(b'\x1b[?1049h',b'\x1b[?25l',b'service status')
+                os.write(master,b'\x1b[C')
+                expect(b'settings & backups')
+                os.write(master,b'19\r')
+                expect(b'view certificates')
+                os.write(master,b'\x1b')
+                expect(b'sections',b'commands',either=(b'settings & backups',b'tls certificates'))
+                os.write(master,b'q')
+                expect(b'\x1b[?25h',b'\x1b[?1049l')
+                assert proc.wait(timeout=5)==0
+                assert termios.tcgetattr(slave)==before,'Dashboard left terminal attributes changed'
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+    finally:
+        os.close(master)
+        os.close(slave)
+
 def install(first=True,any_ip=False,bootstrap=False):
     prompts=[(b'Nodal PIN:',pin),(b'Confirm PIN:',pin),
              (b'customize the Panel Port', ''),(b'Choose an option or enter', '0')]
@@ -95,7 +136,7 @@ def install(first=True,any_ip=False,bootstrap=False):
     assert run('systemctl','is-enabled','nodal')=='enabled'
     assert run('stat','-c','%a:%U','/etc/nodal/pin')=='600:root'
     assert run('stat','-c','%a:%U','/etc/nodal/nodal.conf')=='600:root'
-    assert '0.5.0' in run(cli,'version')
+    assert '0.5.1' in run(cli,'version')
     run(cli,'status')
 
 def dns_fixture():
@@ -170,7 +211,9 @@ assert not login(8765)['secure']
 screen=run(cli,stdin='0\n')
 assert 'Panel state: Running' in screen and 'Start automatically: Yes' in screen
 assert 'xray state: Running' in screen and 'Please enter your selection [0-26]' in screen
-tty([cli],[(b'[0-26]', '15'), (b'Press Enter to return', ''), (b'[0-26]', '0')])
+tty(['/usr/bin/env','TERM=dumb',cli],[(b'[0-26]', '15'), (b'Press Enter to return', ''), (b'[0-26]', '0')])
+print('Checking dashboard navigation and terminal restoration',flush=True)
+dashboard()
 run(cli,'disable')
 run(cli,'enable')
 run(cli,'stop')

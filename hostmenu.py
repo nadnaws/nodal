@@ -17,7 +17,9 @@ QUEUE = 'net.core.default_qdisc'
 PUBLIC = '0.0.0.0/0'
 
 
-def select(options):
+def select(options, ui=None):
+    if ui:
+        return str(ui.select('Host tools', options))
     green, plain = ('\033[32m', '\033[0m') if sys.stdout.isatty() else ('', '')
     for number, label in [*options, (0, 'Back to Main Menu')]:
         print(f'\t{green}{number}.{plain} {label}')
@@ -89,7 +91,7 @@ def ssh_ports():
     return ports
 
 
-def firewall():
+def firewall(ui=None):
     if not shutil.which('ufw'):
         print('UFW is not installed. Manage the host firewall separately.')
         return
@@ -98,7 +100,7 @@ def firewall():
     if not status.startswith('Status: active'):
         print('Firewall unchanged. Nodal only manages rules on an active UFW firewall.')
         return
-    action = select([(3, 'Open a Nodal TCP Port'), (4, 'Delete a Nodal TCP Rule'), (7, 'Firewall Status')])
+    action = select([(3, 'Open a Nodal TCP Port'), (4, 'Delete a Nodal TCP Rule'), (7, 'Firewall Status')], ui)
     if action == '7':
         print(output('ufw', 'status', 'verbose'))
         return
@@ -190,11 +192,11 @@ def set_bbr(before, after):
         raise
 
 
-def bbr():
+def bbr(ui=None):
     now = read_bbr()
     print(f'Current TCP congestion control: {now[TCP]}   Queue: {now[QUEUE]}')
     print('Host-wide changes last until reboot. Nodal preserves the previous values for rollback.')
-    choice = select([(1, 'Enable BBR'), (2, 'Disable BBR and Restore Previous Settings')])
+    choice = select([(1, 'Enable BBR'), (2, 'Disable BBR and Restore Previous Settings')], ui)
     target = {TCP: 'bbr', QUEUE: 'fq'}
     if choice == '1':
         if now[TCP] == 'bbr':
@@ -242,8 +244,11 @@ def speedtest():
         subprocess.run([binary], check=True, timeout=240)
 
 
-def run(action):
+def run(action, ui=None):
     functions = {'firewall': firewall, 'ssh': ssh, 'bbr': bbr, 'speedtest': speedtest}
     if action not in functions:
         raise ValueError('Unknown host utility.')
-    functions[action]()
+    if action in ('firewall', 'bbr'):
+        functions[action](ui)
+    else:
+        functions[action]()

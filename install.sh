@@ -39,7 +39,7 @@ for port in (8765,18765):
 fi
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
-/usr/bin/python3 -EsB -c 'import purge,hostmenu,control,server,engine,metrics,qrcodegen,routing,access,cli'
+/usr/bin/python3 -EsB -c 'import purge,terminal_ui,hostmenu,control,server,engine,metrics,qrcodegen,routing,access,cli'
 if [[ ! -f /etc/nodal/pin ]]; then
   export NODAL_INITIAL_SETUP=1
   /usr/bin/python3 -EsB -c "import cli; cli.banner('Panel Account Setup')"
@@ -61,7 +61,7 @@ chmod 0600 /etc/nodal/nodal.conf /etc/nodal/pin
 install -m 0755 nodal /usr/local/bin/nodal
 install -m 0755 prerequisites.sh /opt/nodal/prerequisites.sh
 install -m 0755 configure-tls.sh /opt/nodal/configure-tls.sh
-install -m 0644 purge.py hostmenu.py control.py access.py routing.py cli.py server.py engine.py metrics.py qrcodegen.py /opt/nodal/
+install -m 0644 purge.py terminal_ui.py hostmenu.py control.py access.py routing.py cli.py server.py engine.py metrics.py qrcodegen.py /opt/nodal/
 install -m 0644 web/index.html web/app.js web/style.css /opt/nodal/web/
 install -m 0755 "dist/xray-$cpu" /opt/nodal/xray.next
 mv -f /opt/nodal/xray.next /opt/nodal/xray
