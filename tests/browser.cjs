@@ -81,7 +81,7 @@ async function navigate(tab,width){
  await wait(170);
  const layout=await page(`(()=>{
   const screen=document.querySelector('#screen');
-  return [document.documentElement.scrollWidth,innerWidth,screen.innerText.length,
+  return [document.documentElement.scrollWidth,document.documentElement.clientWidth,screen.innerText.length,
    document.querySelectorAll('.shell-header [aria-current="page"]').length];
  })()`);
  assert(layout[0]<=layout[1]+1 && layout[2]>40 && layout[3]===1,tab+' layout failed at '+width+': '+layout);

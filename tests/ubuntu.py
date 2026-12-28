@@ -71,17 +71,21 @@ def tty(args,answers):
         print(pending.decode(errors='replace').replace(pin,'***').split('vless://')[0])
         raise AssertionError('Interactive command failed')
 
-def install(first=True,any_ip=False):
+def install(first=True,any_ip=False,bootstrap=False):
     prompts=[(b'Nodal PIN:',pin),(b'Confirm PIN:',pin),
              (b'customize the Panel Port', ''),(b'Choose an option or enter', '0')]
-    if first or any_ip:
+    if first or any_ip or bootstrap:
         # Exercise the public bootstrap against this exact branch, without fetching the old main.
         with tempfile.TemporaryDirectory() as tmp:
             curl=Path(tmp)/'curl'
             curl.write_text('#!/bin/sh\nset -eu\nwhile [ "$1" != "-o" ]; do shift; done\ncp /tmp/nodal-source.tar.gz "$2"\n')
             curl.chmod(0o700)
             script=repo/'get.sh'
-            tty(['/usr/bin/env','PATH='+tmp+':'+os.environ['PATH'],'/bin/bash',str(script)]+(['--any-ip'] if any_ip else []),prompts if first else [])
+            # Match the README's piped stdin. Interactive prompts must use /dev/tty.
+            pipeline='cat "$1" | /bin/bash -s -- "${@:2}"'
+            args=['/usr/bin/env','PATH='+tmp+':'+os.environ['PATH'],'/bin/bash','-o','pipefail',
+                  '-c',pipeline,'nodal-bootstrap',str(script)]
+            tty(args+(['--any-ip'] if any_ip else []),prompts if first else [])
     else:
         tty(['/bin/bash','/tmp/nodal-install.sh'],[])
     assert 'certbot' in run('certbot','--version').lower()
@@ -363,7 +367,8 @@ with tempfile.TemporaryDirectory() as tmp:
     run(cli,'uninstall','--yes')
     assert not Path(cli).exists() and not Path('/etc/systemd/system/nodal.service').exists()
     assert Path('/var/lib/nodal/state.json').exists() and Path('/etc/nodal/pin').exists()
-    install(False)
+    print('Reinstalling from the public bootstrap with retained settings and clients',flush=True)
+    install(first=False,bootstrap=True)
     assert login()['secure'] and api(path,port=9443,name=client)
     run(cli,'panel-off')
     assert not login(8765)['panel']

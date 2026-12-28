@@ -126,7 +126,7 @@ main{padding-block:24px 50px}
 #nav button:not(.active):hover{background:color-mix(in srgb,var(--ink) 5%,transparent);color:var(--ink)}
 @media(min-width:761px){
  .shell-header{position:sticky;top:0;z-index:8;pointer-events:none}
- .shell-header:before{content:"";position:absolute;left:50%;top:0;width:100vw;transform:translateX(-50%);height:115%;z-index:-1;pointer-events:none;background:color-mix(in srgb,var(--canvas) 70%,transparent);mask-image:linear-gradient(black 0%,#000c 61%,transparent 100%);backdrop-filter:blur(10px);opacity:0;transition:opacity .25s}
+ .shell-header:before{content:"";position:absolute;inset:0 0 auto;height:115%;z-index:-1;pointer-events:none;background:color-mix(in srgb,var(--canvas) 70%,transparent);mask-image:linear-gradient(black 0%,#000c 61%,transparent 100%);backdrop-filter:blur(10px);opacity:0;transition:opacity .25s}
  .shell-header.is-scrolled:before{opacity:1}
  .header-inner>*{pointer-events:auto}
  html{scroll-padding-top:98px}
