@@ -806,9 +806,14 @@ function inboundTools(r){
 }
 function lifecycleAction(action,r,c){
  const scope=c?c.name:r?r.name:'All inbounds';
+ if(action==='delete-client'){
+  return editor('Delete client',hint(scope)+
+   check('disconnectNow','Restart Xray to end all active connections now'),
+   'Delete client',data=>({action,id:r.id,client:c.id,disconnectNow:data.has('disconnectNow')}),
+   'This deletes client history and blocks new sign-ins. Existing connections may continue until closed. Removing the last active client restarts Xray.');
+ }
  const actions={
   'delete-inbound':['Delete inbound','Permanently delete this empty inbound.'],
-  'delete-client':['Delete client','Revoke access and remove client history.'],
   rotate:['Rotate keys','Replace profile credentials and revoke the current subscription URL.'],
   restart:['Restart Xray','Disconnect active clients and restart the engine.'],
   pause:['Stop Xray','Disconnect all clients and keep Xray stopped until it is resumed.'],

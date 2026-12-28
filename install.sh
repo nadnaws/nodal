@@ -31,7 +31,8 @@ printf '%s  %s\n' "$sha" "dist/xray-$cpu" | sha256sum --check -
 /bin/bash ./prerequisites.sh
 # Optional acceleration. Keep upgrades working with only the bundled CLI on
 # minimal images or releases where the distribution package is unavailable.
-if ! /usr/bin/python3 -IsB -c 'import grpc, google.protobuf' 2>/dev/null; then
+if /usr/bin/python3 -IsB -c 'import sys; sys.exit(sys.version_info < (3,11))' &&
+   ! /usr/bin/python3 -IsB -c 'import grpc, google.protobuf' 2>/dev/null; then
   if command -v apt-get >/dev/null && apt-cache policy python3-grpcio | grep -E 'Candidate: [0-9]' >/dev/null; then
     DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=120 install --no-install-recommends -y python3-grpcio python3-protobuf ||
       echo 'Optional gRPC package unavailable. Using the bundled Xray statistics command.' >&2

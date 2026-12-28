@@ -1,9 +1,14 @@
 """Read Xray's cumulative counters over a private, reusable Unix channel."""
 from functools import lru_cache
 import json
+import sys
 import subprocess
 
 try:
+    # Ubuntu 22.04's Python 3.10 distribution stack can block on the first
+    # Unix-channel call, before the RPC deadline. Keep its bounded CLI path.
+    if sys.version_info < (3, 11):
+        raise ImportError
     import grpc
     from google.protobuf import descriptor_pb2, message_factory
 except ImportError:

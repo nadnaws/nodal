@@ -1,10 +1,7 @@
 """Local tests for accounting, rollback and API isolation in 0.6.0."""
 import json
-import os
-import subprocess
 import tempfile
 import unittest
-from pathlib import Path
 from unittest.mock import patch, Mock
 
 import engine
@@ -94,6 +91,14 @@ class MeterTests(unittest.TestCase):
             self.assertEqual(core.apply({'inbounds':[]}),'restart')
             stop.assert_called_once()
             launch.assert_called_once()
+
+    def test_deletion_can_explicitly_disconnect(self):
+        for immediate in (True,False):
+            self.change('new-client',id=self.id,name='Guest',enabled=True,limit=0,expiry=0)
+            uid=self.store.data['items'][0]['clients'][-1]['id']
+            with patch.object(self.core,'apply',wraps=self.core.apply) as apply:
+                self.change('delete-client',id=self.id,client=uid,disconnectNow=immediate)
+                self.assertIs(apply.call_args.kwargs['force'],immediate)
 
     def test_management_never_uses_tcp(self):
         api=self.store.config(self.store.data)['api']

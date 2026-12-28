@@ -34,6 +34,7 @@ jobs:
           sudo env GITHUB_ACTIONS="$GITHUB_ACTIONS" NODAL_TEST_RUNNER="${{ runner.environment }}" /usr/bin/python3 -Bu tests/ubuntu.py
       - name: Verify authenticated Xray traffic and HTTPS feeds
         if: success() || failure()
+        timeout-minutes: 2
         run: /usr/bin/python3 -Bu tests/real_core.py ./dist/xray-amd64
       - name: Check client continuity and collect local baseline measurements
         if: success() || failure()

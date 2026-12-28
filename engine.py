@@ -988,8 +988,9 @@ class Store:
             removed=(self._active or frozenset())-self._membership(candidate)
             # Only an explicit single deletion may let an existing stream drain.
             # Other revocations (disable, quota, expiry) terminate active streams.
+            immediate=action=='delete-client' and boolean(b.get('disconnectNow',False))
             drain=action=='delete-client' and removed=={b.get('client')}
-            activation=self._activate(candidate,force=action=='restart' or bool(removed and not drain))
+            activation=self._activate(candidate,force=action=='restart' or immediate or bool(removed and not drain))
             if activation in ('live','restart'):
                 created['activation']=activation
             try:
