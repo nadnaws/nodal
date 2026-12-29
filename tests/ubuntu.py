@@ -449,8 +449,14 @@ with tempfile.TemporaryDirectory() as tmp:
     login()
     previous=api('/api/inbounds')['routing']
     manage('routing',routing=dict(rules=[geo_rule,site_rule]))
+    assert api('/api/diagnose',dict(ip='1.2.3.10',port=443))['index']==0
     check_geo_updates()
     login()
+    assert api('/api/routing')['geo']['updatedAt']>0
+    assert api('/api/diagnose',dict(domain='www.example.com',port=443))['index']==1
+    assert api('/api/diagnose',dict(ip='1.2.3.10',port=443))['target']=='internet'
+    assert api('/api/diagnose',dict(ip='8.8.8.8',port=443))['index']==0
+    api('/api/probe',dict(tag='unknown'),status=400)
     run(cli,'geo','remove','geoip','--yes',ok=False)
     manage('routing',routing=previous)
     for kind in ['geoip','geosite']:

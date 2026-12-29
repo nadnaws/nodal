@@ -63,6 +63,16 @@ class Diagnostics(unittest.TestCase):
                                                dict(domain=['full:notx.org'],outboundTag='internet')])))
         self.assertNotIn('routing',self.store.data)
 
+    def test_partial_and_consecutive_ports(self):
+        left=dict(port='10-19,20-30',network='tcp',outboundTag='deny')
+        right=dict(port='29-100',network='tcp',outboundTag='internet')
+        def lint(rule):
+            return ' '.join(d.warnings(dict(rules=[left,rule])))
+        self.assertIn('overlap',lint(right))
+        self.assertIn('unreachable',lint(dict(right,port='15-25')))
+        self.assertEqual('',lint(dict(right,network='udp')))
+        self.assertEqual('',lint(dict(right,port='31-100')))
+
     def test_simulator(self):
         rules=[dict(port='443',enabled=False,outboundTag='internet'),dict(port='443',outboundTag='deny')]
         for key,val in [('domain','file:///tmp'),('ip','bad'),('clientId','missing'),('inboundTag','missing'),

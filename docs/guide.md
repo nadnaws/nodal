@@ -111,6 +111,40 @@ Start with VLESS over TCP, TLS and Vision for a direct connection. For repeat co
 
 Session reuse can reduce handshake work. It cannot shorten the network route. Compare the same destination from the same device and network with and without the proxy. Repeat the same client latency test at least ten times per profile. Compare typical and slow responses, failures and performance under load. A client URL test can include DNS, connection setup, the route from the server to the destination and the destination’s own response time.
 
+## Routing
+
+Open **Routing** to edit a draft. **Review** shows what will change before you apply it. Check the draft in **Diagnostics** first. Saving a changed engine configuration can interrupt existing connections. If another session has made a change, refresh and review the current configuration before editing again.
+
+| Preset | What changes |
+| --- | --- |
+| Balanced | Enables DNS caching and resolver fallback, uses either address family and rotates existing pools by round robin. |
+| Low latency | Prefers IPv4 with IPv6 fallback and selects the lowest measured latency in each existing pool. Probes run every 15 seconds. |
+| Privacy | Uses DNS over HTTPS, disables resolver fallback and sends failed pools to the blocking outbound. Check the review for changes to resolver overrides and client bypasses. Existing server-side direct rules still apply. |
+| Custom | Choose address family and probe interval. Edit the remaining settings in their tabs. |
+
+### Routes and failover
+
+1. In **Outbounds**, add an independent HTTP or SOCKS5 exit you control, or a direct exit with a different IP preference. Adding two identical direct exits does not provide independent paths.
+2. Add a balancer, select the exits and choose a strategy. Choose a fallback outside the pool. Lowest latency defaults to blocking until a healthy path is available. Random and round robin use health checks when a fallback is configured.
+3. In **Rules**, route a domain, network, port, protocol, inbound or client to the balancer. Combine conditions to narrow a match. The built-in private network block runs first, then the first matching enabled rule wins. Drag the handle or use the arrows to reorder. Unmatched traffic uses the server’s internet connection.
+4. In **Diagnostics**, enter an example destination. Select the client if relevant. Simulation uses a temporary Xray process with no public listener, no outbound connections and no DNS lookup. Enter the resolved IP to test IP-based matches. The result shows the selected pool or outbound. Live pool choice, DNS results and final connection checks can change the outcome. Conflict checks highlight known overlaps and shadowed rules. They do not prove that every combination of Geo datasets and conditions is reachable.
+
+New names match a domain and its subdomains by default. Choose **Exact name only** for a single host. Old unprefixed entries keep Xray’s substring behavior until you change them. An explicit `domain:example.org` or `full:example.org` takes priority. A domain rule needs a domain from the client or a compatible sniffing setting on the inbound.
+
+**Overview** reports server-side outbound byte counts, rates, latency and failed checks observed during the service lifetime. Active monitoring sends HTTPS requests through monitored exits to `https://www.google.com/generate_204`. Manual outbound checks use a fixed HTTPS address at Cloudflare (1.1.1.1 or its IPv6 equivalent). Different endpoints can produce different timings. These checks measure the server’s path and do not include the link from your phone to Nodal.
+
+### DNS and split tunneling
+
+Use **DNS** to configure public resolver IPs, static hosts, caching and domain-specific resolvers. The supported DNS over HTTPS endpoints use `/dns-query` at 1.1.1.1, 8.8.8.8 and 9.9.9.9. With fallback off, only the first applicable resolver is used. The resolver test asks for an A record for `example.org`. DNS preferences apply to lookups made by Xray on the server. Device-side lookups depend on the client app.
+
+Under **Rules → Split tunneling**, enter domains or IP networks that should connect directly from the client. These destinations see the client’s own IP. The setting applies to all newly exported Xray JSON and Mihomo profiles, including refreshed subscriptions. Reimport an older saved profile to pick it up. Plain URI links cannot encode these rules. An IP exception matches a supplied IP destination without resolving domain requests just to check the list.
+
+### Optional automatic Geo updates
+
+Use `sudo nodal geo update --yes` for an immediate check. Use `sudo nodal geo enable --yes` for daily checks near midnight server time, with up to an hour of jitter and catch-up after downtime. Check `sudo nodal geo status` or **Diagnostics**. Use `sudo nodal geo disable --yes` to stop scheduling and keep the files.
+
+Nodal checks the published immutable releases of [V2Fly GeoIP](https://github.com/v2fly/geoip/releases) and [Domain List Community](https://github.com/v2fly/domain-list-community/releases). It verifies sizes and SHA-256 digests, then tests the staged data and saved Geo selectors in Xray. A change to a dataset referenced by saved rules may restart Nodal. A failed apply restores the previous files. Keep scheduling off for custom datasets that should never be replaced.
+
 ## Engine updates and accounting
 
 The client editor reports when an update applied live or required an Xray restart. Adding clients to a running, supported inbound and deleting an individual client can preserve other connections. Removing a client live denies new authentication. Already established streams may finish. To terminate them immediately, select **Restart Xray to end all active connections now** during deletion. This also disconnects other clients. Changes to active limits that revoke access, expiry, credential rotation, removing the last active account, transport changes and uncertain API responses can require a full restart.
@@ -156,11 +190,11 @@ Shared software, external certificate originals, custom backups outside Nodal di
 
 ## How the console works
 
-- Use the floating navigation bar to switch between Overview, Inbounds, Clients, Xray and Activity. On phones it sits at the bottom. The gear opens Settings. The appearance button switches between Light, Dark and OLED. Search (Ctrl/⌘ K) finds commands, inbounds and client names.
+- Use the floating navigation bar to switch between Overview, Inbounds, Clients, Routing, Xray and Activity. On phones it sits at the bottom. The gear opens Settings. The appearance button switches between Light, Dark and OLED. Search (Ctrl/⌘ K) finds commands, inbounds and client names.
 - Expand an inbound to manage individual clients or use the Clients page to search across all inbounds. Open a traffic chart to inspect historical rates. The Activity page filters and exports recent console actions as JSON.
 - The overview samples Linux counters every five seconds. History and activity are memory-only. The client online indicator means recent observed traffic within 60 seconds. Usage-based limits are enforced on polling boundaries.
 - Inbounds and clients support quotas, UTC reset schedules, expiry, start after first use, bulk creation, copying, cloning, import and export. Templates create fresh credentials. To preserve credentials use a full backup. Share links, QR codes and subscription URLs are bearer credentials.
-- The Xray page edits DNS, static hosts, routing order, outbounds and balancers. The built-in private destination block precedes user rules. Optional Geo matches require the corresponding dataset. The generated preview masks credentials. Applying a changed runtime configuration can disconnect active clients.
+- The Routing page edits DNS, static hosts, routing order, outbounds and balancers. The built-in private destination block precedes user rules. Optional Geo matches require the corresponding dataset. The generated preview masks credentials. Applying a changed runtime configuration can disconnect active clients.
 - The panel and private endpoint share PIN rate limits and session expiry. Five failed attempts within five minutes temporarily prevent login. Sessions expire after 15 minutes by default. Set a 5–60 minute lifetime for new sessions in Settings. Refreshing the page requires a new unlock.
 - Runtime files live in `/opt/nodal`. The service runs as `nodal`. Settings and certificates live under `/etc/nodal`, persistent client state under `/var/lib/nodal` and generated process configuration under `/run/nodal`.
 

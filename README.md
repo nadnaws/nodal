@@ -1,6 +1,6 @@
 # Nodal
 
-Manage Xray on one Ubuntu server. Monitor traffic, create client profiles, and share QR codes from a PIN-protected web panel.
+Manage Xray on one Ubuntu server. Create profiles, share QR codes and [test routing rules](docs/guide.md#routing) from a PIN-protected web panel.
 
 [Install](#install) · [Update](#update) · [Reinstall](#reinstall) · [Uninstall](#uninstall) · [Server guide](docs/guide.md)
 
@@ -75,6 +75,7 @@ Open the dashboard with `sudo nodal`. Use **← →** to switch sections, **↑ 
 | Configure domains, TLS and clients | `sudo nodal setup` |
 | Allow any IPv4 address on an existing HTTPS panel | `sudo nodal allow any` |
 | [Check Cloudflare and panel HTTPS](docs/guide.md#cloudflare-and-panel-response-time) | `sudo nodal cloudflare-check` |
+| Check GeoIP and GeoSite updates | `sudo nodal geo status` |
 | Inspect certificates | `sudo nodal certs` |
 | View recent logs | `sudo nodal logs -n 40` |
 | Back up settings and clients | `sudo nodal backup` |

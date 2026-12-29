@@ -220,6 +220,105 @@ async function clients(width){
  assert(!await page("document.querySelector('#screen').innerHTML.includes('vless://')"));
  await input('#find','');
 }
+async function dragRule(width){
+ const [start,end]=await page(`(()=>{
+  const nodes=[...document.querySelectorAll('[data-rule]')].slice(0,2);
+  nodes[0].scrollIntoView({block:'center',behavior:'instant'});
+  return nodes.map(el=>{
+   const box=el.querySelector('.route-grab').getBoundingClientRect();
+   return {x:Math.round(box.x+box.width/2),y:Math.round(box.y+box.height/2)};
+  });
+ })()`);
+ if(width<600){
+  await command('Emulation.setTouchEmulationEnabled',{enabled:true});
+  await command('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[start]});
+  await command('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[end]});
+  await command('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  await command('Emulation.setTouchEmulationEnabled',{enabled:false});
+ }else{
+  await command('Input.dispatchMouseEvent',{type:'mousePressed',...start,button:'left',buttons:1,clickCount:1});
+  await command('Input.dispatchMouseEvent',{type:'mouseMoved',...end,button:'left',buttons:1});
+  await command('Input.dispatchMouseEvent',{type:'mouseReleased',...end,button:'left',buttons:0,clickCount:1});
+ }
+ await until("document.querySelector('[data-rule=\"0\"] strong')?.innerText.includes('deny')",'drag reorder');
+}
+async function routing(width){
+ const route=key=>click('#screen [data-action="route:'+key+'"]');
+ const submit=()=>click('#record [type=submit]');
+ async function tab(key){
+  await route('tab:'+key);
+  const fits=await page(`(()=>{
+   const root=document.documentElement;
+   return root.scrollWidth<=root.clientWidth+1&&[...document.querySelectorAll('.route-tabs button')].every(b=>b.scrollWidth<=b.clientWidth+1);
+  })()`);
+  assert(fits,key+' routing layout at '+width);
+ }
+ await until("document.querySelector('#routeReadings')?.innerText.includes('internet')",'saved outbound readings');
+ await tab('rules');
+ await route('rules');
+ await input('#record [name=domain]','Example.org');
+ await input('#record [name=target]','outboundTag:deny','change');
+ await click('#record [name=clients]');
+ await submit();
+ await until("document.querySelector('[data-rule=\"2\"]')?.innerText.includes('domain:example.org')",'safe default domain match');
+ await route('toggle:2');
+ assert.equal(await page("document.querySelector('[data-rule=\"2\"] [role=switch]').getAttribute('aria-checked')"),'false');
+ await route('rules:2');
+ await input('#record [name=domain]','one.example.org');
+ await input('#record [name=match]','full','change');
+ await submit();
+ await until("document.querySelector('[data-rule=\"2\"]')?.innerText.includes('full:one.example.org')",'exact domain match');
+ await dragRule(width);
+ await route('split');
+ await input('#record [name=domains]','bypass.example.org');
+ await input('#record [name=ip]','192.0.2.0/24');
+ await submit();
+ await tab('outbounds');
+ await route('balancers:0');
+ await input('#record [name=strategy]','leastPing','change');
+ await input('#record [name=fallbackTag]','deny','change');
+ await submit();
+ await until("document.querySelector('[data-action=\"route:balancers:0\"]')?.innerText.includes('Lowest latency')",'latency balancer');
+ assert(await page("!!document.querySelector('[data-action=\"route:test:tag:-1\"]:enabled')"));
+ await tab('dns');
+ await route('dns');
+ await input('#record [name=dns]','1.1.1.1\n9.9.9.9');
+ await click('#record [name=dnsCache]');
+ await submit();
+ await route('dnsRules');
+ await input('#record [name=domain]','example.org');
+ await input('#record [name=server]','8.8.8.8');
+ await submit();
+ await until("!!document.querySelector('[data-action=\"route:test:dns:0\"]:enabled') && !!document.querySelector('[data-action=\"route:test:dns:1\"]:disabled')",'saved and draft resolvers');
+ await tab('overview');
+ await route('preset:privacy');
+ await submit();
+ await route('apply');
+ const draft=await page("JSON.parse(document.querySelector('#record [name=preview]').value)");
+ assert.equal(draft.ipStrategy,'ForceIP');
+ assert.equal(draft.dnsFallback,false);
+ assert(draft.dns.every(url=>url.startsWith('https://')));
+ assert.equal(draft.dnsRules[0].server,'https://8.8.8.8/dns-query');
+ assert.equal(draft.balancers[0].fallbackTag,'deny');
+ assert.equal(draft.rules[2].enabled,false);
+ assert.equal(draft.rules[2].clients.length,1);
+ assert.deepEqual(draft.split,{domains:[],ip:[]});
+ assert(await page("!!document.querySelector('#record [name=confirmed]:required:not(:checked)')"));
+ await dismiss();
+ await tab('diagnostics');
+ await route('lint');
+ await until("document.querySelector('#ruleIssues')?.innerText.includes('No conflicts')",'diagnose draft');
+ await input('#simulateRoute [name=domain]','https://invalid.example');
+ await click('#simulateRoute [type=submit]');
+ await until("document.querySelector('#simulationResult')?.innerText.includes('without a URL')",'simulator validation');
+ await click('#screen [data-action="guide:geo"]');
+ assert.match(await page("document.querySelector('#layer').innerText"),/geo enable --yes/);
+ await dismiss();
+ await route('discard');
+ await submit();
+ await tab('overview');
+ assert(!await page("!!document.querySelector('.draft-bar')"));
+}
 async function activity(){
  await until("!!document.querySelector('#screen #downloadEvents') && !!document.querySelector('#screen #events li')",'activity history');
  await input('#eventLimit','100','change');
@@ -250,10 +349,11 @@ async function main(){
   await click('.shell-actions [data-action=theme]');
   await click('#layer [data-action=theme-'+theme+']');
   assert.equal(await page("document.documentElement.dataset.theme"),theme);
-  for(const tab of ['inbounds','clients','activity','xray','settings','overview']){
+  for(const tab of ['inbounds','clients','routing','activity','xray','settings','overview']){
    await navigate(tab,width);
    if(tab==='inbounds')await inbounds(width);
    if(tab==='clients')await clients(width);
+   if(tab==='routing')await routing(width);
    if(tab==='activity')await activity();
    if(tab==='overview')await telemetry(width);
    if(tab==='settings'){
@@ -263,7 +363,7 @@ async function main(){
     assert(await page("document.querySelector('#probeResult').textContent.includes('Median response')"));
     await dismiss();
    }
-   const form={inbounds:['edit:new::','protocol'],xray:['route:dns','dns']}[tab];
+   const form={inbounds:['edit:new::','protocol']}[tab];
    if(form){
     const [action,name]=form;
     await click('#screen [data-action="'+action+'"]');
@@ -292,7 +392,7 @@ async function main(){
  await until(`document.querySelector('#consoleApp').hidden && !document.querySelector('#screen').innerHTML &&
   !document.querySelector('#layer').innerHTML && !document.querySelector('#authSecret').value`,'session cleanup');
  assert.deepEqual(errors,[]);
- console.log('PASS Chrome PIN, desktop and mobile navigation, themes, traffic charts, quick profiles, SNI and Host, client creation and filtering, activity, search, layout and lock.');
+ console.log('PASS Chrome PIN, desktop and mobile navigation, themes, traffic charts, quick profiles, SNI and Host, client creation and filtering, routing drafts, mouse and touch reordering, DNS, failover, diagnostics, activity, search, layout and lock.');
 }
 main().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>{
  closing=true;

@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 from urllib.parse import urlsplit
+from functools import lru_cache
 
 from access import domain_name
 from engine import Core, Invalid, client_email, integer, require
@@ -90,13 +91,34 @@ def observe(path):
             yield row[4].decode(), row[6], alive, row.get(2, 0) if alive else None
 
 
+@lru_cache(maxsize=256)
 def _ports(text):
     spans = []
     for item in text.split(','):
         ends = item.split('-')
         lo, hi = int(ends[0]), int(ends[-1])
         spans.append((lo, hi))
-    return spans
+    merged = []
+    for lo,hi in sorted(spans):
+        if merged and lo <= merged[-1][1]+1:
+            merged[-1] = (merged[-1][0], max(merged[-1][1],hi))
+        else:
+            merged.append((lo,hi))
+    return merged
+
+
+def _port_relation(left, right):
+    """Compare normalized ranges in one pass, including partially intersecting spans."""
+    a, b = _ports(left), _ports(right)
+    i, covers, overlap = 0, True, False
+    for lo,hi in b:
+        while i < len(a) and a[i][1] < lo:
+            i += 1
+        if i == len(a):
+            return False, overlap
+        covers &= a[i][0] <= lo and a[i][1] >= hi
+        overlap |= a[i][0] <= hi
+    return covers, overlap
 
 
 def _covers(older, newer):
@@ -112,8 +134,7 @@ def _covers(older, newer):
         if key == 'network':
             return False
         if key == 'port':
-            earlier = _ports(left)
-            if not all(any(a <= x <= y <= b for a,b in earlier) for x,y in _ports(right)):
+            if not _port_relation(left, right)[0]:
                 return False
         elif key == 'domain':
             names = set(left)
@@ -147,15 +168,22 @@ def warnings(cfg):
             continue
         if any(':' not in d for d in rule.get('domain', [])):
             issues.append(f'Rule {i} uses legacy substring matching. Choose domain or exact matching to narrow it.')
+        overlap = None
         for j, prev in seen:
             if _covers(prev, rule):
                 same = (prev.get('outboundTag'), prev.get('balancerTag')) == (rule.get('outboundTag'), rule.get('balancerTag'))
                 label = 'redundant' if same else 'unreachable'
                 issues.append(f'Rule {i} is {label}. Rule {j} matches first.')
                 break
-            if _covers(rule, prev):
-                issues.append(f'Rules {j} and {i} overlap. Rule {j} takes priority.')
-                break
+            if overlap is None:
+                partial_ports = ('port' in rule and 'port' in prev
+                                 and _port_relation(prev['port'], rule['port'])[1]
+                                 and _covers({k:v for k,v in prev.items() if k!='port'}, rule))
+                if partial_ports or _covers(rule, prev):
+                    overlap = j
+        else:
+            if overlap is not None:
+                issues.append(f'Rules {overlap} and {i} overlap. Rule {overlap} takes priority.')
         seen.append((i,rule))
         if len(issues) >= 40:
             return issues + ['Only the first conflicts are shown.']
