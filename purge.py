@@ -81,6 +81,32 @@ def check_trees(paths):
                 f'Unmount the filesystem at {mount} before purging Nodal.')
 
 
+def verified_units(directory, units):
+    found = []
+    for name, ident in units:
+        unit = directory / name
+        if os.path.lexists(unit):
+            owned(unit)
+            require(ident in unit.read_bytes(), f'Unrecognized unit: {unit}')
+            found.append(unit)
+    return found
+
+
+def geo_units(directory):
+    return verified_units(directory, [
+        ('nodal-geo-update.timer', b'Unit=nodal-geo-update.service'),
+        ('nodal-geo-update.service', b'ExecStart=/usr/local/bin/nodal geo update --yes'),
+    ])
+
+
+def stop_unit(unit):
+    run('systemctl', 'stop', unit.name)
+    if unit.name != 'nodal-geo-update.service':  # Static oneshot activated by the timer.
+        run('systemctl', 'disable', unit.name)
+    if unit.name == 'nodal-geo-update.timer':
+        run('systemctl', 'clean', '--what=state', unit.name)
+
+
 def plan():
     owned(APP, directory=True)
     legacy = (APP / '.nodal-monitor').is_file()
@@ -97,13 +123,8 @@ def plan():
         units += [('nodal-export.timer', b'OnUnitActiveSec=30s'),
                   ('nodal-export.service', b'/opt/nodal/export.py ')]
     units.append(('nodal.service', b'ExecStart=/usr/bin/python3 -EsB /opt/nodal/server.py'))
-    found = []
-    for name, ident in units:
-        unit = SYSTEM / name
-        if os.path.lexists(unit):
-            owned(unit)
-            require(ident in unit.read_bytes(), f'Unrecognized unit: {unit}')
-            found.append(unit)
+    found = [] if legacy else geo_units(SYSTEM)
+    found += verified_units(SYSTEM, units)
     if not legacy and os.path.lexists(CMD):
         owned(CMD)
         require(b'/opt/nodal/cli.py' in CMD.read_bytes(), 'Unrecognized nodal executable.')
@@ -205,8 +226,7 @@ def purge(confirmed):
             firewall()
             undo_bbr()
         for unit in units:
-            run('systemctl', 'stop', unit.name)
-            run('systemctl', 'disable', unit.name)
+            stop_unit(unit)
         check_trees([*paths, APP])
         if user:
             run('userdel', 'nodal')

@@ -22,7 +22,8 @@ case "$(uname -m)" in
   *) echo 'Supported CPUs are AMD64 and ARM64.'; exit 1 ;;
 esac
 if [[ ! -f /opt/nodal/.standalone ]]; then
-  for file in /opt/nodal /etc/nodal /var/lib/nodal /run/nodal /etc/systemd/system/nodal.service; do
+  for file in /opt/nodal /etc/nodal /var/lib/nodal /run/nodal /etc/systemd/system/nodal.service \
+              /etc/systemd/system/nodal-geo-update.{service,timer} /etc/systemd/system/timers.target.wants/nodal-geo-update.timer; do
     if [[ -e $file || -L $file ]]; then echo "Existing path $file. Use a fresh host or back up and relocate the old installation first."; exit 1; fi
   done
   if getent passwd nodal >/dev/null || getent group nodal >/dev/null; then echo 'Account name nodal is in use.'; exit 1; fi
@@ -48,7 +49,8 @@ for port in (8765,):
 fi
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
-/usr/bin/python3 -EsB -c 'import purge,terminal_ui,hostmenu,control,server,engine,metrics,qrcodegen,routing,access,cli'
+/usr/bin/python3 -EsB -c 'import purge,terminal_ui,hostmenu,control,server,engine,metrics,qrcodegen,routing,access,diagnostics,geo_updates,cli
+purge.geo_units(purge.SYSTEM)'
 if [[ ! -f /etc/nodal/pin ]]; then
   export NODAL_INITIAL_SETUP=1
   /usr/bin/python3 -EsB -c "import cli; cli.banner('Panel Account Setup')"
@@ -70,14 +72,14 @@ chmod 0600 /etc/nodal/nodal.conf /etc/nodal/pin
 install -m 0755 nodal /usr/local/bin/nodal
 install -m 0755 prerequisites.sh /opt/nodal/prerequisites.sh
 install -m 0755 configure-tls.sh /opt/nodal/configure-tls.sh
-install -m 0644 purge.py hotcore.py telemetry.py terminal_ui.py hostmenu.py control.py access.py routing.py cli.py server.py engine.py metrics.py qrcodegen.py /opt/nodal/
+install -m 0644 purge.py hotcore.py telemetry.py terminal_ui.py hostmenu.py control.py access.py routing.py diagnostics.py geo_updates.py cli.py server.py engine.py metrics.py qrcodegen.py /opt/nodal/
 install -m 0644 web/index.html web/app.js web/style.css /opt/nodal/web/
 install -m 0755 "dist/xray-$cpu" /opt/nodal/xray.next
 mv -f /opt/nodal/xray.next /opt/nodal/xray
 install -m 0644 dist/LICENSE-Xray /opt/nodal/LICENSE-Xray
 fresh_unit=0
 [[ -e /etc/systemd/system/nodal.service ]] || fresh_unit=1
-install -m 0644 systemd/nodal.service /etc/systemd/system/nodal.service
+install -m 0644 systemd/nodal.service systemd/nodal-geo-update.{timer,service} /etc/systemd/system/
 systemctl daemon-reload
 if [[ $fresh_unit == 1 ]]; then systemctl enable nodal.service; fi
 systemctl restart nodal.service

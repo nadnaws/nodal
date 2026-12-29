@@ -25,6 +25,7 @@ import tempfile
 import time
 
 import control
+import geo_updates
 import hostmenu
 import purge
 import server
@@ -41,11 +42,14 @@ LIVE = Path('/etc/letsencrypt/live')
 UNIT = 'nodal.service'
 UNIT_PATH = Path('/etc/systemd/system') / UNIT
 COMMAND = Path('/usr/local/bin/nodal')
-PROGRAM = ('access.py', 'routing.py', 'cli.py', 'purge.py', 'hostmenu.py', 'terminal_ui.py', 'hotcore.py', 'telemetry.py', 'control.py', 'server.py', 'engine.py', 'metrics.py',
+PROGRAM = ('access.py', 'routing.py', 'diagnostics.py', 'geo_updates.py', 'cli.py', 'purge.py',
+           'hostmenu.py', 'terminal_ui.py', 'hotcore.py', 'telemetry.py', 'control.py', 'server.py',
+           'engine.py', 'metrics.py',
            'qrcodegen.py', 'configure-tls.sh', 'prerequisites.sh', 'xray', 'LICENSE-Xray',
            'web/index.html', 'web/app.js', 'web/style.css')
 DATABASES = {'geoip': 'ip', 'geosite': 'domain'}
 GEO_FILES = tuple(f'{name}.dat' for name in DATABASES)
+GEO_PUBLIC = (*GEO_FILES, geo_updates.STATUS_FILE.name)
 MAX_ASSET = 256 * 1024 * 1024
 CONFIG = 'nodal.conf'
 DEFAULTS = dict(DOMAIN='', SUB_PORT='0', PUBLIC='0', PANEL_DOMAIN='', PANEL_PORT='0',
@@ -141,7 +145,7 @@ def current():
 
 
 def location(key):
-    if key in GEO_FILES:
+    if key in GEO_PUBLIC:
         return APP / key
     return STATE if key == 'state.json' else ETC / key
 
@@ -171,7 +175,7 @@ def replace_file(key, data):
             stream.write(data)
             stream.flush()
             os.fchown(fd, uid, gid)
-            os.fchmod(fd, 0o644 if key in GEO_FILES else 0o640 if cert else 0o600)
+            os.fchmod(fd, 0o644 if key in GEO_PUBLIC else 0o640 if cert else 0o600)
             os.fsync(fd)
         os.replace(name, path)
     finally:
@@ -246,13 +250,14 @@ def ready(previous_pid=None):
             time.sleep(.4)
 
 
-def apply(changes, *, restoring=False):
+def apply(changes, *, restoring=False, restart=True):
     """Stop writers for a restore. Roll back every changed file if startup fails."""
     if changes.get('tls/fullchain.pem'):
         check_client_names(changes)
     state = system('is-active', query=True)
     active = state in ('active', 'activating', 'reloading')
     check(active or state in ('inactive', 'failed'), 'Unable to determine the Nodal service state.')
+    restart = active and (restart or restoring)
     written = []
     try:
         if restoring and active:
@@ -263,16 +268,16 @@ def apply(changes, *, restoring=False):
         for key, data in changes.items():
             replace_file(key, data)
             written.append(key)
-        if active:
+        if restart:
             system('restart')
             ready()
     except BaseException as exc:
         try:
-            if active and written:
+            if restart and written:
                 system('stop')
             for key in reversed(written):
                 replace_file(key, before[key])
-            if active and (written or restoring):
+            if restart and (written or restoring):
                 system('restart')
                 ready()
         except BaseException as failure:
@@ -758,10 +763,13 @@ def uninstall(args):
     check(b'/opt/nodal/server.py' in read_file(UNIT_PATH)
           and b'/opt/nodal/cli.py' in read_file(COMMAND),
           'The service or command does not match this installation.')
+    geo_units = purge.geo_units(UNIT_PATH.parent)
     active = system('is-active', query=True) in ('active', 'activating', 'reloading')
     system('stop')
     try:
         print('Pre-uninstall backup', backup(), flush=True)
+        for unit in geo_units:
+            purge.stop_unit(unit)
         system('disable')
     except BaseException:
         if active:
@@ -769,7 +777,7 @@ def uninstall(args):
         raise
     # Keep the marker so the installer recognizes the existing service account
     # and state. Never remove whole directories or unrelated local files.
-    for path in [*(APP / key for key in PROGRAM), COMMAND, UNIT_PATH]:
+    for path in [*(APP / key for key in PROGRAM), COMMAND, *geo_units, UNIT_PATH]:
         path.unlink(missing_ok=True)
     subprocess.run(['systemctl', 'daemon-reload'], check=True, timeout=45)
     print('Nodal removed. Settings, client data, service account and databases were retained.')
@@ -799,8 +807,45 @@ def geo_probe(kind, data, selectors):
         check(probe.returncode == 0, 'Xray rejected the database or a configured route is missing.')
 
 
+def geo_selectors(state, kind):
+    return sorted({item for rule in state.get('routing', {}).get('rules', [])
+                   for item in rule.get(DATABASES[kind], []) if item.startswith(kind + ':')})
+
+
+def geo_update():
+    # Verify both sources before touching either installed file. Read the route
+    # selectors after the downloads so that slow networks do not stale the check.
+    changes = {}
+    for kind in DATABASES:
+        name = f'{kind}.dat'
+        data = geo_updates.fetch(kind, snapshot([name])[name])
+        if data is not None:
+            changes[name] = data
+    restart = False
+    if changes:
+        state = json.loads(read_file(STATE, MAX_STATE))
+        for name, data in changes.items():
+            kind = name.removesuffix('.dat')
+            selectors = geo_selectors(state, kind)
+            geo_probe(kind, data, selectors)
+            restart |= bool(selectors)
+    record = json.dumps(dict(lastSuccess=time.time_ns() // 1_000_000)).encode() + b'\n'
+    if changes:
+        # Include the timestamp in the same rollback as the two databases.
+        apply({**changes, geo_updates.STATUS_FILE.name: record}, restart=restart)
+        print('Verified and updated', ', '.join(changes))
+    else:
+        replace_file(geo_updates.STATUS_FILE.name, record)
+        print('Both databases match the latest verified releases.')
+
+
 def geo(args):
     if args.action == 'status':
+        info = geo_updates.status()
+        print('Daily updates:', 'enabled' if info['enabled'] else 'disabled')
+        stamp = info['lastSuccess']
+        print('Last successful check:', datetime.datetime.fromtimestamp(
+            stamp / 1000, datetime.timezone.utc).isoformat(timespec='seconds') if stamp else 'never')
         for name in GEO_FILES:
             path = APP / name
             if path.exists():
@@ -810,13 +855,22 @@ def geo(args):
                 print(name, 'not installed')
         return
     check(args.yes, 'Database changes can interrupt connections. Pass --yes to confirm.')
+    if args.action in ('enable', 'disable'):
+        subprocess.run(['systemctl', args.action, '--now', geo_updates.TIMER], check=True, timeout=45)
+        if args.action == 'enable':
+            print('Daily V2Fly updates enabled. Run sudo nodal geo update --yes to check now.')
+        else:
+            print('Daily updates disabled. Installed databases were retained.')
+        return
+    if args.action == 'update':
+        geo_update()
+        return
     key = f'{args.kind}.dat'
     state = json.loads(read_file(STATE, MAX_STATE))
-    selectors = {item for rule in state.get('routing', {}).get('rules', [])
-                 for item in rule.get(DATABASES[args.kind], []) if item.startswith(args.kind + ':')}
+    selectors = geo_selectors(state, args.kind)
     if args.action == 'install':
         data = checked_input(args)
-        geo_probe(args.kind, data, sorted(selectors))
+        geo_probe(args.kind, data, selectors)
     else:
         check(not selectors, 'Remove rules that use this database first.')
         check((APP / key).is_file(), f'{key} is not installed.')
@@ -940,7 +994,13 @@ def parser():
     remove.add_argument('--purge', action='store_true', help='Erase PIN, clients, certificates, settings, backups and service account')
     database = commands.add_parser('geo', help='Manage optional local GeoIP and GeoSite databases')
     actions = database.add_subparsers(dest='action', required=True)
-    actions.add_parser('status', help='Display installed database sizes and SHA-256')
+    actions.add_parser('status', help='Show update schedule, last check, installed sizes and SHA-256')
+    for name, description in (
+            ('update', 'Verify and update both databases from immutable V2Fly releases'),
+            ('enable', 'Schedule daily V2Fly updates for both databases'),
+            ('disable', 'Stop automatic updates and keep the installed databases')):
+        action = actions.add_parser(name, help=description, description=description)
+        action.add_argument('--yes', action='store_true', help='Confirm the operation')
     install_geo = actions.add_parser('install', help='Verify and install a local database')
     remove_geo = actions.add_parser('remove', help='Remove an unused Nodal database')
     for sub in (install_geo, remove_geo):
@@ -1338,10 +1398,15 @@ def menu_args(command, ui=None):
         print('A verified local installer will run as root. Use a trusted Nodal release.')
         parts += [prompt('Installer path'), '--sha256', prompt('Published SHA-256'), '--yes']
     elif command == 'geo':
-        action = (submenu('Geo files', [('Database status', 'status'), ('Install database', 'install'),
-                                         ('Remove database', 'remove')], ui)
-                  if ui else prompt('Database action (status/install/remove)', 'status'))
+        action = (submenu('Geo files', [('Database status', 'status'), ('Update both now', 'update'),
+                                         ('Enable daily updates', 'enable'), ('Disable daily updates', 'disable'),
+                                         ('Install database', 'install'), ('Remove database', 'remove')], ui)
+                  if ui else prompt('Database action (status/update/enable/disable/install/remove)', 'status'))
         parts.append(action)
+        if action in ('update', 'enable', 'disable'):
+            if action != 'disable':
+                print('Verified V2Fly releases replace both GeoIP and GeoSite, including local copies.')
+            parts.append('--yes')
         if action in ('install', 'remove'):
             parts.append(submenu('Database', [('GeoIP', 'geoip'), ('GeoSite', 'geosite')], ui)
                          if ui else prompt('Database (geoip/geosite)'))
@@ -1548,7 +1613,8 @@ def menu_action(p, title, command, ui=None):
             and not (command == 'geo' and args.action == 'status')):
         if command == 'restore':
             print('This replaces state, TLS keys, settings and PIN.')
-        if not confirm(f'Proceed with {command}? Service may be interrupted.'):
+        operation = f'geo {args.action}' if command == 'geo' else command
+        if not confirm(f'Proceed with {operation}? Service may be interrupted.'):
             return
     run(args)
     return command in ('update', 'uninstall')

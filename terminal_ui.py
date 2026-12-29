@@ -43,7 +43,7 @@ ACTIONS = [
     ('Firewall rules', 'Manage Nodal TCP rules in an active UFW firewall.'),
     ('SSH port forwarding', 'Prepare an SSH tunnel command for private panel access.'),
     ('BBR congestion control', 'Try BBR until reboot or restore the previous network settings.'),
-    ('Geo files', 'Check, install or remove verified GeoIP and GeoSite routing data.'),
+    ('Geo files', 'Check GeoIP and GeoSite data, update now or schedule daily updates.'),
     ('Ookla speed test', 'Measure throughput using the Ookla CLI when installed.'),
 ]
 
@@ -60,6 +60,12 @@ HELP = {
     'Trusted addresses only': 'Choose trusted IPv4 addresses or networks for the PIN screen.',
     'Any IPv4 address': 'Anyone who reaches the HTTPS port can try the PIN.',
     'Guided setup': 'Review the domain, certificate method and first client.',
+    'Database status': 'Show the daily schedule, last check and installed file checksums.',
+    'Update both now': 'Fetch both V2Fly databases and test your routes before applying.',
+    'Enable daily updates': 'Schedule daily checks for new GeoIP and GeoSite releases.',
+    'Disable daily updates': 'Keep both databases and stop checking for updates.',
+    'Install database': 'Install a local .dat file with its published SHA-256.',
+    'Remove database': 'Delete an unused database. Daily updates can reinstall it.',
     'Cloudflare check': 'Check panel DNS, TLS and Cloudflare headers without signing in.',
 }
 HELP = {label.lower(): hint for label, hint in HELP.items()}
@@ -67,7 +73,7 @@ ALIASES = {
     1: 'setup install', 10: 'backup restore settings subscription diagnostics doctor cloudflare check',
     14: 'engine', 15: 'health check', 16: 'journal', 19: 'ssl tls https certbot domain renew',
     20: 'dns ssl tls domain certificate', 21: 'allowlist limit ipv4', 22: 'ufw',
-    23: 'tunnel', 25: 'geosite geoip', 26: 'speedtest',
+    23: 'tunnel', 25: 'geosite geoip daily updates', 26: 'speedtest',
 }
 LOGO = ['                  ██        ██', '█▄▄▄▄   ▄▄▄▄   ▄▄▄██  ▄▄▄▄  ██', '██  ██ ██  ██ ██  ██  ▄▄▄██ ██', '██  ██ ▀████▀ ▀█████ ▀██▀██ ██']
 

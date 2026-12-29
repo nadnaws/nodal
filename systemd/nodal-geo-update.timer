@@ -1,0 +1,11 @@
+[Unit]
+Description=Check for verified Nodal routing data daily
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+Unit=nodal-geo-update.service
+
+[Install]
+WantedBy=timers.target

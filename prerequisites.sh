@@ -16,6 +16,7 @@ ensure_runtime() {
   local -a packages=()
   local want_certbot=0
   [[ -x /usr/bin/python3 ]] || packages+=(python3)
+  [[ -x /usr/bin/curl ]] || packages+=(curl)
   command -v openssl >/dev/null || packages+=(openssl)
   has_trust_store || packages+=(ca-certificates)
   command -v certbot >/dev/null || want_certbot=1

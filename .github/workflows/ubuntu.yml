@@ -1,11 +1,11 @@
 name: Nodal Ubuntu acceptance
 on:
   push:
-    branches: [ci/nodal-040-ubuntu]
+    branches: [ci/nodal-070-ubuntu]
 permissions:
   contents: read
 concurrency:
-  group: nodal-ubuntu-040
+  group: nodal-ubuntu-070
   cancel-in-progress: true
 jobs:
   validate:
@@ -36,6 +36,12 @@ jobs:
         if: success() || failure()
         timeout-minutes: 2
         run: /usr/bin/python3 -Bu tests/real_core.py ./dist/xray-amd64
+      - name: Check routing, failover, diagnostics and split profiles
+        if: success() || failure()
+        timeout-minutes: 2
+        run: |
+          /usr/bin/python3 -Bu tests/routing_core.py ./dist/xray-amd64
+          /usr/bin/python3 -Bu tests/diagnostics_core.py ./dist/xray-amd64
       - name: Check client continuity and collect local baseline measurements
         if: success() || failure()
         run: |
@@ -53,13 +59,13 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p /tmp/build
-          cp /tmp/nodal-install.sh /tmp/build/nodal-install-0.6.0.sh
-          git archive --format=zip --prefix=Nodal-Standalone-0.6.0/ -o /tmp/build/Nodal-Standalone-0.6.0.zip HEAD
+          cp /tmp/nodal-install.sh /tmp/build/nodal-install-0.7.0.sh
+          git archive --format=zip --prefix=Nodal-Standalone-0.7.0/ -o /tmp/build/Nodal-Standalone-0.7.0.zip HEAD
           (cd /tmp/build && sha256sum *.sh *.zip | tee SHA256SUMS)
       - uses: actions/upload-artifact@v4
         if: matrix.os == 'ubuntu-24.04'
         with:
-          name: nodal-060
+          name: nodal-070
           retention-days: 2
           compression-level: 0
           path: /tmp/build/

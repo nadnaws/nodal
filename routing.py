@@ -4,8 +4,11 @@ import ipaddress
 import re
 
 from access import domain_name
-from engine import require, integer, Invalid
+from engine import MAX_CLIENTS, Invalid, boolean, client_email, integer, require
 
+HTTPS_DNS = ('https://1.1.1.1/dns-query','https://8.8.8.8/dns-query','https://9.9.9.9/dns-query')
+IP_STRATEGIES = ('UseIP','UseIPv4v6','UseIPv6v4','ForceIPv4','ForceIPv6','ForceIP')
+PROBE_URL = 'https://www.google.com/generate_204'
 TAG = re.compile(r'[a-zA-Z0-9_-]{1,48}')
 
 
@@ -23,6 +26,8 @@ def address(value, public=False, network=False):
         if not isinstance(value,str) or '%' in value:
             raise ValueError()
         ip=(ipaddress.ip_network if network else ipaddress.ip_address)(value)
+        if public and isinstance(ip,ipaddress.IPv6Address) and ip.ipv4_mapped:
+            ip=ip.ipv4_mapped
         if public and (not ip.is_global or ip.is_multicast):
             raise ValueError()
     except ValueError:
@@ -31,8 +36,8 @@ def address(value, public=False, network=False):
 
 def check_domain(value, match=False):
     require(type(value) is str, 'Enter a DNS name.')
-    if match:
-        value=value.removeprefix('domain:').removeprefix('full:')
+    if match and value.startswith(('domain:','full:')):
+        value=value.split(':',1)[1]
     try:
         require(value==domain_name(value),'Use lowercase DNS names.')
     except ValueError:
@@ -46,31 +51,75 @@ def new_tag(item, tags):
     return tag
 
 
-def configure(result,state):
-    cfg=state.get('routing',{})
-    keys(cfg,'dns hosts outbounds rules balancers')
-    dns=array(cfg.get('dns',[]),16)
-    for server in dns:
-        address(server,public=True)
+def configure_dns(result,cfg,private):
+    def resolver(server):
+        if server not in HTTPS_DNS:
+            require(not private, 'Privacy requires encrypted DNS for every resolver and DNS rule.')
+            address(server,public=True)
+        return server
+
+    defaults=array(cfg.get('dns',[]),16)
+    require(not private or defaults,'Privacy requires at least one encrypted DNS resolver.')
+    cache=boolean(cfg.get('dnsCache',True))
+    fallback=boolean(cfg.get('dnsFallback',True))
+    defaults=[resolver(server) for server in defaults]
+    servers=[]
+    rules=array(cfg.get('dnsRules',[]),32)
+    for item in rules:
+        keys(item,'domains server')
+        domains=array(item.get('domains'),256,1)
+        for domain in domains:
+            require(isinstance(domain,str) and domain.startswith(('domain:','full:')),
+                    'Start DNS rules with domain: or full:.')
+            check_domain(domain,True)
+        servers.append(dict(address=resolver(item.get('server')),domains=domains,
+                            skipFallback=True,finalQuery=not fallback))
+    # With disableFallback Xray logs every unmatched name at warning level
+    # and falls back to server zero. Stop after the first eligible query instead.
+    if fallback:
+        servers.extend(defaults or ['localhost'])
+    else:
+        servers.append(dict(address=defaults[0] if defaults else 'localhost',finalQuery=True))
     hosts=cfg.get('hosts',{})
     require(type(hosts) is dict and len(hosts)<=256, 'Expected a DNS hosts object with up to 256 entries.')
     for name,ip in hosts.items():
         check_domain(name)
         address(ip)
-    if dns or hosts:
-        result['dns']=dict(servers=dns or ['localhost'],hosts=hosts)
-    tags={'internet','deny','metrics'}
-    for item in array(cfg.get('outbounds',[]),32):
+    if defaults or hosts or rules or not cache or not fallback:
+        result['dns']=dict(servers=servers,hosts=hosts,disableCache=not cache)
+    return fallback
+
+
+def configure_outbounds(result,cfg):
+    strategy=cfg.get('ipStrategy','UseIP')
+    require(strategy in IP_STRATEGIES,'Invalid IP preference.')
+    items=array(cfg.get('outbounds',[]),32)
+    for item in items:
         keys(item,'protocol tag strategy address port')
+    private=strategy=='ForceIP' or any(item.get('strategy')=='ForceIP' for item in items)
+    fallback=configure_dns(result,cfg,private)
+
+    def effective(value):
+        # A forced global policy cannot be weakened by a saved per-exit choice.
+        if strategy.startswith('Force') or value=='AsIs':
+            value=strategy
+        # UseIP variants retry through the system on lookup failure. ForceIP
+        # variants preserve the same family order without bypassing Xray DNS.
+        return value if fallback else value.replace('Use','Force',1)
+
+    direct=result['outbounds'][0]
+    direct['streamSettings']['sockopt']['domainStrategy']=effective(strategy)
+    tags={'internet','deny','metrics'}
+    for item in items:
         tag=new_tag(item,tags)
         protocol=item.get('protocol')
         if protocol=='freedom':
             keys(item,'tag protocol strategy')
-            strategy=item.get('strategy','UseIP')
-            require(strategy in ('AsIs','UseIP','UseIPv4','UseIPv6'),'Invalid outbound address strategy.')
-            outbound=copy.deepcopy(result['outbounds'][0])
+            choice=item.get('strategy',strategy)
+            require(choice in IP_STRATEGIES+('AsIs','UseIPv4','UseIPv6'),'Invalid outbound address strategy.')
+            outbound=copy.deepcopy(direct)
             outbound['tag']=tag
-            outbound['settings']['domainStrategy']=strategy
+            outbound['streamSettings']['sockopt']['domainStrategy']=effective(choice)
         elif protocol=='blackhole':
             keys(item,'tag protocol')
             outbound=dict(tag=tag,protocol=protocol)
@@ -80,12 +129,20 @@ def configure(result,state):
             address(item.get('address'),public=True)
             outbound=dict(tag=tag,protocol=protocol,settings=dict(servers=[
                 dict(address=item['address'],port=integer(item.get('port'),1,65535))]))
+            if strategy!='UseIP' or not fallback:
+                outbound['targetStrategy']=effective(strategy)
         result['outbounds'].append(outbound)
+    return tags-{'metrics'}
+
+
+def configure_balancers(result,cfg,destinations):
     routes=result['routing']
-    destinations=tags-{'metrics'}
+    tags=destinations|{'metrics'}
     pools=set()
+    observed=[]
+    interval=integer(cfg.get('probeInterval',60),10,3600)
     for pool in array(cfg.get('balancers',[]),16):
-        keys(pool,'tag selector strategy')
+        keys(pool,'tag selector strategy fallbackTag')
         tag=new_tag(pool,tags)
         pools.add(tag)
         selectors=array(pool.get('selector'),32,1)
@@ -94,11 +151,41 @@ def configure(result,state):
             and all(t in selectors or not t.startswith(tuple(selectors)) for t in destinations),
             'Select valid outbound tags without ambiguous prefixes.')
         method=pool.get('strategy','random')
-        require(method in ('random','roundRobin'),'Select random or roundRobin balancing.')
-        routes.setdefault('balancers',[]).append(dict(tag=tag,selector=selectors,strategy=dict(type=method)))
+        require(method in ('random','roundRobin','leastPing'),'Invalid balancing strategy.')
+        compiled=dict(tag=tag,selector=selectors,strategy=dict(type=method))
+        if 'fallbackTag' in pool:
+            fallback=pool['fallbackTag']
+            require(isinstance(fallback,str) and fallback in destinations and fallback not in selectors,
+                    'Choose a fallback outbound outside the selected group.')
+            compiled['fallbackTag']=fallback
+        elif method=='leastPing':
+            # Without a fallback Xray can use the default direct outbound
+            # before the first successful probe or when the whole pool fails.
+            compiled['fallbackTag']='deny'
+        if 'fallbackTag' in compiled:
+            observed.extend(selectors)
+        routes.setdefault('balancers',[]).append(compiled)
+    if observed:
+        result['observatory']=dict(subjectSelector=list(dict.fromkeys(observed)),probeURL=PROBE_URL,
+                                   probeInterval=f'{interval}s',enableConcurrency=True)
+        result['api']['services'].append('ObservatoryService')
+    return pools
+
+
+def configure(result,state):
+    cfg=state.get('routing',{})
+    keys(cfg,'dns dnsRules dnsCache dnsFallback hosts ipStrategy outbounds rules balancers probeInterval split')
+    destinations=configure_outbounds(result,cfg)
+    pools=configure_balancers(result,cfg,destinations)
+    rules=array(cfg.get('rules',[]),256)
+    if not rules:
+        return
     inbound_ids={row['id'] for row in state['items']}
-    for rule in array(cfg.get('rules',[]),256):
-        keys(rule,'ip domain inboundTag port network protocol outboundTag balancerTag')
+    clients={user['id']:user for row in state['items'] for user in row['clients']}
+    for saved in rules:
+        keys(saved,'ip domain inboundTag clients port network protocol outboundTag balancerTag enabled')
+        rule=saved.copy()
+        enabled=boolean(rule.pop('enabled',True))
         dest=rule.get('outboundTag',rule.get('balancerTag'))
         require(len(rule)>1 and isinstance(dest,str) and
                 (('outboundTag' in rule) != ('balancerTag' in rule)) and
@@ -115,6 +202,11 @@ def configure(result,state):
         if 'inboundTag' in rule:
             require(all(isinstance(i,str) and i in inbound_ids for i in array(rule['inboundTag'],128,1)),
                     'A routing rule refers to a missing inbound. Update the rule first.')
+        if 'clients' in rule:
+            ids=array(rule.pop('clients'),MAX_CLIENTS,1)
+            require(all(isinstance(uid,str) and uid in clients for uid in ids),
+                    'A routing rule refers to a missing client. Update the rule first.')
+            rule['user']=[client_email(clients[uid]) for uid in ids]
         if 'port' in rule:
             value=rule['port']
             require(type(value) is str and len(value)<512,'Use port numbers or ranges separated by commas.')
@@ -127,7 +219,8 @@ def configure(result,state):
         if 'protocol' in rule:
             require(all(p in ('http','tls','quic','bittorrent') for p in array(rule['protocol'],4,1)),
                     'Unsupported traffic protocol.')
-        routes['rules'].append(dict(type='field',**rule))
+        if enabled:
+            result['routing']['rules'].append(dict(type='field',**rule))
 
 
 def redacted(obj):

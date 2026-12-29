@@ -389,11 +389,44 @@ def clash_profile(row,user,domain):
             'rules:\n  - "MATCH,Nodal"\n')
 
 
-def profile(row, client, domain, format='uri'):
-    if format=='clash':
-        return clash_profile(row,client,domain)
-    if format=='xray':
-        return json.dumps(xray_profile(row,client,domain),separators=(',',':'),ensure_ascii=False)
+def split_targets(cfg):
+    """Client-only exceptions. Never broaden an input string into a keyword match."""
+    split=cfg.get('split',{})
+    require(type(split) is dict and split.keys()<={'domains','ip'},'Invalid split tunnel settings.')
+    domains,networks=split.get('domains',[]),split.get('ip',[])
+    require(all(type(group) is list and len(group)<=256 and all(type(s) is str for s in group)
+                for group in (domains,networks)),'Enter up to 256 direct domains and 256 networks.')
+    try:
+        names=[]
+        for name in domains:
+            raw=name.removeprefix('domain:') if not name.startswith('full:') else name[5:]
+            require(domain_name(raw)==raw,'Use lowercase names for direct domains.')
+            names.append(('full:' if name.startswith('full:') else 'domain:')+raw)
+        ranges=[]
+        for block in networks:
+            require('%' not in block,'Remove interface identifiers from direct IPs.')
+            ranges.append(str(ipaddress.ip_network(block)))
+        return names,ranges
+    except ValueError:
+        raise Invalid('Check direct domains and IP networks. Use CIDR network boundaries.') from None
+
+
+def profile(row, client, domain, format='uri', routing=None):
+    if format in ('clash','xray'):
+        names,networks=split_targets(routing or {})
+        if format=='clash':
+            text=clash_profile(row,client,domain)
+            rules=[('DOMAIN' if n.startswith('full:') else 'DOMAIN-SUFFIX')+','+n.split(':',1)[1]+',DIRECT' for n in names]
+            rules+=[('IP-CIDR6' if ':' in n else 'IP-CIDR')+','+n+',DIRECT,no-resolve' for n in networks]
+            return text.replace('  - "MATCH,Nodal"', ''.join('  - '+json.dumps(rule)+'\n' for rule in rules)+'  - "MATCH,Nodal"')
+        config=xray_profile(row,client,domain)
+        if names or networks:
+            # Proxy stays first, so unmatched traffic can never fall through to direct.
+            config['outbounds'].append(dict(tag='direct',protocol='freedom'))
+            rules=[dict(type='field',outboundTag='direct',**{key:values}) for key,values in
+                   (('domain',names),('ip',networks)) if values]
+            config['routing']=dict(domainStrategy='AsIs',rules=rules)
+        return json.dumps(config,separators=(',',':'),ensure_ascii=False)
     require(format=='uri','Unknown profile format.')
     name=row['name']+' · '+client['name']
     network=row['network']
@@ -577,6 +610,8 @@ class Store:
         self._dirty=False
         self._saved_at=time.monotonic()
         self._active=None
+        from diagnostics import RouteMonitor
+        self.routes=RouteMonitor()
         self.tls_names=certificate_names(self.tls/'fullchain.pem') if self.domain else []
         # The CLI checks the primary name at setup. Only custom aliases need extra checks.
         for name in {r['sni'] for r in self.data['items'] if r['sni'] and r['sni']!=self.domain}:
@@ -764,7 +799,8 @@ class Store:
         result=dict(log=dict(loglevel=prefs['level'],access='none'),
             stats={},api=dict(tag='metrics',listen=self.core.api_listen,services=['StatsService','HandlerService']),
             policy=dict(levels={'0':dict(statsUserUplink=True,statsUserDownlink=True)},
-                        system=dict(statsInboundUplink=True,statsInboundDownlink=True)),
+                        system=dict(statsInboundUplink=True,statsInboundDownlink=True,
+                                    statsOutboundUplink=True,statsOutboundDownlink=True)),
             routing=dict(domainStrategy=prefs['strategy'],rules=[
                 dict(type='field',ip=RESERVED,outboundTag='deny')]),
             inbounds=[],outbounds=[
@@ -801,6 +837,7 @@ class Store:
                               domainsExcluded=['domain:'+d for d in row['sniffExcludedDomains']])))
         from routing import configure
         configure(result,state)
+        split_targets(state.get('routing',{}))
         return result
 
     def _membership(self,state):
@@ -828,7 +865,9 @@ class Store:
                 record.update(up=0,down=0,nextReset=next_reset(record['resetInterval'],now))
                 self._dirty=urgent=True
         if self.core.running():
-            for metric in self.core.stats():
+            metrics=self.core.stats()
+            self.routes.sample(self.data.get('routing',{}),metrics)
+            for metric in metrics:
                 parts=metric['name'].split('>>>')
                 if len(parts)!=4 or parts[2]!='traffic' or parts[3] not in ('uplink','downlink'):
                     continue
@@ -898,7 +937,7 @@ class Store:
         with self.lock:
             match=self._subscriber(token)
             if match and (format in ('uri','xray') or format=='clash' and clash_supported(match[0])):
-                link=profile(*match,self.domain,format)
+                link=profile(*match,self.domain,format,self.data.get('routing'))
                 return (encode(link) if format=='uri' and self.data['prefs']['subEncode'] else link).encode()
         return None
 
@@ -920,7 +959,7 @@ class Store:
             suffix='/'+fmt if fmt!='uri' else ''
             path=self.data['prefs']['subPath']
             return f"https://{self.domain}:{self.sub_port}/{path}/{user['token']}{suffix}"
-        return profile(row,user,self.domain,fmt)
+        return profile(row,user,self.domain,fmt,self.data.get('routing'))
 
     def share(self,b):
         row=find(self.data['items'],b.get('id'))

@@ -44,6 +44,8 @@ Object.assign(iconPaths,{
  "launch": "<path d=\"M6 18 18 6M6 6h12v12\"/>",
  "bolt": "<path d=\"M14 2 4 14h7l-1 8 10-12h-7Z\"/>"
 });
+iconPaths.routing='<path d="M5 17V9a4 4 0 0 1 4-4h10M15 1l4 4-4 4M5 13h10a4 4 0 0 1 4 4v3m-3-3 3 3 3-3"/><circle cx="5" cy="19" r="2"/>';
+iconPaths.grip='<path d="M9 6h0m6 0h0m-6 6h0m6 0h0m-6 6h0m6 0h0" stroke-width="3.2"/>';
 const icon=(name)=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(iconPaths[name]||'')+'</svg>';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
@@ -201,7 +203,7 @@ syncToolbar();
 let token='',page='overview',range='5m',host=null,inventory={state:'off'};
 let timer,expiry,sequence=0,busy=false,error='',deadline=0;
 const layer=$('#layer'),screenEl=$('#screen');
-const names={overview:'Overview',inbounds:'Inbounds',clients:'Clients',activity:'Activity',xray:'Xray',settings:'Settings'};
+const names={overview:'Overview',inbounds:'Inbounds',clients:'Clients',routing:'Routing',activity:'Activity',xray:'Xray',settings:'Settings'};
 function bytes(n){
  if(n==null)return '—';
  const i=Math.min(5,Math.floor(Math.log(Math.max(n,1))/Math.log(1024)));
@@ -898,7 +900,7 @@ async function manage(payload,form){
     json?pretty(result.links.map(link=>JSON.parse(link))):result.links.join(yaml?'\n---\n':'\n'),
     `${result.links.length} profiles. Anyone with these credentials can use the associated clients.`,yaml?'nodal-clients.yaml':json?'nodal-clients.json':'nodal-links.txt');
   }
-  if(action==='routing')routingDraft=null;
+  if(action==='routing'){routingDraft=null;routeGeneration++;routeLoading=false;routeStatus=null}
   const showProfile=action==='quick-create'&&sheet===sheetCounter;
   if(form?.isConnected)closeSheet();
   const afterSave=sheetCounter;
@@ -961,65 +963,279 @@ function inboundSummary(){
  ${metric('Clients',clients,`${online} online · 60s`)}${metric('Traffic',bytes(up+down),`↑ ${bytes(up)} · ↓ ${bytes(down)}`)}
  ${metric('All time',bytes(all),'Includes past resets')}</div>`;
 }
-// Routing drafts stay in the unlocked tab. Capture the revision together with the
-// first edit so a concurrent change is never overwritten by a later refresh.
-const routeDefaults=()=>({dns:[],hosts:{},outbounds:[],rules:[],balancers:[]});
+// Keep the first edit's revision so refreshing inventory cannot overwrite another admin's changes.
+const routeDefaults=()=>({dns:[],dnsRules:[],dnsCache:true,dnsFallback:true,ipStrategy:'UseIP',hosts:{},
+ outbounds:[],rules:[],balancers:[],probeInterval:60,split:{domains:[],ip:[]}});
 const routes=()=>({...routeDefaults(),...(routingDraft?.value||inventory.routing)});
-const routeLabel={outbounds:'Outbound',rules:'Rule',balancers:'Balancer'};
+const routeLabel={outbounds:'Outbound',rules:'Rule',balancers:'Balancer',dnsRules:'DNS rule'};
+const routeTabs={overview:'Overview',rules:'Rules',outbounds:'Outbounds',dns:'DNS',diagnostics:'Diagnostics'};
 const outboundProtocols={freedom:'Direct',blackhole:'Block',socks:'SOCKS5',http:'HTTP'};
-const strategies={AsIs:'As is',UseIP:'Any IP',UseIPv4:'IPv4',UseIPv6:'IPv6'};
-const balanceMethods={random:'Random',roundRobin:'Round robin'};
+const ipStrategies={UseIP:'Any IP',UseIPv4v6:'Prefer IPv4',UseIPv6v4:'Prefer IPv6',ForceIPv4:'IPv4 only',ForceIPv6:'IPv6 only',ForceIP:'Require encrypted DNS'};
+const strategies={AsIs:'As is',...ipStrategies,UseIPv4:'Try IPv4',UseIPv6:'Try IPv6'};
+const balanceMethods={random:'Random',roundRobin:'Round robin',leastPing:'Lowest latency'};
 const splitList=v=>(v||'').split(/[\n,]+/).map(x=>x.trim()).filter(Boolean);
-function routeSummary(item,key){
+const dohServers=['1.1.1.1','8.8.8.8','9.9.9.9'].map(ip=>'https://'+ip+'/dns-query');
+const routeClients=()=>inventory.items.flatMap(r=>r.clients.map(c=>[c.id,c.name+' · '+r.name]));
+const routePresets={
+ balanced:['Balanced','Round robin · 60 s checks','Use any IP, cache DNS answers, allow DNS fallback and rotate through each balancer’s outbounds.'],
+ latency:['Low latency','Fastest path · 15 s checks','Prefer IPv4, cache DNS answers and select the fastest available outbound in each balancer. This enables automatic checks.'],
+ privacy:['Privacy','Encrypted DNS · fail closed','Require DNS over HTTPS, turn off DNS fallback and send failed balancers to deny. Plain DNS servers, including domain overrides, switch to an encrypted resolver. Existing direct routes still apply. Exported profiles will lose direct bypasses unless you choose to keep them.'],
+ custom:['Custom','Choose your own settings','Set address preferences and the automatic health check interval.']
+};
+let routeTab='overview',routeStatus=null,routeReadError='',routeGeneration=0,routeLoading=false;
+
+function applyPreset(data,which){
+ const privacy=which==='privacy',fast=which==='latency';
+ if(!privacy&&!fast&&which!=='balanced')return;
+ data.dnsCache=true;
+ data.dnsFallback=!privacy;
+ data.ipStrategy=privacy?'ForceIP':fast?'UseIPv4v6':'UseIP';
+ data.probeInterval=fast?15:60;
+ if(privacy){
+  const encrypted=server=>dohServers.includes(server)?server:
+   dohServers.find(url=>url==='https://'+server+'/dns-query')||dohServers[0];
+  data.dns=[...new Set(data.dns.map(encrypted))];
+  if(!data.dns.length)data.dns=[dohServers[0]];
+  for(const rule of data.dnsRules)rule.server=encrypted(rule.server);
+ }
+ for(const pool of data.balancers){
+  if(!privacy)pool.strategy=fast?'leastPing':'roundRobin';
+  else{
+   if(pool.selector.includes('deny'))throw new Error('Remove deny from the selected outbounds in '+pool.tag+' before using it for failover.');
+   pool.fallbackTag='deny';
+  }
+ }
+}
+function routeOverview(){
+ return `<section class="card live-card"><div class="card-head"><h3>Outbound traffic</h3>
+ <span id="readingStatus" class="muted">${esc(routeReadError)}</span></div>
+ <div id="routeReadings">${routeReadings()}</div></section>
+ <section class="card live-card"><div class="card-head"><h3>Routing presets</h3></div>${hint('Choose a starting point for your draft. Your rules, tags and host overrides stay in place.')}
+ <div class="route-presets">${Object.entries(routePresets).map(([key,[name,note]],i)=>
+ `<button data-action="route:preset:${key}">${icon(['sort','bolt','lock','filter'][i])}<strong>${name}</strong><small>${note}</small></button>`).join('')}</div></section>`;
+}
+function routeReadings(){
+ if(!routeStatus)return hint(routeReadError?'Refresh to try again.':'Reading saved outbounds…');
+ const rows=routeStatus.outbounds;
+ if(!rows.length)return hint('No outbound readings available.');
+ const total=key=>rows.every(row=>row[key]!=null)?rows.reduce((sum,r)=>sum+r[key],0):null;
+ const rate=n=>n==null?'—':bytes(n)+'/s';
+ const metric=(dir,title)=>`<div><small>${icon(dir)}${title}</small><strong>${rate(total(dir+'Rate'))}</strong><span>${bytes(total(dir))} total</span></div>`;
+ const health=r=>r.alive==null?'Unchecked':r.alive?'Available':'Failed';
+ const cell=(label,value,note='')=>`<div><small>${label}</small><strong>${value}</strong>${note?`<span>${note}</span>`:''}</div>`;
+ return `<div class="route-metrics">${metric('down','Download')}${metric('up','Upload')}
+ ${cell('Available',rows.filter(r=>r.alive).length+' / '+rows.filter(r=>r.alive!=null).length,'checked outbounds')}
+ ${cell('Failures',total('failures')??'—','observed checks')}</div>
+ <div class="route-readings" role="list" aria-label="Saved outbounds">
+ ${rows.map(r=>`<div role="listitem"><div><strong>${esc(r.tag)}</strong><span class="state-label ${r.alive==null?'':r.alive?'ok':'warn'}">${health(r)}</span></div>
+ ${cell('Download',rate(r.downRate),bytes(r.down))}${cell('Upload',rate(r.upRate),bytes(r.up))}
+ ${cell('Latency',r.latencyMs==null?'—':esc(r.latencyMs)+' ms')}${cell('Failures',esc(r.failures??'—'))}
+ ${cell('Last check',r.checkedAt?when(r.checkedAt):'—')}</div>`).join('')}</div>
+ ${hint('Totals cover saved outbounds since Nodal started. A dash means no reading is available.')}`;
+}
+function routeGeo(){
+ const geo=routeStatus?.geo;
+ return stat('Automatic updates',geo?geo.enabled?'On':'Off':'—')+stat('Last update',geo?.updatedAt?dateTime(geo.updatedAt*1000):'—');
+}
+async function loadRouting(){
+ if(!token||routeLoading||page!=='routing')return;
+ const generation=routeGeneration;
+ routeLoading=true;
+ try{
+  const result=await request('routing');
+  if(generation!==routeGeneration||page!=='routing')return;
+  routeStatus=result;routeReadError='';
+ }catch(e){
+  if(generation!==routeGeneration||page!=='routing')return;
+  if(e.status===401)return lockConsole();
+  routeReadError=e.challenge?e.message:'Readings unavailable. Last values may be stale.';
+ }finally{
+  if(generation===routeGeneration)routeLoading=false;
+ }
+ const readings=$('#routeReadings'),geo=$('#routeGeo'),label=$('#readingStatus');
+ if(readings)readings.innerHTML=routeReadings();
+ if(geo)geo.innerHTML=routeGeo();
+ if(label)label.textContent=routeReadError;
+ for(const el of $$('[data-latency]'))el.textContent=routeLatency(el.dataset.latency);
+}
+function routeLatency(tag){
+ const row=routeStatus?.outbounds.find(r=>r.tag===tag);
+ if(row?.alive===false)return 'Failed';
+ return row?.latencyMs!=null?row.latencyMs+' ms':'Unchecked';
+}
+function routeSummary(item,key,clientNames){
  if(key==='outbounds')return item.address?`${outboundProtocols[item.protocol]} · ${item.address} · ${item.port}`:item.protocol==='blackhole'?'Block':`Direct · ${strategies[item.strategy||'UseIP']}`;
- if(key==='balancers')return `${balanceMethods[item.strategy||'random']} · ${item.selector.join(', ')}`;
+ if(key==='balancers')return `${balanceMethods[item.strategy||'random']} · ${item.selector.join(', ')}`+(item.fallbackTag?' → '+item.fallbackTag:'');
+ if(key==='dnsRules')return item.domains.join(', ');
  const inbounds=(item.inboundTag||[]).map(tag=>inventory.items.find(r=>r.id===tag)?.name||tag);
- return [inbounds.join(', '),(item.domain||[]).join(', '),(item.ip||[]).join(', '),item.port,item.network,(item.protocol||[]).join(', ')].filter(Boolean).join(' · ')||'All traffic';
+ const clients=(item.clients||[]).map(id=>clientNames.get(id)||'Missing client');
+ return [clients.join(', '),inbounds.join(', '),(item.domain||[]).join(', '),(item.ip||[]).join(', '),item.port,item.network,(item.protocol||[]).join(', ')].filter(Boolean).join(' · ');
+}
+function routeTest(kind,index,available){
+ return `<button class="btn small" data-action="route:test:${kind}:${index}" ${available?'':'disabled title="Apply the draft before testing"'}>Test</button>`;
 }
 function routingCard(key,label,description){
- const items=routes()[key];
+ const data=routes(),items=data[key],rules=key==='rules',outbounds=key==='outbounds';
+ const clientNames=new Map(rules?routeClients():[]);
  const row=(item,i)=>{
-  const name=key==='rules'?`${i+1} → ${item.outboundTag||item.balancerTag}`:item.tag;
-  return `<li><button class="route-item" data-action="route:${key}:${i}"><strong>${esc(name)}</strong><small>${esc(routeSummary(item,key))}</small></button>
-   <div class="actions">${key==='rules'?['up','down'].map((direction,j)=>`<button class="btn small icon-btn" aria-label="Move rule ${i+1} ${direction}" data-action="route:${direction}:${i}" ${i===(j?items.length-1:0)?'disabled':''}>${icon(direction)}</button>`).join(''):''}
-   <button class="btn small ghost danger" data-action="route:remove:${key}:${i}" aria-label="Remove ${esc(name)}">Remove</button></div></li>`;
+  const fixed=i<0,enabled=item.enabled!==false;
+  const name=rules?`${i+1} → ${item.outboundTag||item.balancerTag}`:item.tag||item.server;
+  const saved=fixed||inventory.routing?.outbounds?.some(o=>pretty(o)===pretty(item));
+  const tag=fixed?'div':'button',action=fixed?'':`data-action="route:${key}:${i}"`;
+  const handle=rules?`<span class="route-grab" title="Drag to reorder" aria-hidden="true">${icon('grip')}</span>`:'';
+  const move=rules?['up','down'].map((dir,j)=>`<button class="btn small icon-btn" aria-label="Move rule ${i+1} ${dir}" data-action="route:${dir}:${i}" ${i===(j?items.length-1:0)?'disabled':''}>${icon(dir)}</button>`).join(''):'';
+  const toggle=rules?`<button class="route-switch" role="switch" aria-label="Enable rule ${i+1}" aria-checked="${enabled}" data-action="route:toggle:${i}"><i></i></button>`:'';
+  const test=outbounds&&item.protocol!=='blackhole'?`<small ${saved?`data-latency="${esc(item.tag)}"`:''}>${saved?esc(routeLatency(item.tag)):'Draft'}</small>${routeTest('tag',i,saved)}`:'';
+  const remove=fixed?'':`<button class="btn small ghost danger icon-btn" data-action="route:remove:${key}:${i}" aria-label="Remove ${esc(name)}">${icon('trash')}</button>`;
+  return `<li ${rules?`data-rule="${i}" class="${enabled?'':'disabled-rule'}"`:''}>${handle}
+   <${tag} class="route-item" ${action}><strong>${esc(name)}${fixed?' · Built-in':''}</strong><small>${esc(routeSummary(item,key,clientNames))}</small></${tag}>
+   <div class="actions">${test}${toggle}${move}${remove}</div></li>`;
  };
+ const builtins=outbounds?row({protocol:'freedom',tag:'internet',strategy:data.ipStrategy},-1)+row({protocol:'blackhole',tag:'deny'},-2):'';
  return `<section class="card live-card"><div class="card-head"><h3>${label}</h3>${btn(icon('plus')+' Add','route:'+key,'small')}</div>
- ${hint(description)}${items.length?`<ol class="route-list">${items.map(row).join('')}</ol>`:''}</section>`;
+ ${hint(description)}<ol class="route-list">${builtins}${items.map(row).join('')}</ol></section>`;
+}
+function routeRules(data){
+ const {domains=[],ip=[]}=data.split;
+ return routingCard('rules','Routing rules','First match wins after the private network block. Drag the handles or use the arrows to change priority.')+
+ `<section class="card live-card"><div class="card-head"><h3>Split tunneling</h3>${btn('Edit bypass','route:split','small')}</div>
+ ${hint('These destinations connect directly from every exported Xray JSON and Mihomo profile. URI links and server rules are unchanged.')}
+ ${stat('Domains',esc(domains.join(', ')||'None'))}${stat('IP networks',esc(ip.join(', ')||'None'))}</section>`;
+}
+function routeOutbounds(data){
+ return `<div class="panel-grid">${routingCard('outbounds','Outbounds','Test saved connections with a TLS request to 1.1.1.1 or its IPv6 equivalent.')}
+ <div>${routingCard('balancers','Balancers','Choose a strategy, then set a fallback for when all selected outbounds fail.')}
+ <section class="card live-card"><div class="card-head"><h3>Automatic checks</h3>${btn('Configure','route:preset:custom','small')}</div>
+ ${stat('Probe interval',duration(data.probeInterval))}${stat('Default address strategy',esc(ipStrategies[data.ipStrategy]))}
+ ${hint('Xray checks monitored outbounds against https://www.google.com/generate_204 to measure latency and availability.')}</section></div></div>`;
+}
+const resolvers=data=>[...new Set([...(data?.dns||[]),...(data?.dnsRules||[]).map(r=>r.server)])];
+function routeDNS(data){
+ const saved=resolvers(inventory.routing);
+ return `<div class="panel-grid"><section class="card live-card"><div class="card-head"><h3>DNS resolvers</h3>${btn('Edit DNS','route:dns','small')}</div>
+ ${hint(data.dns.length?'Default resolvers are listed in priority order.':'Default lookups use system DNS.')}
+ <ol class="route-list">${resolvers(data).map((s,i)=>`<li><div class="route-item"><strong>${esc(s)}</strong><small>${s.startsWith('https://')?'DNS over HTTPS':'UDP'} · ${data.dns.includes(s)?'Default':'Domain rule only'}</small></div>${routeTest('dns',i,saved.includes(s))}</li>`).join('')}</ol>
+ ${stat('Cache answers',data.dnsCache?'On':'Off')}${stat('Resolver fallback',data.dnsFallback?'On':'Off')}
+ ${stat('Host overrides',Object.keys(data.hosts).length)}</section>
+ ${routingCard('dnsRules','Domain routing','Send matching domains to a specific resolver. Other lookups use your defaults.')}</div>`;
+}
+function routeDiagnostics(){
+ return `<div class="panel-grid"><section class="card live-card"><div class="card-head"><h3>Route simulator</h3></div>
+ ${hint('Test the current draft without sending traffic. Enter an IP to match address rules. The simulator does not resolve names.')}
+ <form class="native-form" id="simulateRoute" autocomplete="off">
+ ${pair(field('domain','Domain','','text','placeholder="example.org" autocapitalize="off"'),field('ip','IP address','','text','placeholder="192.0.2.5"'))}
+ ${pair(field('port','Port',443,'number','min="1" max="65535"'),pick('network','Network','tcp',{tcp:'TCP',udp:'UDP'}))}
+ ${pick('protocol','Protocol','tls',{'':'Unspecified',tls:'TLS',http:'HTTP',quic:'QUIC',bittorrent:'BitTorrent'})}
+ ${pair(pick('inboundTag','Inbound','',Object.fromEntries([['','Unspecified'],...inventory.items.map(r=>[r.id,r.name])])),pick('clientId','Client','',Object.fromEntries([['','Unspecified'],...routeClients()])))}
+ <button class="btn primary" type="submit">Simulate route</button>
+ <div id="simulationResult" role="status" hidden></div></form></section>
+ <div><section class="card live-card"><div class="card-head"><h3>Rule conflicts</h3>${btn('Check rules','route:lint','small')}</div>
+ <div id="ruleIssues" role="status">${hint('Check this draft for conflicting or unreachable rules before applying it.')}</div></section>
+ <section class="card live-card"><div class="card-head"><h3>GeoIP and GeoSite</h3>${btn('Commands','guide:geo','small')}</div>
+ <div id="routeGeo">${routeGeo()}</div>${hint('Use the server commands to update local datasets or schedule automatic updates.')}</section></div></div>`;
+}
+async function diagnoseRoute(form){
+ const output=form?$('#simulationResult'):$('#ruleIssues'),button=form?$('button[type=submit]',form):$('[data-action="route:lint"]');
+ const payload={routing:routes()};
+ if(form){
+  for(const [k,v] of new FormData(form))if(v.trim())payload[k]=k==='port'?Number(v):v.trim();
+  if(!payload.domain&&!payload.ip&&!payload.port){
+   output.hidden=false;output.textContent='Enter a domain, an IP address or a port.';return;
+  }
+ }
+ const key=token;
+ button.disabled=true;output.hidden=false;output.textContent=form?'Simulating…':'Checking…';
+ try{
+  const result=await request('diagnose',payload);
+  if(token!==key||!output.isConnected)return;
+  const title=result.index==null?(result.target==='deny'?'Private network block':'Default route'):'Rule '+(result.index+1);
+  output.innerHTML=form?`<strong>${esc(title)} → ${esc(result.target)}</strong>${hint(result.reason)}`:'';
+  const issues=$('#ruleIssues');
+  issues.innerHTML=result.warnings.length?`<ul>${result.warnings.map(w=>'<li>'+esc(w)+'</li>').join('')}</ul>`:hint('No conflicts detected.');
+ }catch(e){
+  if(token!==key)return;
+  if(e.status===401)return lockConsole();
+  output.textContent=e.message||'Check failed. Refresh and try again.';
+ }finally{button.disabled=false}
+}
+async function probeRoute(kind,value){
+ const key=token,title=kind==='tag'?'Outbound test':'DNS test';
+ dialog(title,hint(value)+'<div id="routeTestResult" role="status">Testing the saved configuration…</div>');
+ const output=$('#routeTestResult');
+ try{
+  const result=await request('probe',{[kind]:value});
+  if(key!==token||!output.isConnected)return;
+  if(kind==='tag')loadRouting();
+  output.innerHTML=stat('Reachability',result.alive?'Available':'Failed')+
+   stat('Latency',result.latencyMs==null?'—':esc(result.latencyMs)+' ms')+hint(result.reason||'');
+ }catch(e){
+  if(key!==token)return;
+  if(e.status===401)return lockConsole();
+  output.textContent=e.message||'Test failed. Refresh and try again.';
+ }
 }
 function routingView(){
- const {dns,hosts}=routes();
- const stale=routingDraft&&routingDraft.revision!==inventory.revision;
- return `<div class="section-title"><h2>Routing and DNS</h2>${btn(icon('config')+' Edit JSON','route:raw','small')}</div>
+ const head=`<div class="page-head route-head"><h1>Routing</h1><div class="actions">
+ <button class="btn icon-btn" data-action="refresh" aria-label="Refresh routing">${icon('refresh')}</button>
+ ${btn(icon('config')+' Edit JSON','route:raw')}</div></div>`;
+ if(inventory.state!=='ready')return head+stateMessage();
+ const data=routes(),stale=routingDraft&&routingDraft.revision!==inventory.revision;
+ const content={overview:routeOverview,rules:routeRules,outbounds:routeOutbounds,dns:routeDNS,diagnostics:routeDiagnostics}[routeTab](data);
+ return head+`<div class="routing"><nav class="route-tabs" aria-label="Routing">
+ ${Object.entries(routeTabs).map(([id,title])=>`<button data-action="route:tab:${id}" ${routeTab===id?'aria-current="page"':''}>${title}</button>`).join('')}</nav>
  ${routingDraft?`<section class="card live-card draft-bar"><div><h3>${stale?'Configuration changed':'Unapplied changes'}</h3>
- ${hint(stale?'Copy your draft from Edit JSON, discard it and review it against the current configuration.':'This draft stays in this tab until you apply it or lock Nodal.')}</div>
+ ${hint(stale?'Copy your draft from Edit JSON, discard it and review it against the current configuration.':'Locking Nodal clears this draft.')}</div>
  <div class="actions">${btn('Discard','route:discard')}${stale?'':btn('Review changes','route:apply','primary')}</div></section>`:''}
- <div class="panel-grid">
- ${routingCard('outbounds','Outbounds','The built-in internet and deny routes are always available.')}
- ${routingCard('balancers','Balancers','Distribute traffic across selected outbound tags.')}
- <section class="card live-card"><div class="card-head"><h3>DNS</h3>${btn('Edit DNS','route:dns','small')}</div>
- ${stat('Resolvers',dns.length?esc(dns.join(', ')):'System default')}${stat('Host overrides',Object.keys(hosts).length)}</section>
- ${routingCard('rules','Routing rules','Rules run in order after the built-in private network block.')}</div>`;
+ ${content}</div>`;
 }
+function initRouting(){
+ const form=$('#simulateRoute');
+ if(form)form.onsubmit=e=>{e.preventDefault();diagnoseRoute(form)};
+ for(const handle of $$('.route-grab'))handle.onpointerdown=e=>{
+  if(e.button!==0||!e.isPrimary||saving)return;
+  const source=handle.closest('[data-rule]'),rows=$$('[data-rule]'),from=Number(source.dataset.rule);
+  let to=from;
+  handle.setPointerCapture(e.pointerId);
+  source.classList.add('moving');
+  const clear=()=>rows[to]?.classList.remove('drop-before','drop-after');
+  handle.onpointermove=event=>{
+   const target=document.elementFromPoint(event.clientX,event.clientY)?.closest('[data-rule]');
+   if(!target)return;
+   clear();to=Number(target.dataset.rule);
+   if(to!==from)target.classList.add(to<from?'drop-before':'drop-after');
+  };
+  handle.onlostpointercapture=handle.onpointerup=event=>{
+   clear();source.classList.remove('moving');
+   handle.onpointermove=handle.onlostpointercapture=handle.onpointerup=null;
+   if(event.type==='pointerup'&&from!==to)routeAction('route:move:'+from+':'+to);
+  };
+ };
+}
+const stringList=value=>Array.isArray(value)&&value.every(s=>typeof s==='string');
 function validateRouteShape(value){
- if(!Array.isArray(value.dns)||!value.dns.every(x=>typeof x==='string')||!value.hosts||
-   typeof value.hosts!=='object'||Array.isArray(value.hosts)||Object.values(value.hosts).some(x=>typeof x!=='string'))
+ if(!stringList(value.dns)||!value.hosts||typeof value.hosts!=='object'||Array.isArray(value.hosts)||Object.values(value.hosts).some(x=>typeof x!=='string'))
   throw new Error('DNS must be a list of addresses. Hosts must map domain names to addresses.');
  for(const key of Object.keys(routeLabel)){
-  if(!Array.isArray(value[key])||!value[key].every(x=>x&&typeof x==='object'&&!Array.isArray(x)))throw new Error(`${key} must be an array of objects.`);
+  if(!Array.isArray(value[key])||!value[key].every(x=>x&&typeof x==='object'&&!Array.isArray(x)))throw new Error(key+' must be an array of objects.');
  }
  if(!value.outbounds.every(o=>typeof o.protocol==='string'&&Object.hasOwn(outboundProtocols,o.protocol)&&typeof o.tag==='string'
   &&(!('strategy' in o)||typeof o.strategy==='string')&&(!('address' in o)||typeof o.address==='string')&&(!('port' in o)||Number.isInteger(o.port))))throw new Error('Check outbound protocols and tags.');
- if(!value.balancers.every(b=>Array.isArray(b.selector)&&b.selector.every(s=>typeof s==='string')&&typeof b.tag==='string'&&(!('strategy' in b)||typeof b.strategy==='string')))throw new Error('Check balancer selectors and tags.');
+ if(!value.balancers.every(b=>stringList(b.selector)&&typeof b.tag==='string'&&(!('strategy' in b)||typeof b.strategy==='string')&&(!('fallbackTag' in b)||typeof b.fallbackTag==='string')))throw new Error('Check balancer selectors and tags.');
+ if(!value.dnsRules.every(r=>stringList(r.domains)&&typeof r.server==='string'))throw new Error('Check the DNS domains and resolvers.');
+ if(!value.split||typeof value.split!=='object'||Array.isArray(value.split)||!stringList(value.split.domains??[])||!stringList(value.split.ip??[]))throw new Error('Check the bypass domains and IP networks.');
+ if(!Number.isInteger(value.probeInterval)||value.probeInterval<10||value.probeInterval>3600)throw new Error('Use a probe interval from 10 to 3600 seconds.');
+ if(typeof value.ipStrategy!=='string'||!Object.hasOwn(ipStrategies,value.ipStrategy)||typeof value.dnsCache!=='boolean'||typeof value.dnsFallback!=='boolean')throw new Error('Check the IP strategy and DNS preferences.');
  for(const r of value.rules){
   for(const key of ['outboundTag','balancerTag','port','network'])if(key in r&&typeof r[key]!=='string')throw new Error(`Use a string for ${key}.`);
-  for(const key of ['domain','ip','inboundTag','protocol'])if(key in r&&(!Array.isArray(r[key])||!r[key].every(s=>typeof s==='string')))throw new Error(`Use an array of strings for ${key}.`);
+  for(const key of ['domain','ip','inboundTag','protocol','clients'])if(key in r&&!stringList(r[key]))throw new Error(`Use an array of strings for ${key}.`);
+  if('enabled' in r&&typeof r.enabled!=='boolean')throw new Error('Use true or false for enabled.');
  }
 }
 function stageRoutes(value,revision){
+ value={...routeDefaults(),...value};
  validateRouteShape(value);
  routingDraft={value,revision};
- closeSheet();page='xray';render();
+ closeSheet();page='routing';render();
  announce('Draft updated. Review to apply.');
 }
 function parseHosts(text){
@@ -1053,40 +1269,68 @@ function tagChecks(name,choices,selected=[]){
 function outboundOptions(data){
  return ['internet','deny',...data.outbounds.map(o=>o.tag)];
 }
+function domainFields(domains=[],dns=false){
+ const legacy=!dns&&domains.some(name=>!name.includes(':'));
+ return area('domain','Destination domains',domains.join('\n'),'rows="2" placeholder="example.org"')+
+  pick('match','Match new names','domain',{domain:'Domain and subdomains',full:'Exact name only'})+
+  hint('Use commas or new lines. Explicit domain: and full: prefixes take priority.'+
+   (legacy?' Existing unprefixed names keep their legacy substring match. Add a prefix to change one.':''));
+}
+function domainEntries(d,legacy=[]){
+ const mode=d.get('match')==='full'?'full':'domain';
+ return splitList(d.get('domain')).map(name=>{
+  if(name.startsWith('geosite:')||legacy.includes(name))return name;
+  return (name.includes(':')?'':mode+':')+name.toLowerCase();
+ });
+}
+const dnsHint='Enter a public IP or one of these DNS over HTTPS URLs.';
+const dnsOptions=()=>hint(dnsHint)+dohServers.map(url=>`<code class="command-line">${url}</code>`).join('');
 function routeFields(key,t,data){
  const tags=outboundOptions(data);
  if(key==='outbounds')return outboundFields(t);
+ if(key==='dnsRules')return domainFields(t.domains,true)+field('server','Resolver',t.server||data.dns[0]||'','text','required placeholder="1.1.1.1" autocapitalize="off"')+dnsOptions();
  if(key==='balancers')return field('tag','Unique tag',t.tag,'text','required')+pick('strategy','Strategy',t.strategy||'random',balanceMethods)+
-  '<div><h3>Outbound selectors</h3>'+tagChecks('selector',tags.map(tag=>[tag,tag]),t.selector)+'</div>';
+  '<div><h3>Outbound selectors</h3>'+tagChecks('selector',tags.map(tag=>[tag,tag]),t.selector)+'</div>'+
+  pick('fallbackTag','Failover destination',t.fallbackTag||'',Object.fromEntries([['','Default'],...tags.map(tag=>[tag,tag])]))+
+  hint('Choose an outbound outside the selection. Lowest latency defaults to deny until an outbound is available.');
  const targets=Object.fromEntries([...tags.map(tag=>['outboundTag:'+tag,`Outbound · ${tag}`]),...data.balancers.map(b=>['balancerTag:'+b.tag,`Balancer · ${b.tag}`])]);
  const target=t.balancerTag?'balancerTag:'+t.balancerTag:'outboundTag:'+(t.outboundTag||'internet');
- const choices=inventory.items.map(r=>[r.id,r.name]);
+ const choices=inventory.items.map(r=>[r.id,r.name]),clients=routeClients();
  return pick('target','Send matching traffic to',target,targets)+
-  hint('Use commas or new lines between destinations. With local Geo data, use geosite:NAME for domains and geoip:CODE for addresses.')+
-  area('domain','Destination domains',(t.domain||[]).join('\n'),'rows="2" placeholder="domain:example.org"')+
-  area('ip','Destination IPs or networks',(t.ip||[]).join('\n'),'rows="2" placeholder="192.0.2.0/24"')+
+  domainFields(t.domain)+area('ip','Destination IPs or networks',(t.ip||[]).join('\n'),'rows="2" placeholder="192.0.2.0/24"')+
+  hint('With local Geo data, use geosite:NAME for domains and geoip:CODE for addresses.')+
   pair(field('port','Destination ports',t.port,'text','placeholder="80,443"'),pick('network','Network',t.network||'',{'':'Any',tcp:'TCP',udp:'UDP','tcp,udp':'TCP and UDP'}))+
   '<div><h3>Protocols</h3>'+tagChecks('protocol',[['http','HTTP'],['tls','TLS'],['quic','QUIC'],['bittorrent','BitTorrent']],t.protocol)+'</div>'+
-  (choices.length?'<div><h3>Limit to inbounds</h3>'+tagChecks('inboundTag',choices,t.inboundTag)+'</div>':'');
+  (choices.length?'<div><h3>Limit to inbounds</h3>'+tagChecks('inboundTag',choices,t.inboundTag)+'</div>':'')+
+  (clients.length?'<div><h3>Limit to clients</h3>'+hint('Leave empty to include every client.')+
+   (clients.length>5?field('findClient','Filter clients','','search','placeholder="Client or inbound name"'):'')+
+   tagChecks('clients',clients,t.clients)+'</div>':'');
 }
-function routeRecord(key,d){
+function routeRecord(key,d,existing={}){
+ if(key==='dnsRules'){
+  const domains=domainEntries(d);
+  if(!domains.length)throw new Error('Add at least one domain.');
+  return {domains,server:d.get('server').trim()};
+ }
  if(key==='rules'){
   const target=d.get('target'),split=target.indexOf(':');
   const rule={[target.slice(0,split)]:target.slice(split+1)};
-  for(const key of ['domain','ip','protocol','inboundTag']){
-   const values=key==='domain'||key==='ip'?splitList(d.get(key)):d.getAll(key);
+  for(const key of ['domain','ip','protocol','inboundTag','clients']){
+   const values=key==='domain'?domainEntries(d,existing.domain):key==='ip'?splitList(d.get(key)):d.getAll(key);
    if(values.length)rule[key]=values;
   }
   for(const key of ['network','port'])if(d.get(key)?.trim())rule[key]=d.get(key).trim();
   if(Object.keys(rule).length===1)throw new Error('Specify at least one condition for the rule.');
+  if(existing.enabled===false)rule.enabled=false;
   return rule;
  }
  const tag=d.get('tag').trim();
  if(!/^[a-zA-Z0-9_-]{1,48}$/.test(tag))throw new Error('Use up to 48 letters, digits, dashes or underscores for the tag.');
  if(key==='balancers'){
-  const selector=d.getAll('selector');
+  const selector=d.getAll('selector'),fallbackTag=d.get('fallbackTag');
   if(!selector.length)throw new Error('Select an outbound for this balancer.');
-  return {tag,selector,strategy:d.get('strategy')};
+  if(selector.includes(fallbackTag))throw new Error('Choose a failover destination outside the selected outbounds.');
+  return {tag,selector,strategy:d.get('strategy'),...(fallbackTag?{fallbackTag}:{})};
  }
  const protocol=d.get('protocol');
  if(protocol==='freedom')return {tag,protocol,strategy:d.get('strategy')};
@@ -1096,14 +1340,49 @@ function routeRecord(key,d){
 function routeAction(code){
  if(saving||inventory.state!=='ready')return;
  const [,key,index,pos]=code.split(':'),i=Number(index);
+ if(key==='tab'&&Object.hasOwn(routeTabs,index)){
+  routeTab=index;render();
+  $('[data-action="'+code+'"]')?.focus({preventScroll:true});
+  if(['overview','outbounds','diagnostics'].includes(index))loadRouting();
+  return;
+ }
+ if(key==='lint')return diagnoseRoute();
  const data=JSON.parse(JSON.stringify(routes())),revision=routingDraft?.revision??inventory.revision;
  const stage=()=>stageRoutes(data,revision);
+ if(key==='test'){
+  const saved=inventory.routing;
+  if(index==='dns'){
+   const server=resolvers(data)[Number(pos)];
+   if(resolvers(saved).includes(server))return probeRoute('dns',server);
+  }else if(index==='tag'){
+   if(pos==='-1')return probeRoute('tag','internet');
+   const item=data.outbounds[Number(pos)];
+   if(item&&saved?.outbounds?.some(o=>pretty(o)===pretty(item)))return probeRoute('tag',item.tag);
+  }
+  return;
+ }
+ if(key==='preset'&&Object.hasOwn(routePresets,index)){
+  const [name,,note]=routePresets[index],custom=index==='custom';
+  const bypass=index==='privacy'&&(data.split.domains?.length||data.split.ip?.length);
+  return editForm(name,hint(note)+(custom?
+   pick('ipStrategy','Default address strategy',data.ipStrategy,ipStrategies)+
+   hint('Require encrypted DNS needs HTTPS resolvers for all default and domain lookups.')+
+   field('probeInterval','Probe interval in seconds',data.probeInterval,'number','min="10" max="3600" required'):
+   hint('Review the settings in your draft before applying them.'))+
+   (bypass?check('keepSplit','Keep direct bypasses in exported profiles. These destinations will bypass the tunnel.',false):''),
+   'Save draft',d=>{
+    if(custom){data.ipStrategy=d.get('ipStrategy');data.probeInterval=Number(d.get('probeInterval'))}
+    else applyPreset(data,index);
+    if(bypass&&!d.has('keepSplit'))data.split={domains:[],ip:[]};
+    stage();
+   });
+ }
  if(key==='raw'){
   const info='Edit the Nodal routing settings. The generated Xray configuration is available separately.';
   return editForm('Routing JSON',hint(info)+area('routing','Routing settings',pretty(data),'class="code-view" rows="15" required'),
    'Save draft',d=>stageRoutes(jsonObject(d.get('routing')),revision),'',true);
  }
- if(key==='apply'&&routingDraft){
+ if(key==='apply'&&routingDraft&&revision===inventory.revision){
   const summary=`${data.outbounds.length} custom outbounds · ${data.balancers.length} balancers · ${data.rules.length} rules · ${data.dns.length} resolvers`;
   return editor('Review routing',hint(summary)+area('preview','Proposed settings',pretty(data),'readonly class="code-view" rows="12"'),
    'Apply routing',()=>({action:'routing',routing:data}),'Replace routing and DNS settings. Applying changes may disconnect clients.',revision);
@@ -1111,47 +1390,70 @@ function routeAction(code){
  if(key==='discard')return editForm('Discard routing draft?',hint('This removes the unsaved changes in this tab.'),'Discard draft',()=>{
   routingDraft=null;closeSheet();render();
  });
+ if(key==='split'){
+  return editForm('Split tunneling',hint('All clients using new Xray JSON or Mihomo exports will reach these destinations directly. Enter one domain or network per line.')+
+   area('domains','Bypass domains',(data.split.domains||[]).join('\n'),'rows="4" placeholder="example.org"')+
+   area('ip','Bypass IPs or networks',(data.split.ip||[]).join('\n'),'rows="4" placeholder="192.0.2.0/24"'),'Save draft',d=>{
+    data.split={domains:splitList(d.get('domains').toLowerCase()),ip:splitList(d.get('ip'))};stage();
+   });
+ }
  if(key==='dns'){
   const hosts=Object.entries(data.hosts).map(([host,addr])=>`${host} ${addr}`).join('\n');
-  return editForm('DNS',area('dns','Resolver IP addresses',data.dns.join('\n'),'rows="4" placeholder="1.1.1.1"')+
-   hint('Use up to 16 public addresses, one per line. An empty list uses system DNS.')+area('hosts','Host overrides',hosts,'rows="5" placeholder="example.org 192.0.2.1"')+
+  return editForm('DNS',area('dns','Default resolvers',data.dns.join('\n'),'rows="4" placeholder="1.1.1.1"')+
+   hint('Use up to 16 resolvers, one per line. An empty list uses system DNS.')+dnsOptions()+
+   check('dnsCache','Cache DNS answers',data.dnsCache)+check('dnsFallback','Try other resolvers if a lookup fails',data.dnsFallback)+
+   hint('With fallback off, only the first applicable resolver is used.')+
+   area('hosts','Host overrides',hosts,'rows="5" placeholder="example.org 192.0.2.1"')+
    hint('Enter one domain and IP address per line, separated by a space.'),'Save draft',d=>{
-   data.dns=splitList(d.get('dns'));data.hosts=parseHosts(d.get('hosts'));stage();
+   data.dns=splitList(d.get('dns'));data.hosts=parseHosts(d.get('hosts'));
+   data.dnsCache=d.has('dnsCache');data.dnsFallback=d.has('dnsFallback');stage();
   });
  }
  if(key==='remove'&&Object.hasOwn(routeLabel,index)){
   const record=data[index][Number(pos)];
   if(!record)return;
-  if((index==='outbounds'&&data.balancers.some(b=>b.selector.includes(record.tag)))||
-    (index!=='rules'&&data.rules.some(r=>(r.outboundTag||r.balancerTag)===record.tag))){
+  if((index==='outbounds'&&data.balancers.some(b=>b.selector.includes(record.tag)||b.fallbackTag===record.tag))||
+    (record.tag&&data.rules.some(r=>(r.outboundTag||r.balancerTag)===record.tag))){
    return dialog('Tag in use',hint('Remove this tag from routing rules and balancers before deleting it.'));
   }
   data[index].splice(Number(pos),1);return stage();
  }
- if(['up','down'].includes(key)){
-  const next=i+(key==='up'?-1:1);
-  if(next<0||next>=data.rules.length)return;
-  [data.rules[i],data.rules[next]]=[data.rules[next],data.rules[i]];return stage();
+ if(key==='toggle'&&data.rules[i]){
+  data.rules[i].enabled=data.rules[i].enabled===false;
+  stage();$('[data-action="'+code+'"]')?.focus({preventScroll:true});return;
+ }
+ if(['up','down','move'].includes(key)){
+  const next=key==='move'?Number(pos):i+(key==='up'?-1:1);
+  if(!data.rules[i]||!data.rules[next]||i===next)return;
+  data.rules.splice(next,0,data.rules.splice(i,1)[0]);stage();
+  $('[data-action="route:rules:'+next+'"]')?.focus({preventScroll:true});return;
  }
  if(!Object.hasOwn(routeLabel,key))return;
- const existing=data[key][i],name=routeLabel[key].toLowerCase();
+ const existing=data[key][i],name=key==='dnsRules'?'DNS rule':routeLabel[key].toLowerCase();
  const form=editForm((existing?'Edit ':'New ')+name,routeFields(key,existing||{},data),'Save draft',d=>{
-  const t=routeRecord(key,d);
-  if(key!=='rules'&&existing?.tag!==t.tag){
+  const t=routeRecord(key,d,existing);
+  if(t.tag&&existing?.tag!==t.tag){
    if(['internet','deny','metrics',...data.outbounds.map(o=>o.tag),...data.balancers.map(b=>b.tag)].includes(t.tag)){
     throw new Error('Choose a unique outbound or balancer tag.');
    }
    if(existing){
     const field=key==='outbounds'?'outboundTag':'balancerTag';
     for(const rule of data.rules)if(rule[field]===existing.tag)rule[field]=t.tag;
-    if(key==='outbounds')for(const pool of data.balancers)pool.selector=pool.selector.map(s=>s===existing.tag?t.tag:s);
+    if(key==='outbounds')for(const pool of data.balancers){
+     pool.selector=pool.selector.map(s=>s===existing.tag?t.tag:s);
+     if(pool.fallbackTag===existing.tag)pool.fallbackTag=t.tag;
+    }
    }
   }
   if(existing)data[key][i]=t;else data[key].push(t);stage();
  });
  if(key==='outbounds')setOutboundMode(form);
+ const search=form.elements?.findClient;
+ if(search)search.oninput=()=>{
+  const term=search.value.trim().toLowerCase();
+  for(const input of $$('[name=clients]',form))input.parentElement.hidden=!input.parentElement.textContent.toLowerCase().includes(term);
+ };
 }
-
 
 // Host history contains Unix seconds, received KiB/s, sent KiB/s and CPU usage.
 function liveReadings(){
@@ -1796,8 +2098,8 @@ function processesView(){
  actionBtn('Restart Xray','restart')+actionBtn('Stop Xray','pause',null,null,'danger')}</div></section>
  <section class="card live-card"><h3>General</h3>${stat('Log level',esc(inventory.prefs.level))}
  ${stat('Domain strategy',esc(inventory.prefs.strategy))}${stat('Configuration revision',inventory.revision)}
- <div class="actions">${actionBtn('Configure','core')}${btn('Activity log','events')}${btn('Geo data','guide:geo')}</div></section>
- </div>${routingView()}`;
+ <div class="actions">${actionBtn('Configure','core')}${btn('Activity log','events')}${btn('Geo data','guide:geo')}${btn('Routing and DNS','routing')}</div></section>
+ </div>`;
 }
 function expiryText(role){
  const seconds=statusInfo.certificates?.[role];
@@ -1929,8 +2231,8 @@ function guide(which){
    'sudo nodal reset-pin','ssh -N -L 127.0.0.1:8765:127.0.0.1:8765 USER@HOST']],
  ['backup','Backup and restore','Keep backups private. A restore replaces the PIN, credentials, settings and data. Use the server menu to review the restore before confirming.',[
    'sudo nodal backup','sudo nodal backups','sudo nodal']],
- ['geo','GeoIP and GeoSite','For geographic routing rules, install local datasets with the server menu. Verify the expected SHA-256 digest with the publisher before importing.',[
-   'sudo nodal geo status','sudo nodal geo install --help']],
+ ['geo','GeoIP and GeoSite','Run update to refresh datasets now. Enable schedules automatic updates. Disable stops the schedule. To import local files, verify their SHA-256 digests with the publisher first.',[
+   'sudo nodal geo status','sudo nodal geo update --yes','sudo nodal geo enable --yes','sudo nodal geo disable --yes','sudo nodal geo install --help']],
  ['service','Service and logs','Check the service and the system journal on the host. Logs can contain sensitive information.',[
    'sudo nodal status','sudo nodal doctor','sudo nodal logs -n 100','sudo nodal restart-xray','sudo nodal update --help']]
  ];
@@ -2001,9 +2303,10 @@ function render(){
   'Reuse the panel certificate to enable clients.':
   'Set up a certificate to enable clients.'):
   inventory.listen==='127.0.0.1'&&page==='inbounds'?clientTLSNotice('Client listeners are local only. Allow remote access on the server to connect from other devices.'):'';
- screenEl.innerHTML=(message?'<div class="notice" role="status">'+esc(message)+'</div>':'')+access+({overview,inbounds:inboundView,clients:clientsView,activity:activityView,xray:processesView,settings:settingsView})[page]();
+ screenEl.innerHTML=(message?'<div class="notice" role="status">'+esc(message)+'</div>':'')+access+({overview,inbounds:inboundView,clients:clientsView,routing:routingView,activity:activityView,xray:processesView,settings:settingsView})[page]();
  initCharts(screenEl);
  if(page==='overview'&&host)liveTelemetryInit();
+ if(page==='routing')initRouting();
  if(['overview','inbounds','clients'].includes(page)&&inventory.state==='ready')liveCatalogInit();
  revealWorkspace();
 }
@@ -2038,12 +2341,14 @@ async function refresh(manual=false,includeInbounds=true){
   if(e.status===401){lockConsole();return}
   error=e.challenge?e.message:'Connection interrupted. Readings may be out of date.';
  }
- if(manual||(!layer.open&&!['settings','activity'].includes(page)&&!screenEl.contains(document.activeElement)&&!$('.line-chart-plot:hover,.live-plot:hover')))render();
+ if(page==='routing'&&manual)loadRouting();
+ if(manual||(!layer.open&&!['settings','activity','routing'].includes(page)&&!screenEl.contains(document.activeElement)&&!$('.line-chart-plot:hover,.live-plot:hover')))render();
 }
 function lockConsole(){
  const old=token;sequence++;token='';deadline=0;clearInterval(timer);clearTimeout(expiry);challengePaused=false;
  closeSheet();screenEl.innerHTML='';
  statusInfo={};routingDraft=null;autoInbounds=0;lastPoll=0;
+ routeTab='overview';routeReadError='';routeStatus=null;routeGeneration++;routeLoading=false;
  const feedback=$('#feedback');if(feedback){feedback.hidden=true;feedback.textContent='';clearTimeout(announce.timeout)}
  host=null;inventory={state:'off'};page='overview';error='';saving=false;clearActivity();liveCatalogReset();lastPage=null;
  consoleLocked=true;finishUnlockSweep(false);resetPIN(true);window.scrollTo(0,0);
@@ -2057,6 +2362,7 @@ function startSession(session){
  timer=setInterval(()=>{
   if(Date.now()>=deadline)return lockConsole();
   if(challengePaused||document.hidden||busy||saving||layer.open||unlockSweepActive)return;
+  if(page==='routing'&&['overview','outbounds'].includes(routeTab))loadRouting();
   if(['overview','xray'].includes(page)||(['inbounds','clients'].includes(page)&&autoInbounds&&Date.now()-lastPoll>=autoInbounds*1000-500))refresh(false,true);
  },5000);
  screenEl.innerHTML='<p role="status">Reading host counters…</p>';
@@ -2082,7 +2388,7 @@ function initAuth(){
 const choices=[['Connection check · Cloudflare','connection-check','server'],['Host details','host','server'],['Activity log','events','logs'],['Generated configuration','config','config'],
  ['Server commands','guide','menu'],['Backup and restore','guide:backup','backup'],['Set up panel HTTPS','guide:panel','lock'],['Set up client TLS','guide:clients','lock'],['Import inbound','edit:import','plus'],
  ['Subscription settings','edit:feeds','settings'],['Session length','edit:session','lock'],
- ['Quick create','edit:quick','plus'],['New inbound','edit:new','plus'],['Clients','clients','Clients'],['Activity','activity','Activity'],['Overview','overview','Overview'],['Inbounds','inbounds','inbounds'],['Xray','xray','xray'],['Settings','settings','settings'],['CPU history','cpu','history'],['Refresh','refresh','refresh'],['Appearance','theme','sun'],['Lock console','lock','lock']];
+ ['Quick create','edit:quick','plus'],['New inbound','edit:new','plus'],['Clients','clients','Clients'],['Activity','activity','Activity'],['Overview','overview','Overview'],['Inbounds','inbounds','inbounds'],['Routing and DNS','routing','routing'],['Xray','xray','xray'],['Settings','settings','settings'],['CPU history','cpu','history'],['Refresh','refresh','refresh'],['Appearance','theme','sun'],['Lock console','lock','lock']];
 function commands(q=''){
  const term=q.trim().toLowerCase();
  const results=choices.filter(([label])=>label.toLowerCase().includes(term)).map(([label,key,glyph])=>btn(icon(glyph)+label,key,'row-btn'));
@@ -2127,7 +2433,7 @@ function act(a){
  if(Object.hasOwn(names,a)){
   liveCatalogReset();clearActivity();page=a;render();window.scrollTo(0,0);
   if(a==='activity')return loadActivity();
-  refresh(a==='settings',true);
+  refresh(a==='settings'||a==='routing',true);
   return
  }
  if(a==='lock')return lockConsole();

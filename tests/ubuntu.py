@@ -136,7 +136,9 @@ def install(first=True,any_ip=False,bootstrap=False):
     assert run('systemctl','is-enabled','nodal')=='enabled'
     assert run('stat','-c','%a:%U','/etc/nodal/pin')=='600:root'
     assert run('stat','-c','%a:%U','/etc/nodal/nodal.conf')=='600:root'
-    assert '0.6.0' in run(cli,'version')
+    assert '0.7.0' in run(cli,'version')
+    assert 'Daily updates: disabled' in run(cli,'geo','status')
+    assert run('systemctl','is-enabled','nodal-geo-update.timer',ok=False)=='disabled'
     control=Path('/run/nodal/xray.sock')
     assert control.is_socket() and control.stat().st_mode & 0o777 == 0o600
     assert run('stat','-c','%a:%U','/run/nodal')=='700:nodal'
@@ -151,7 +153,51 @@ def dns_fixture():
         stream.write('dns_cloudflare_api_token = disposable-test-token\n')
     return path
 
+def check_geo_updates():
+    # Run the installed oneshot with a local data source inside its normal
+    # systemd sandbox. No scheduled or manual test may fetch live releases.
+    timer='nodal-geo-update.timer'
+    service='nodal-geo-update.service'
+    dropin=Path('/run/systemd/system')/(service+'.d')
+    dropin.mkdir()
+    override=dropin/'fixture.conf'
+    with tempfile.TemporaryDirectory(dir='/run') as directory:
+        script=Path(directory)/'offline.py'
+        script.write_text("""import sys
+sys.path.insert(0, '/opt/nodal')
+import cli, geo_updates
+samples = {'geoip': '0a0e0a02555312080a04080808001018',
+           'geosite': '0a150a025553120f0802120b6578616d706c652e636f6d'}
+geo_updates.fetch = lambda kind, installed: bytes.fromhex(samples[kind])
+cli.main()
+""")
+        override.write_text(f'[Service]\nExecStart=\nExecStart=/usr/bin/python3 -IsB {script} geo update --yes\n')
+        run('systemctl','daemon-reload')
+        try:
+            run(cli,'geo','enable',ok=False)
+            run(cli,'geo','enable','--yes')
+            assert run('systemctl','is-active',timer)=='active'
+            assert run('systemctl','is-enabled',timer)=='enabled'
+            assert 'Daily updates: enabled' in run(cli,'geo','status')
+            run('systemctl','start',service)
+            for name in ('geoip.dat','geosite.dat','geo-updates.json'):
+                assert run('stat','-c','%a:%U','/opt/nodal/'+name)=='644:root'
+            record=run('runuser','-u','nodal','--','cat','/opt/nodal/geo-updates.json')
+            assert json.loads(record)['lastSuccess']>0
+        finally:
+            run(cli,'geo','disable','--yes')
+            override.unlink()
+            dropin.rmdir()
+            run('systemctl','daemon-reload')
+        assert run('systemctl','is-active',timer,ok=False)=='inactive'
+        assert 'Daily updates: disabled' in run(cli,'geo','status')
+
+def assert_geo_removed():
+    for name in ('nodal-geo-update.service','nodal-geo-update.timer','timers.target.wants/nodal-geo-update.timer'):
+        assert not os.path.lexists('/etc/systemd/system/'+name), name
+
 def assert_purged(credential):
+    assert_geo_removed()
     for path in (cli,'/opt/nodal','/etc/nodal','/var/lib/nodal','/var/backups/nodal',
                  credential,'/run/nodal','/run/credentials/nodal.service','/etc/systemd/system/nodal.service',
                  '/etc/systemd/system/multi-user.target.wants/nodal.service'):
@@ -403,6 +449,8 @@ with tempfile.TemporaryDirectory() as tmp:
     login()
     previous=api('/api/inbounds')['routing']
     manage('routing',routing=dict(rules=[geo_rule,site_rule]))
+    check_geo_updates()
+    login()
     run(cli,'geo','remove','geoip','--yes',ok=False)
     manage('routing',routing=previous)
     for kind in ['geoip','geosite']:
@@ -412,6 +460,7 @@ with tempfile.TemporaryDirectory() as tmp:
     tty([cli,'update',install_file,'--sha256',digest,'--yes'],[])
     assert login()['secure']
     run(cli,'uninstall','--yes')
+    assert_geo_removed()
     assert not Path(cli).exists() and not Path('/etc/systemd/system/nodal.service').exists()
     assert Path('/var/lib/nodal/state.json').exists() and Path('/etc/nodal/pin').exists()
     print('Reinstalling from the public bootstrap with retained settings and clients',flush=True)

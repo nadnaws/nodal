@@ -1,0 +1,22 @@
+[Unit]
+Description=Update Nodal GeoIP and GeoSite databases
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/opt/nodal/.standalone
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/nodal geo update --yes
+TimeoutStartSec=10min
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/nodal
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+LimitCORE=0

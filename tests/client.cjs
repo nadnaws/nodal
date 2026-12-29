@@ -126,7 +126,7 @@ async function test(){
  assert(run('overview()').includes('5 hours'));
  assert(run('inboundFields({})').includes('Hysteria 2'));
  assert(run('inboundFields({})').includes('XHTTP'));
- assert.deepEqual(Array.from(run('Object.keys(names)')).sort(),['activity','clients','inbounds','overview','settings','xray']);
+ assert.deepEqual(Array.from(run('Object.keys(names)')).sort(),['activity','clients','inbounds','overview','routing','settings','xray']);
  assert(run("commands('Clients')").includes('data-action="clients"'));
  assert(!run("liveCatalog('clients')").includes('edit:details:'));
  for(const view of ['overview()','inboundView()']){
@@ -315,7 +315,52 @@ async function test(){
  },inventory.revision);routeAction('route:up:1')`);
  assert.equal(requests.length,before);
  assert.equal(run('routes().rules[0].balancerTag'),'pool');
- assert(run('processesView()').includes('Unapplied changes'));
+ assert.equal(run('page'),'routing');
+ assert(run('routingView()').includes('Unapplied changes'));
+ assert(!run('processesView()').includes('route:raw'));
+ assert(run("commands('Routing')").includes('data-action="routing"'));
+ for(const tab of ['overview','rules','outbounds','dns','diagnostics']){
+  run("routeTab='"+tab+"'");
+  const markup=run('routingView()');
+  assert.match(markup,new RegExp('route:tab:'+tab+'" aria-current="page"'));
+  assert.doesNotMatch(markup,/<script>/);
+ }
+ const newRule=query=>run("routeRecord('rules',new URLSearchParams('target=outboundTag:deny&"+query+"'))");
+ assert.equal(newRule('domain=Example.org').domain[0],'domain:example.org');
+ assert.equal(newRule('domain=Example.org&match=full').domain[0],'full:example.org');
+ assert.equal(newRule('domain=domain:example.org&match=full').domain[0],'domain:example.org');
+ assert.equal(newRule('domain=geosite:TEST').domain[0],'geosite:TEST');
+ assert.equal(newRule('clients='+uid).clients[0],uid);
+ const legacy=run("routeRecord('rules',new URLSearchParams('target=outboundTag:deny&domain=example.org'),{enabled:false,domain:['example.org']})");
+ assert.equal(legacy.domain[0],'example.org');
+ assert.equal(legacy.enabled,false);
+ assert.throws(()=>run("routeRecord('balancers',new URLSearchParams('tag=test&selector=internet&fallbackTag=internet'))"));
+ run("routeAction('route:toggle:0')");
+ assert.equal(run('routes().rules[0].enabled'),false);
+ run("routeAction('route:toggle:0')");
+ assert.equal(run('routes().rules[0].enabled'),true);
+ run("const presets=JSON.parse(JSON.stringify(routes()));presets.dnsRules=[{domains:['domain:example.org'],server:'9.9.9.9'}];applyPreset(presets,'privacy')");
+ assert.equal(run('presets.ipStrategy'),'ForceIP');
+ assert.equal(run('presets.dnsFallback'),false);
+ assert.equal(run('presets.balancers[0].fallbackTag'),'deny');
+ assert.equal(run('presets.dns[0]'),'https://1.1.1.1/dns-query');
+ assert.equal(run('presets.dnsRules[0].server'),'https://9.9.9.9/dns-query');
+ assert.equal(run('presets.hosts["example.org"]'),'192.0.2.1');
+ assert.equal(run('presets.rules[0].balancerTag'),'pool');
+ run("applyPreset(presets,'latency')");
+ assert.equal(run('presets.balancers[0].strategy'),'leastPing');
+ assert.equal(run('presets.probeInterval'),15);
+ run("applyPreset(presets,'balanced')");
+ assert.equal(run('presets.balancers[0].strategy'),'roundRobin');
+ assert.equal(run('presets.probeInterval'),60);
+ assert.throws(()=>run("validateRouteShape({...routes(),split:{ip:42}})"));
+ assert.throws(()=>run("validateRouteShape({...routes(),dnsRules:[null]})"));
+ assert.throws(()=>run("validateRouteShape({...routes(),rules:[{clients:42}]})"));
+ run("routeTab='overview'");
+ await run("loadRouting()");
+ assert(run("routeStatus.outbounds.some(r=>r.tag==='internet')"));
+ assert.doesNotMatch(run('routeReadings()'),/undefined|NaN/);
+ assert.match(run("routeReadings()"),/Download.*Upload.*Failures/s);
  assert.throws(()=>run("parseHosts('malformed')"));
  assert.throws(()=>run("validateRouteShape({})"));
  await run("manage({action:'routing',routing:routes(),revision:routingDraft.revision,confirmed:true})");
@@ -378,11 +423,13 @@ async function test(){
  assert.equal(run('token'),'');
  assert.equal(run('host'),null);
  assert.equal(run('routingDraft'),null);
+ assert.equal(run('routeStatus'),null);
+ assert.equal(run('routeTab'),'overview');
  assert.equal(run('catalogState.text'),'');
  assert.equal(run('activity'),null);
  assert.equal(run('JSON.stringify(statusInfo)'),'{}');
  assert.equal(nodes['#layer'].innerHTML,'');
  assert(requests.includes('/api/lock'));
- console.log('PASS: authenticated client, server metrics, six navigation destinations, TLS setup, quick profiles, transport fields, clients, exports, QR, routes, redaction, activity, lifecycle, escaping, themes and lock');
+ console.log('PASS: authenticated client, server metrics, seven navigation destinations, TLS setup, quick profiles, transport fields, clients, exports, QR, routes, redaction, activity, lifecycle, escaping, themes and lock');
 }
 test().catch(e=>{console.error(e);process.exit(1)});

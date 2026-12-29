@@ -217,6 +217,8 @@ class Handler(BaseHTTPRequestHandler):
             with store.lock:
                 config=redacted(store.config(store.data))
             return self.send(200,config)
+        if path=='/api/routing':
+            return self.send(200,self.server.store.routes.view(self.server.store))
         if path=='/api/inbounds':
             return self.send(200,self.server.store.view())
         return self.send(404)
@@ -226,7 +228,8 @@ class Handler(BaseHTTPRequestHandler):
         path=self.panel_route()
         if path is None:
             return
-        manage=path=='/api/manage'
+        diagnostic=path in ('/api/diagnose','/api/probe')
+        manage=path=='/api/manage' or diagnostic
         if manage and not self.server.auth.check(self.token()):
             return self.send(401)
         if not manage and path not in ('/api/unlock','/api/lock'):
@@ -245,6 +248,16 @@ class Handler(BaseHTTPRequestHandler):
             if self.server.auth.check(self.token(),logout=True):
                 self.server.activity.record('lock')
             return self.send(200)
+        if diagnostic:
+            if not self.server.auth.check(self.token()):
+                return self.send(401)
+            try:
+                store=self.server.store
+                return self.send(200,store.routes.run(store,path,body))
+            except Invalid as exc:
+                return self.send(exc.code,dict(message=str(exc)))
+            except (ValueError,TypeError,KeyError,RecursionError,OverflowError):
+                return self.send(400,dict(message='Check the supplied routing fields.'))
         if manage:
             action=body.get('action')
             if not isinstance(action,str) or not re.fullmatch('[a-z-]{1,40}',action):
@@ -412,6 +425,7 @@ if __name__=='__main__':
                 except (Invalid,OSError,ValueError,subprocess.SubprocessError):
                     server.activity.record('cli-restart',False)
             store.tick()
+            store.routes.observe(store)
             if store.warning!=previous:
                 server.activity.record('engine-health',not bool(store.warning))
             sample()
