@@ -977,9 +977,9 @@ const splitList=v=>(v||'').split(/[\n,]+/).map(x=>x.trim()).filter(Boolean);
 const dohServers=['1.1.1.1','8.8.8.8','9.9.9.9'].map(ip=>'https://'+ip+'/dns-query');
 const routeClients=()=>inventory.items.flatMap(r=>r.clients.map(c=>[c.id,c.name+' · '+r.name]));
 const routePresets={
- balanced:['Balanced','Round robin · 60 s checks','Use any IP, cache DNS answers, allow DNS fallback and rotate through each balancer’s outbounds.'],
- latency:['Low latency','Fastest path · 15 s checks','Prefer IPv4, cache DNS answers and select the fastest available outbound in each balancer. This enables automatic checks.'],
- privacy:['Privacy','Encrypted DNS · fail closed','Require DNS over HTTPS, turn off DNS fallback and send failed balancers to deny. Plain DNS servers, including domain overrides, switch to an encrypted resolver. Existing direct routes still apply. Exported profiles will lose direct bypasses unless you choose to keep them.'],
+ balanced:['Balanced','Round robin · 60 s interval','Use any IP, cache DNS answers, allow DNS fallback and rotate through each balancer’s outbounds.'],
+ latency:['Low latency','Fastest path · 15 s checks','Prefer IPv4, cache DNS answers, allow DNS fallback and select the fastest available outbound in each balancer. Automatic checks run every 15 seconds.'],
+ privacy:['Privacy','Encrypted DNS · fail closed','Require DNS over HTTPS, cache answers, turn off DNS fallback and send failed balancers to deny. Plain DNS servers switch to their HTTPS equivalent or Cloudflare (1.1.1.1), including domain rules. Existing direct routes still apply.'],
  custom:['Custom','Choose your own settings','Set address preferences and the automatic health check interval.']
 };
 let routeTab='overview',routeStatus=null,routeReadError='',routeGeneration=0,routeLoading=false;
@@ -1008,7 +1008,7 @@ function applyPreset(data,which){
 }
 function routeOverview(){
  return `<section class="card live-card"><div class="card-head"><h3>Outbound traffic</h3>
- <span id="readingStatus" class="muted">${esc(routeReadError)}</span></div>
+ <span class="muted">Saved routes</span></div>
  <div id="routeReadings">${routeReadings()}</div></section>
  <section class="card live-card"><div class="card-head"><h3>Routing presets</h3></div>${hint('Choose a starting point for your draft. Your rules, tags and host overrides stay in place.')}
  <div class="route-presets">${Object.entries(routePresets).map(([key,[name,note]],i)=>
@@ -1022,10 +1022,11 @@ function routeReadings(){
  const rate=n=>n==null?'—':bytes(n)+'/s';
  const metric=(dir,title)=>`<div><small>${icon(dir)}${title}</small><strong>${rate(total(dir+'Rate'))}</strong><span>${bytes(total(dir))} total</span></div>`;
  const health=r=>r.alive==null?'Unchecked':r.alive?'Available':'Failed';
+ const checked=rows.filter(r=>r.alive!=null).length;
  const cell=(label,value,note='')=>`<div><small>${label}</small><strong>${value}</strong>${note?`<span>${note}</span>`:''}</div>`;
  return `<div class="route-metrics">${metric('down','Download')}${metric('up','Upload')}
- ${cell('Available',rows.filter(r=>r.alive).length+' / '+rows.filter(r=>r.alive!=null).length,'checked outbounds')}
- ${cell('Failures',total('failures')??'—','observed checks')}</div>
+ ${cell('Available',checked?rows.filter(r=>r.alive).length+' / '+checked:'—',checked?'checked outbounds':'no checks yet')}
+ ${cell('Failures',total('failures')??'—','failed checks')}</div>
  <div class="route-readings" role="list" aria-label="Saved outbounds">
  ${rows.map(r=>`<div role="listitem"><div><strong>${esc(r.tag)}</strong><span class="state-label ${r.alive==null?'':r.alive?'ok':'warn'}">${health(r)}</span></div>
  ${cell('Download',rate(r.downRate),bytes(r.down))}${cell('Upload',rate(r.upRate),bytes(r.up))}
@@ -1055,7 +1056,7 @@ async function loadRouting(){
  const readings=$('#routeReadings'),geo=$('#routeGeo'),label=$('#readingStatus');
  if(readings)readings.innerHTML=routeReadings();
  if(geo)geo.innerHTML=routeGeo();
- if(label)label.textContent=routeReadError;
+ if(label){label.textContent=routeReadError;label.hidden=!routeReadError}
  for(const el of $$('[data-latency]'))el.textContent=routeLatency(el.dataset.latency);
 }
 function routeLatency(tag){
@@ -1104,10 +1105,10 @@ function routeRules(data){
 }
 function routeOutbounds(data){
  return `<div class="panel-grid">${routingCard('outbounds','Outbounds','Test saved connections with a TLS request to 1.1.1.1 or its IPv6 equivalent.')}
- <div>${routingCard('balancers','Balancers','Choose a strategy, then set a fallback for when all selected outbounds fail.')}
+ <div>${routingCard('balancers','Balancers','Choose a strategy, then choose where to send traffic if all selected outbounds fail.')}
  <section class="card live-card"><div class="card-head"><h3>Automatic checks</h3>${btn('Configure','route:preset:custom','small')}</div>
  ${stat('Probe interval',duration(data.probeInterval))}${stat('Default address strategy',esc(ipStrategies[data.ipStrategy]))}
- ${hint('Xray checks monitored outbounds against https://www.google.com/generate_204 to measure latency and availability.')}</section></div></div>`;
+ ${hint('Lowest latency and failover enable automatic checks against https://www.google.com/generate_204.')}</section></div></div>`;
 }
 const resolvers=data=>[...new Set([...(data?.dns||[]),...(data?.dnsRules||[]).map(r=>r.server)])];
 function routeDNS(data){
@@ -1186,6 +1187,7 @@ function routingView(){
  ${routingDraft?`<section class="card live-card draft-bar"><div><h3>${stale?'Configuration changed':'Unapplied changes'}</h3>
  ${hint(stale?'Copy your draft from Edit JSON, discard it and review it against the current configuration.':'Locking Nodal clears this draft.')}</div>
  <div class="actions">${btn('Discard','route:discard')}${stale?'':btn('Review changes','route:apply','primary')}</div></section>`:''}
+ ${['overview','outbounds','diagnostics'].includes(routeTab)?`<div id="readingStatus" class="notice" role="status" ${routeReadError?'':'hidden'}>${esc(routeReadError)}</div>`: ''}
  ${content}</div>`;
 }
 function initRouting(){
@@ -1292,7 +1294,7 @@ function routeFields(key,t,data){
  if(key==='balancers')return field('tag','Unique tag',t.tag,'text','required')+pick('strategy','Strategy',t.strategy||'random',balanceMethods)+
   '<div><h3>Outbound selectors</h3>'+tagChecks('selector',tags.map(tag=>[tag,tag]),t.selector)+'</div>'+
   pick('fallbackTag','Failover destination',t.fallbackTag||'',Object.fromEntries([['','Default'],...tags.map(tag=>[tag,tag])]))+
-  hint('Choose an outbound outside the selection. Lowest latency defaults to deny until an outbound is available.');
+  hint('Choose an outbound outside the selection. Lowest latency defaults to deny until an outbound is available. Other strategies skip checks unless you set a failover destination.');
  const targets=Object.fromEntries([...tags.map(tag=>['outboundTag:'+tag,`Outbound · ${tag}`]),...data.balancers.map(b=>['balancerTag:'+b.tag,`Balancer · ${b.tag}`])]);
  const target=t.balancerTag?'balancerTag:'+t.balancerTag:'outboundTag:'+(t.outboundTag||'internet');
  const choices=inventory.items.map(r=>[r.id,r.name]),clients=routeClients();
@@ -1366,10 +1368,10 @@ function routeAction(code){
   const bypass=index==='privacy'&&(data.split.domains?.length||data.split.ip?.length);
   return editForm(name,hint(note)+(custom?
    pick('ipStrategy','Default address strategy',data.ipStrategy,ipStrategies)+
-   hint('Require encrypted DNS needs HTTPS resolvers for all default and domain lookups.')+
+   hint('IP preferences affect DNS resolution. Literal addresses keep their original IP family. Encrypted DNS requires HTTPS resolvers for all default and domain lookups.')+
    field('probeInterval','Probe interval in seconds',data.probeInterval,'number','min="10" max="3600" required'):
    hint('Review the settings in your draft before applying them.'))+
-   (bypass?check('keepSplit','Keep direct bypasses in exported profiles. These destinations will bypass the tunnel.',false):''),
+   (bypass?hint('Privacy removes direct bypasses from exported profiles by default.')+check('keepSplit','Keep existing bypasses and allow those destinations to connect outside the tunnel.'):''),
    'Save draft',d=>{
     if(custom){data.ipStrategy=d.get('ipStrategy');data.probeInterval=Number(d.get('probeInterval'))}
     else applyPreset(data,index);

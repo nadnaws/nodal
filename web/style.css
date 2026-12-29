@@ -98,7 +98,6 @@ main{padding-block:24px 50px}
  .page-head .actions{gap:6px}
  .fleet-head .add-client span{display:none}
  .fleet-head .add-client{width:39px;padding:0}
- #feedback{bottom:calc(96px + env(safe-area-inset-bottom))}
 }
 @media(max-width:375px){:root{--pad:11px}.shell-actions .btn{width:33px}.fleet-head{gap:8px}}
 .desk-sky{background:radial-gradient(ellipse 26% 160px at 61% -18px,var(--softGlow),transparent),radial-gradient(ellipse 42% 250px at 33% -62px,color-mix(in srgb,var(--mist) 65%,transparent),transparent),radial-gradient(ellipse 54% 365px at 81% 0,var(--softGlow),transparent),radial-gradient(ellipse 55% 280px at 5% 0,color-mix(in srgb,var(--mist) 31%,transparent),transparent)}
@@ -402,7 +401,7 @@ a.btn{display:inline-flex;align-items:center}
 .fleet-summary small {font-size:13px}
 .fleet-summary strong {display:block;margin:5px 0;font:610 clamp(23px,2.35vw,32px)/1.2 var(--display);font-variant-numeric:tabular-nums;letter-spacing:-.04em}
 #feedback {
- position:fixed;left:50%;bottom:calc(30px + env(safe-area-inset-bottom,0px));z-index:20;transform:translateX(-50%);
+ pointer-events:none;position:fixed;left:50%;bottom:calc(30px + env(safe-area-inset-bottom,0px));z-index:20;transform:translateX(-50%);
  width:max-content;max-width:calc(100vw - 28px);background:var(--text);color:var(--surface);
  border-radius:99px;box-shadow:var(--shadow);padding:12px 20px;font-size:14px;font-weight:500;text-align:center
 }
@@ -957,7 +956,8 @@ html[data-theme=dark] .live-catalog .lc-badge[data-protocol=shadowsocks] {--lc-c
 .route-switch[aria-checked=true] i:before{transform:translateX(13px)}
 .disabled-rule .route-item strong{color:var(--muted)}
 .disabled-rule .route-item strong:after{content:" · Disabled";font-size:12px}
-#readingStatus{font-size:13px}
+@media(max-width:760px){body>#feedback{bottom:calc(87px + env(safe-area-inset-bottom,0px))}}
+.routing .card-head .muted{font-size:13px}
 .route-presets,.route-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:16px 0 0}
 .route-presets button{display:grid;text-align:left;align-content:start;padding:16px 18px;border-radius:15px;border:1px solid var(--edge);background:var(--chart)}
 .route-presets button:hover{background:var(--accentbg);border-color:var(--accent)}
@@ -1011,5 +1011,5 @@ html[data-theme=dark] .live-catalog .lc-badge[data-protocol=shadowsocks] {--lc-c
  .routing .route-list li .icon-btn{height:36px;width:36px}
  .routing .route-list li .actions{margin-left:auto}
  .routing .stat-row strong{font-size:13px}
- #simulateRoute .native-pair:last-of-type{grid-template-columns:minmax(0,1fr)}
+ #simulateRoute .native-pair:has([name=clientId]){grid-template-columns:minmax(0,1fr)}
 }
