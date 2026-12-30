@@ -1013,3 +1013,60 @@ html[data-theme=dark] .live-catalog .lc-badge[data-protocol=shadowsocks] {--lc-c
  .routing .stat-row strong{font-size:13px}
  #simulateRoute .native-pair:has([name=clientId]){grid-template-columns:minmax(0,1fr)}
 }
+
+/* Network checks, activity and client history */
+.health-controls .card-head,.activity-sheet .card-head{flex-wrap:wrap}
+.health-controls .actions{margin:0}
+.health-controls .stat-row{margin-top:10px;border-block:1px solid var(--line)}
+.health-controls .stat-row strong{margin-right:auto}
+.health-controls .stat-row+.hint{margin-top:12px;font-size:13px}
+.health-controls #healthError{margin-top:10px}
+.health-list,.traffic-sessions,.change-list{list-style:none;padding:0;margin:0}
+.health-row{
+ display:grid;align-items:center;grid-template-columns:minmax(142px,1.55fr) minmax(110px,1.4fr) repeat(5,minmax(0,1fr));
+ padding:15px 0;gap:14px;font-size:13px;font-variant-numeric:tabular-nums;color:var(--muted)
+}
+.health-row+.health-row,.traffic-sessions li+li,.change-list li+li{border-top:1px solid var(--line)}
+.health-row:last-child{padding-bottom:0}
+.health-row strong,.health-row small,.change-list small{display:block}
+.health-row small,.health-plot,.change-list small{font-size:12.5px}
+.health-row strong{font-size:15px;font-weight:570;letter-spacing:-.025em;color:var(--ink)}
+.health-row>div:first-child strong{font-size:16px;margin-bottom:3px}
+.health-row .failed{color:var(--danger)}
+.health-trend{width:100%;height:auto;max-height:51px;color:var(--good)}
+.health-plot{padding:5px 8px;background:var(--fill);border-radius:10px;text-align:center}
+.activity-grid{align-items:start}
+.activity-sheet .card-head{margin-bottom:14px}
+.activity-sheet .hint{font-size:13.5px;margin-bottom:10px}
+.change-list li{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:14px 0;overflow-wrap:anywhere}
+.change-list .btn{flex:none}
+.change-list strong,.traffic-sessions strong{font-weight:570}
+.change-list .hint{margin:5px 0 0}
+.traffic-sessions li{padding-block:11px;font-size:14px}
+.traffic-sessions span{display:block;margin-top:4px}
+.profile-advice{display:grid;gap:6px;padding:14px 16px;border-radius:14px;background:var(--fill);font-size:14px}
+.profile-advice summary{cursor:pointer;color:var(--accent);font-weight:550}
+.profile-advice ul{padding-left:18px;margin-top:6px}
+#stickyOptions .hint{margin-top:10px}
+@media(max-width:960px){
+ .health-row{grid-template-columns:repeat(5,minmax(0,1fr));gap:14px 8px}
+ .health-row>div:first-child{grid-column:span 3}
+ .health-plot{grid-column:span 2}
+}
+@media(max-width:760px){
+ .fleet-head .health-shortcut{width:39px;padding:0}
+ .health-shortcut span{display:none}
+ .route-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:4px;background:var(--fill);border:none;border-radius:13px}
+ .route-tabs button{border-radius:10px;padding:10px 1px;font-size:clamp(12px,3.4vw,14px)}
+ .route-tabs [aria-current]{background:var(--card);box-shadow:var(--shadow)}
+ .route-tabs [aria-current]::after{display:none}
+}
+@media(max-width:540px){
+ .health-row{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .health-row>div:first-child{grid-column:span 2}
+ .health-plot{grid-column:span 1;padding:6px 3px}
+ .health-row strong{font-size:14px}
+ .health-controls .card-head .btn{padding:8px 11px}
+ .health-controls .stat-row{gap:7px;flex-wrap:wrap}
+ .health-controls .stat-row>span{max-width:none}
+}

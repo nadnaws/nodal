@@ -354,6 +354,13 @@ function shareActions(r,c,current=''){
   (!key.endsWith('clash')||r.clash))
   .map(([key,title])=>actionBtn(title,key,r,c,key==='profile'?'primary':'')).join('');
 }
+function profileAdvice(r){
+ const advice=r.compatibility;
+ if(!advice)return '';
+ const labels={recommended:'Recommended',check:'Check app support',limited:'Limited support'};
+ return `<div class="profile-advice"><strong class="state-label ${advice.level==='recommended'?'ok':'warn'}">${esc(labels[advice.level])}</strong>
+ ${hint(advice.note)}${advice.tips?.length?`<details><summary>Import tips</summary><ul>${advice.tips.map(t=>'<li>'+esc(t)+'</li>').join('')}</ul></details>`:''}</div>`;
+}
 function showShare(data,subscription,format,r,c){
  const json=!subscription&&format==='xray',yaml=!subscription&&format==='clash';
  const current=(subscription?'subscription':'profile')+(format==='xray'?'-json':format==='clash'?'-clash':'');
@@ -372,6 +379,7 @@ function showShare(data,subscription,format,r,c){
  <p>Keep this private. Anyone with this profile can use the client.</p>
  <textarea id="shareValue" aria-label="Private profile" spellcheck="false" readonly>${esc(data.link)}</textarea>
  ${yaml?copyAndDownload('nodal-client.yaml','Copy YAML'):json?copyAndDownload('nodal-client.json','Copy JSON'):copyAndDownload('nodal-link.txt','Copy link')}
+ ${profileAdvice(r)}
  ${local?clientTLSNotice('Local access only. Other devices cannot reach this port.',true):''}
  <div class="actions share-formats">${shareActions(r,c,current)}${actionBtn('Client details','details',r,c)}</div></div>`);
  wireCopy();
@@ -802,6 +810,27 @@ function inboundDetails(r){
  const search=$('#clientSearch');
  if(search)search.oninput=()=>{$('#clientRows').innerHTML=clientRows(r,search.value)};
 }
+function sessionRows(data){
+ const rows=data.sessions.map(s=>`<li><strong>${dateTime(s.start*1000)}</strong>
+ <small>${s.active?'Active':'Ended '+dateTime(s.end*1000)}</small>
+ <span>↑ ${bytes(s.up)} uploaded · ↓ ${bytes(s.down)} downloaded</span></li>`).join('');
+ return rows?`<ol class="traffic-sessions">${rows}</ol>`:hint('No traffic recorded since startup.');
+}
+async function loadClientHistory(r,c){
+ const output=$('#clientHistory'),key=token,sheet=sheetCounter;
+ if(!output)return;
+ try{
+  const data=await request('client-history',{id:r.id,client:c.id});
+  if(key!==token||sheet!==sheetCounter)return;
+  output.innerHTML=sessionRows(data);
+  const label=$('#sessionState');
+  if(label)label.textContent=data.active?' · Active':'';
+ }catch(e){
+  if(key!==token)return;
+  if(e.status===401)return lockConsole();
+  if(sheet===sheetCounter)output.textContent=e.message||'Reopen client details to retry.';
+ }
+}
 function clientDetails(r,c){
  const active=c.status==='Active'&&inventory.running;
  dialog(c.name,`<div class="native-detail">
@@ -810,10 +839,14 @@ function clientDetails(r,c){
  <div class="stat-list">${stat('Inbound',esc(r.name))}${stat('Profile',esc(describe(r)))}${stat('State',statusBadge(c))}
  ${stat('Traffic',usage(c))}${stat('Expires',c.expiry?dateTime(c.expiry):esc(whenEnds(c)))}
  ${stat('Traffic in the last minute',isOnline(c)?'Online':'No activity')}</div>${stamp(c)}
- ${active?`<h3>Share access</h3><div class="actions">${shareActions(r,c)}</div>`:
+ <details class="fold"><summary>Traffic sessions<span id="sessionState"></span></summary><div>
+ ${hint('A minute without traffic separates sessions. Nodal keeps these totals in memory until restart. No browsing history is recorded.')}
+ <div id="clientHistory" role="status">Loading sessions…</div></div></details>
+ ${active?`<h3>Share access</h3><div class="actions">${shareActions(r,c)}</div>${profileAdvice(r)}`:
  hint('Sharing is available while the client, inbound and Xray are active.')}
  <div class="actions">${actionBtn('Reset traffic','reset-clients',r,c)}${actionBtn('Rotate keys','rotate',r,c)}
  ${actionBtn('Delete','delete-client',r,c,'danger')}</div></div>`);
+ return loadClientHistory(r,c);
 }
 function inboundTools(r){
  const hasClients=(r?[r]:inventory.items).some(item=>item.clients.length);
@@ -877,7 +910,8 @@ function editAction(a){
  if(action==='links'||action==='subscriptions'){
   const subscription=action==='subscriptions',clash=r?r.clash:inventory.items.some(row=>row.clash);
   return editor(subscription?'Export subscription links':'Export client profiles',
-   hint(r?r.name:'All inbounds')+pick('format','Client format','uri',{uri:'Profile URL',xray:'Xray JSON',...(clash?{clash:'Mihomo · compatible clients only'}:{})}),'Reveal export',
+   hint(r?r.name:'All inbounds')+(r?profileAdvice(r):'<details class="fold"><summary>Profile compatibility by inbound</summary><div>'+
+    inventory.items.map(row=>'<strong>'+esc(row.name)+'</strong>'+profileAdvice(row)).join('')+'</div></details>')+pick('format','Client format','uri',{uri:'Profile URL',xray:'Xray JSON',...(clash?{clash:'Mihomo · compatible clients only'}:{})}),'Reveal export',
    data=>({action:'export-links',id:r?.id,subscription,format:data.get('format')}),'Reveal private access for all eligible clients in this selection.');
  }
  return lifecycleAction(action,r,c);
@@ -900,14 +934,18 @@ async function manage(payload,form){
     json?pretty(result.links.map(link=>JSON.parse(link))):result.links.join(yaml?'\n---\n':'\n'),
     `${result.links.length} profiles. Anyone with these credentials can use the associated clients.`,yaml?'nodal-clients.yaml':json?'nodal-clients.json':'nodal-links.txt');
   }
-  if(action==='routing'){routingDraft=null;routeGeneration++;routeLoading=false;routeStatus=null}
+  if(action==='routing'||action==='rollback'){
+   if(action==='routing')routingDraft=null;
+   clearHealth();routeGeneration++;routeLoading=false;routeStatus=null;routeReadError='';
+  }
   const showProfile=action==='quick-create'&&sheet===sheetCounter;
   if(form?.isConnected)closeSheet();
   const afterSave=sheetCounter;
   await refresh(true,true);
+  if(action==='rollback'&&token===key&&page==='activity')await loadActivity();
   if(token!==key||layer.open||afterSave!==sheetCounter)return;
   const notice=result.activation==='live'?'Client access updated without restarting Xray.':
-   result.activation==='restart'?'Xray restarted to apply changes.':'';
+   result.activation==='restart'?'Xray restarted to apply changes.':action==='rollback'?'Previous settings restored.':'';
   if(showProfile){
    if(error)return dialog('Profile saved',hint('Refresh Inbounds to open the new profile.')+btn('Refresh','refresh'));
    return presentShare({action:'share',id:result.id,client:result.client,revision:result.revision,subscription:false,format:'uri'},true,notice);
@@ -965,14 +1003,14 @@ function inboundSummary(){
 }
 // Keep the first edit's revision so refreshing inventory cannot overwrite another admin's changes.
 const routeDefaults=()=>({dns:[],dnsRules:[],dnsCache:true,dnsFallback:true,ipStrategy:'UseIP',hosts:{},
- outbounds:[],rules:[],balancers:[],probeInterval:60,split:{domains:[],ip:[]}});
+ outbounds:[],rules:[],balancers:[],probeInterval:60,autoBenchmark:false,split:{domains:[],ip:[]}});
 const routes=()=>({...routeDefaults(),...(routingDraft?.value||inventory.routing)});
 const routeLabel={outbounds:'Outbound',rules:'Rule',balancers:'Balancer',dnsRules:'DNS rule'};
-const routeTabs={overview:'Overview',rules:'Rules',outbounds:'Outbounds',dns:'DNS',diagnostics:'Diagnostics'};
+const routeTabs={overview:'Overview',rules:'Rules',outbounds:'Outbounds',dns:'DNS',health:'Network health',diagnostics:'Diagnostics'};
 const outboundProtocols={freedom:'Direct',blackhole:'Block',socks:'SOCKS5',http:'HTTP'};
 const ipStrategies={UseIP:'Any IP',UseIPv4v6:'Prefer IPv4',UseIPv6v4:'Prefer IPv6',ForceIPv4:'IPv4 only',ForceIPv6:'IPv6 only',ForceIP:'Require encrypted DNS'};
 const strategies={AsIs:'As is',...ipStrategies,UseIPv4:'Try IPv4',UseIPv6:'Try IPv6'};
-const balanceMethods={random:'Random',roundRobin:'Round robin',leastPing:'Lowest latency'};
+const balanceMethods={random:'Random',roundRobin:'Round robin',leastPing:'Lowest latency',sticky:'Sticky latency'};
 const splitList=v=>(v||'').split(/[\n,]+/).map(x=>x.trim()).filter(Boolean);
 const dohServers=['1.1.1.1','8.8.8.8','9.9.9.9'].map(ip=>'https://'+ip+'/dns-query');
 const routeClients=()=>inventory.items.flatMap(r=>r.clients.map(c=>[c.id,c.name+' · '+r.name]));
@@ -999,7 +1037,10 @@ function applyPreset(data,which){
   for(const rule of data.dnsRules)rule.server=encrypted(rule.server);
  }
  for(const pool of data.balancers){
-  if(!privacy)pool.strategy=fast?'leastPing':'roundRobin';
+  if(!privacy){
+   pool.strategy=fast?'leastPing':'roundRobin';
+   delete pool.cooldown;delete pool.marginMs;
+  }
   else{
    if(pool.selector.includes('deny'))throw new Error('Remove deny from the selected outbounds in '+pool.tag+' before using it for failover.');
    pool.fallbackTag='deny';
@@ -1008,7 +1049,7 @@ function applyPreset(data,which){
 }
 function routeOverview(){
  return `<section class="card live-card"><div class="card-head"><h3>Outbound traffic</h3>
- <span class="muted">Saved routes</span></div>
+ ${btn(icon('Xray')+' Network health','network-health','small')}</div>
  <div id="routeReadings">${routeReadings()}</div></section>
  <section class="card live-card"><div class="card-head"><h3>Routing presets</h3></div>${hint('Choose a starting point for your draft. Your rules, tags and host overrides stay in place.')}
  <div class="route-presets">${Object.entries(routePresets).map(([key,[name,note]],i)=>
@@ -1032,7 +1073,13 @@ function routeReadings(){
  ${cell('Download',rate(r.downRate),bytes(r.down))}${cell('Upload',rate(r.upRate),bytes(r.up))}
  ${cell('Latency',r.latencyMs==null?'—':esc(r.latencyMs)+' ms')}${cell('Failures',esc(r.failures??'—'))}
  ${cell('Last check',r.checkedAt?when(r.checkedAt):'—')}</div>`).join('')}</div>
+ ${stickySelections()}
  ${hint('Totals cover saved outbounds since Nodal started. A dash means no reading is available.')}`;
+}
+function stickySelections(){
+ const groups=routeStatus?.sticky||[];
+ return groups.map(g=>stat('Sticky · '+esc(g.tag),esc(g.selected||'Awaiting selection')+
+  (g.cooldownRemaining>0?' · '+esc(g.cooldownRemaining)+' s remaining':''))).join('');
 }
 function routeGeo(){
  const geo=routeStatus?.geo;
@@ -1053,6 +1100,8 @@ async function loadRouting(){
  }finally{
   if(generation===routeGeneration)routeLoading=false;
  }
+ const sticky=$('#stickySelections');
+ if(sticky)sticky.innerHTML=stickySelections();
  const readings=$('#routeReadings'),geo=$('#routeGeo'),label=$('#readingStatus');
  if(readings)readings.innerHTML=routeReadings();
  if(geo)geo.innerHTML=routeGeo();
@@ -1066,7 +1115,8 @@ function routeLatency(tag){
 }
 function routeSummary(item,key,clientNames){
  if(key==='outbounds')return item.address?`${outboundProtocols[item.protocol]} · ${item.address} · ${item.port}`:item.protocol==='blackhole'?'Block':`Direct · ${strategies[item.strategy||'UseIP']}`;
- if(key==='balancers')return `${balanceMethods[item.strategy||'random']} · ${item.selector.join(', ')}`+(item.fallbackTag?' → '+item.fallbackTag:'');
+ if(key==='balancers')return `${balanceMethods[item.strategy||'random']} · ${item.selector.join(', ')}`+
+  (item.strategy==='sticky'?` · ${item.cooldown??120} s / ${item.marginMs??25} ms`:'')+(item.fallbackTag?' → '+item.fallbackTag:'');
  if(key==='dnsRules')return item.domains.join(', ');
  const inbounds=(item.inboundTag||[]).map(tag=>inventory.items.find(r=>r.id===tag)?.name||tag);
  const clients=(item.clients||[]).map(id=>clientNames.get(id)||'Missing client');
@@ -1108,7 +1158,8 @@ function routeOutbounds(data){
  <div>${routingCard('balancers','Balancers','Choose a strategy, then choose where to send traffic if all selected outbounds fail.')}
  <section class="card live-card"><div class="card-head"><h3>Automatic checks</h3>${btn('Configure','route:preset:custom','small')}</div>
  ${stat('Probe interval',duration(data.probeInterval))}${stat('Default address strategy',esc(ipStrategies[data.ipStrategy]))}
- ${hint('Lowest latency and failover enable automatic checks against https://www.google.com/generate_204.')}</section></div></div>`;
+ <div id="stickySelections">${stickySelections()}</div>
+ ${hint('Lowest latency, sticky latency and failover enable automatic checks against https://www.google.com/generate_204.')}</section></div></div>`;
 }
 const resolvers=data=>[...new Set([...(data?.dns||[]),...(data?.dnsRules||[]).map(r=>r.server)])];
 function routeDNS(data){
@@ -1119,6 +1170,119 @@ function routeDNS(data){
  ${stat('Cache answers',data.dnsCache?'On':'Off')}${stat('Resolver fallback',data.dnsFallback?'On':'Off')}
  ${stat('Host overrides',Object.keys(data.hosts).length)}</section>
  ${routingCard('dnsRules','Domain routing','Send matching domains to a specific resolver. Other lookups use your defaults.')}</div>`;
+}
+// Health reads are passive. Only the explicit check sends test traffic.
+let healthData=null,healthLoading='',healthError='',healthVersion=0;
+function clearHealth(){
+ healthVersion++;healthData=null;healthLoading='';healthError='';
+}
+const milliseconds=n=>Number.isFinite(n)?n+' ms':'—';
+function healthTrend(samples){
+ if(!samples.length)return '<span class="muted">No samples</span>';
+ const values=samples.map(s=>typeof s==='number'?s:s?.alive?s.latencyMs:null);
+ const peak=Math.max(1,...values.filter(Number.isFinite));
+ const x=i=>samples.length===1?176:Math.round(4+172*i/(samples.length-1)),y=v=>Math.round(35-30*v/peak);
+ let line='',markers='';
+ const labels=values.map((value,i)=>{
+  const label=Number.isFinite(value)?milliseconds(value):'Failed';
+  const at=samples[i]?.at;
+  const title='<title>'+esc((at?dateTime(at*1000):'Check '+(i+1))+' · '+label)+'</title>';
+  if(!Number.isFinite(value)){
+   markers+=`<path d="M${x(i)-2} 36l4 4m-4 0 4-4" stroke="var(--danger)" stroke-width="2">${title}</path>`;
+  }else{
+   line+=(Number.isFinite(values[i-1])?'L':'M')+x(i)+' '+y(value);
+   markers+=`<circle cx="${x(i)}" cy="${y(value)}" r="${i===values.length-1?3:1.75}" fill="currentColor">${title}</circle>`;
+  }
+  return label;
+ });
+ return `<svg class="health-trend" role="img" aria-label="Latency, oldest first. ${esc(labels.join(', '))}" viewBox="0 0 180 44">
+ <path stroke="var(--edge)" d="M3 36H177M3 20H177" stroke-dasharray="3 4"/>
+ <path stroke="currentColor" stroke-width="2" stroke-linejoin="round" fill="none" d="${line}"/>${markers}</svg>`;
+}
+function healthRow(row){
+ const samples=row.history||[],outbound=row.tag!=null;
+ const failures=samples.filter(s=>s==null||s.alive===false).length;
+ const label=row.unhealthy?'Unhealthy':row.alive==null?'Unchecked':row.alive?'Available':'Failed';
+ const state=row.unhealthy||row.alive===false?'failed':row.alive?'ok':'';
+ const metric=(name,value)=>`<div><small>${name}</small><strong>${esc(value)}</strong></div>`;
+ const phases=[row.tcpMs!=null?'TCP '+milliseconds(row.tcpMs):'',row.tlsMs!=null?'TLS '+milliseconds(row.tlsMs):''].filter(Boolean);
+ const caption=outbound?(row.checkedAt?'Checked '+when(row.checkedAt):''):phases.join(' · ');
+ return `<li class="health-row"><div><strong>${esc(row.tag??row.server)}</strong>
+ <span class="state-label ${state}">${label}</span>${row.family?' · '+esc(row.family):''}
+ ${caption?'<small>'+esc(caption)+'</small>':''}</div>
+ <div class="health-plot">${healthTrend(samples)}</div>
+ ${metric('Latency',milliseconds(row.latencyMs))}
+ ${outbound?metric('Total failures',row.failures??'—'):metric('Average',milliseconds(row.meanMs))}
+ ${metric('Jitter',milliseconds(row.jitterMs))}
+ ${metric('Success',row.successPct==null?'—':row.successPct+'%')}
+ ${metric('Failures',samples.length?failures+' / '+samples.length:'—')}</li>`;
+}
+function healthReadings(){
+ if(!healthData)return hint(healthError?'Refresh to try again.':'Loading saved readings…');
+ const section=(title,rows,empty)=>`<section class="card live-card"><div class="card-head"><h3>${title}</h3>
+ <small>${rows.filter(r=>r.alive&&!r.unhealthy).length} of ${rows.length} available</small></div>
+ ${rows.length?`<ul class="health-list">${rows.map(healthRow).join('')}</ul>`:hint(empty)}</section>`;
+ return section('Direct HTTPS',healthData.paths,'Check now to compare IPv4 and IPv6.')+
+  section('DNS resolvers',healthData.dns,'No DNS readings yet. Checks use saved public resolvers.')+
+  section('Outbounds',healthData.outbounds,'Test a saved outbound from the Outbounds tab.');
+}
+function healthStatus(){
+ if(healthLoading==='check'||healthData?.running)return 'Checking saved paths…';
+ return healthData?.checkedAt?'Last check · '+dateTime(healthData.checkedAt*1000):healthData?'No checks yet':'Loading…';
+}
+function routeHealth(data){
+ const checking=healthLoading==='check'||healthData?.running;
+ const saved=!!inventory.routing?.autoBenchmark;
+ return `<section class="card live-card health-controls">
+ <div class="card-head"><div><h3>Network health</h3><small id="healthStatus" role="status">${healthStatus()}</small></div>
+ <div class="actions">${btn(icon('download')+' Download report','route:report')}
+ <button type="button" class="btn primary" data-action="route:check" ${checking?'disabled':''}>${icon('Xray')} Check now</button></div></div>
+ ${hint('Check saved DNS resolvers and direct HTTPS paths to one.one.one.one over IPv4 and IPv6. Outbound results come from manual tests and monitored balancers.')}
+ <div class="stat-row"><span>Automatic checks</span><strong>${saved?'On':'Off'}${data.autoBenchmark!==saved?' · Draft '+(data.autoBenchmark?'on':'off'):''}</strong>
+ ${btn('Configure','route:preset:custom','small')}</div>
+ ${hint('Charts show recent checks from oldest to newest. Crosses mark failures. Each chart uses its own latency scale.')}
+ <div role="alert" class="warn" id="healthError" ${healthError?'':'hidden'}>${esc(healthError)}</div></section>
+ <div id="healthReadings">${healthReadings()}</div>`;
+}
+function updateHealth(){
+ const output=$('#healthReadings');
+ if(!output)return;
+ $('#healthStatus').textContent=healthStatus();
+ $('[data-action="route:check"]').disabled=healthLoading==='check'||!!healthData?.running;
+ const alert=$('#healthError');
+ alert.textContent=healthError;alert.hidden=!healthError;
+ const markup=healthReadings();
+ if(output.healthMarkup!==markup){output.innerHTML=markup;output.healthMarkup=markup}
+}
+async function loadHealth(checkNow=false){
+ if(!token||page!=='routing'||routeTab!=='health'||healthLoading==='check'||(healthLoading&&!checkNow))return;
+ const id=++healthVersion;
+ healthLoading=checkNow?'check':'read';
+ if(checkNow){healthError='';updateHealth()}
+ try{
+  const result=await request('health',checkNow?{}:null,token,40000);
+  if(id!==healthVersion)return;
+  healthData=result;healthError='';
+ }catch(e){
+  if(id!==healthVersion)return;
+  if(e.status===401)return lockConsole();
+  healthError=e.message||'Readings unavailable. Refresh to try again.';
+  if(checkNow)announce(healthError);
+ }finally{
+  if(id===healthVersion){healthLoading='';updateHealth()}
+ }
+}
+async function downloadReport(){
+ const key=token,button=$('[data-action="route:report"]');
+ if(button)button.disabled=true;
+ try{
+  const report=await request('report');
+  if(key===token)download('nodal-network-report.json',pretty(report));
+ }catch(e){
+  if(key!==token)return;
+  if(e.status===401)return lockConsole();
+  announce(e.message||'Could not download the report. Try again.');
+ }finally{if(button)button.disabled=false}
 }
 function routeDiagnostics(){
  return `<div class="panel-grid"><section class="card live-card"><div class="card-head"><h3>Route simulator</h3></div>
@@ -1181,7 +1345,7 @@ function routingView(){
  ${btn(icon('config')+' Edit JSON','route:raw')}</div></div>`;
  if(inventory.state!=='ready')return head+stateMessage();
  const data=routes(),stale=routingDraft&&routingDraft.revision!==inventory.revision;
- const content={overview:routeOverview,rules:routeRules,outbounds:routeOutbounds,dns:routeDNS,diagnostics:routeDiagnostics}[routeTab](data);
+ const content={overview:routeOverview,rules:routeRules,outbounds:routeOutbounds,dns:routeDNS,health:routeHealth,diagnostics:routeDiagnostics}[routeTab](data);
  return head+`<div class="routing"><nav class="route-tabs" aria-label="Routing">
  ${Object.entries(routeTabs).map(([id,title])=>`<button data-action="route:tab:${id}" ${routeTab===id?'aria-current="page"':''}>${title}</button>`).join('')}</nav>
  ${routingDraft?`<section class="card live-card draft-bar"><div><h3>${stale?'Configuration changed':'Unapplied changes'}</h3>
@@ -1223,6 +1387,13 @@ function validateRouteShape(value){
  if(!value.outbounds.every(o=>typeof o.protocol==='string'&&Object.hasOwn(outboundProtocols,o.protocol)&&typeof o.tag==='string'
   &&(!('strategy' in o)||typeof o.strategy==='string')&&(!('address' in o)||typeof o.address==='string')&&(!('port' in o)||Number.isInteger(o.port))))throw new Error('Check outbound protocols and tags.');
  if(!value.balancers.every(b=>stringList(b.selector)&&typeof b.tag==='string'&&(!('strategy' in b)||typeof b.strategy==='string')&&(!('fallbackTag' in b)||typeof b.fallbackTag==='string')))throw new Error('Check balancer selectors and tags.');
+ if(typeof value.autoBenchmark!=='boolean')throw new Error('Use true or false for autoBenchmark.');
+ for(const b of value.balancers){
+  if(b.strategy!=='sticky'&&('cooldown' in b||'marginMs' in b))throw new Error('Only sticky balancers use cooldown and margin.');
+  for(const [name,max] of [['cooldown',3600],['marginMs',1000]]){
+   if(name in b&&(!Number.isInteger(b[name])||b[name]<0||b[name]>max))throw new Error(`Use a whole number from 0 to ${max} for ${name}.`);
+  }
+ }
  if(!value.dnsRules.every(r=>stringList(r.domains)&&typeof r.server==='string'))throw new Error('Check the DNS domains and resolvers.');
  if(!value.split||typeof value.split!=='object'||Array.isArray(value.split)||!stringList(value.split.domains??[])||!stringList(value.split.ip??[]))throw new Error('Check the bypass domains and IP networks.');
  if(!Number.isInteger(value.probeInterval)||value.probeInterval<10||value.probeInterval>3600)throw new Error('Use a probe interval from 10 to 3600 seconds.');
@@ -1292,9 +1463,12 @@ function routeFields(key,t,data){
  if(key==='outbounds')return outboundFields(t);
  if(key==='dnsRules')return domainFields(t.domains,true)+field('server','Resolver',t.server||data.dns[0]||'','text','required placeholder="1.1.1.1" autocapitalize="off"')+dnsOptions();
  if(key==='balancers')return field('tag','Unique tag',t.tag,'text','required')+pick('strategy','Strategy',t.strategy||'random',balanceMethods)+
+  '<div id="stickyOptions">'+pair(field('cooldown','Cooldown in seconds',t.cooldown??120,'number','min="0" max="3600" required'),
+   field('marginMs','Switch margin in ms',t.marginMs??25,'number','min="0" max="1000" required'))+
+  hint('Keep the current outbound during cooldown. Afterwards, switch only for a faster path by at least the margin. Failed paths can switch immediately.')+'</div>'+
   '<div><h3>Outbound selectors</h3>'+tagChecks('selector',tags.map(tag=>[tag,tag]),t.selector)+'</div>'+
   pick('fallbackTag','Failover destination',t.fallbackTag||'',Object.fromEntries([['','Default'],...tags.map(tag=>[tag,tag])]))+
-  hint('Choose an outbound outside the selection. Lowest latency defaults to deny until an outbound is available. Other strategies skip checks unless you set a failover destination.');
+  hint('Choose an outbound outside the selection. Lowest latency and sticky latency default to deny until an outbound is available. Other strategies skip checks unless you set a failover destination.');
  const targets=Object.fromEntries([...tags.map(tag=>['outboundTag:'+tag,`Outbound · ${tag}`]),...data.balancers.map(b=>['balancerTag:'+b.tag,`Balancer · ${b.tag}`])]);
  const target=t.balancerTag?'balancerTag:'+t.balancerTag:'outboundTag:'+(t.outboundTag||'internet');
  const choices=inventory.items.map(r=>[r.id,r.name]),clients=routeClients();
@@ -1332,7 +1506,8 @@ function routeRecord(key,d,existing={}){
   const selector=d.getAll('selector'),fallbackTag=d.get('fallbackTag');
   if(!selector.length)throw new Error('Select an outbound for this balancer.');
   if(selector.includes(fallbackTag))throw new Error('Choose a failover destination outside the selected outbounds.');
-  return {tag,selector,strategy:d.get('strategy'),...(fallbackTag?{fallbackTag}:{})};
+  const strategy=d.get('strategy');
+  return {tag,selector,strategy,...(strategy==='sticky'?{cooldown:Number(d.get('cooldown')??120),marginMs:Number(d.get('marginMs')??25)}:{}),...(fallbackTag?{fallbackTag}:{})};
  }
  const protocol=d.get('protocol');
  if(protocol==='freedom')return {tag,protocol,strategy:d.get('strategy')};
@@ -1345,9 +1520,12 @@ function routeAction(code){
  if(key==='tab'&&Object.hasOwn(routeTabs,index)){
   routeTab=index;render();
   $('[data-action="'+code+'"]')?.focus({preventScroll:true});
+  if(index==='health')return loadHealth();
   if(['overview','outbounds','diagnostics'].includes(index))loadRouting();
   return;
  }
+ if(key==='check')return loadHealth(true);
+ if(key==='report')return downloadReport();
  if(key==='lint')return diagnoseRoute();
  const data=JSON.parse(JSON.stringify(routes())),revision=routingDraft?.revision??inventory.revision;
  const stage=()=>stageRoutes(data,revision);
@@ -1369,11 +1547,13 @@ function routeAction(code){
   return editForm(name,hint(note)+(custom?
    pick('ipStrategy','Default address strategy',data.ipStrategy,ipStrategies)+
    hint('IP preferences affect DNS resolution. Literal addresses keep their original IP family. Encrypted DNS requires HTTPS resolvers for all default and domain lookups.')+
-   field('probeInterval','Probe interval in seconds',data.probeInterval,'number','min="10" max="3600" required'):
+   field('probeInterval','Outbound probe interval in seconds',data.probeInterval,'number','min="10" max="3600" required')+
+   check('autoBenchmark','Automatically check DNS and direct HTTPS paths',data.autoBenchmark)+
+   hint('Every five minutes, Nodal queries your saved resolvers and checks one.one.one.one over IPv4 and IPv6. Outbound monitoring runs separately.'):
    hint('Review the settings in your draft before applying them.'))+
    (bypass?hint('Privacy removes direct bypasses from exported profiles by default.')+check('keepSplit','Keep existing bypasses and allow those destinations to connect outside the tunnel.'):''),
    'Save draft',d=>{
-    if(custom){data.ipStrategy=d.get('ipStrategy');data.probeInterval=Number(d.get('probeInterval'))}
+    if(custom){data.ipStrategy=d.get('ipStrategy');data.probeInterval=Number(d.get('probeInterval'));data.autoBenchmark=d.has('autoBenchmark')}
     else applyPreset(data,index);
     if(bypass&&!d.has('keepSplit'))data.split={domains:[],ip:[]};
     stage();
@@ -1450,6 +1630,11 @@ function routeAction(code){
   if(existing)data[key][i]=t;else data[key].push(t);stage();
  });
  if(key==='outbounds')setOutboundMode(form);
+ if(key==='balancers'){
+  const {strategy,cooldown,marginMs}=form.elements;
+  strategy.onchange=()=>{$('#stickyOptions').hidden=cooldown.disabled=marginMs.disabled=strategy.value!=='sticky'};
+  strategy.onchange();
+ }
  const search=form.elements?.findClient;
  if(search)search.oninput=()=>{
   const term=search.value.trim().toLowerCase();
@@ -2029,7 +2214,7 @@ function workspaceHead(mode){
  const state=ready?`<button class="engine-state ${inventory.running?'ok':''}" data-page="xray"><i></i>Xray ${processState().toLowerCase()}</button>`:'';
  const add=`<button class="btn ${clients?'primary':'add-client'}" data-action="add-client" aria-label="Add client" title="Add client">${icon('addUser')}<span>Add client</span></button>`;
  const mini=(label,key,glyph)=>`<button class="btn icon-btn" data-action="${key}" title="${label}" aria-label="${label}">${icon(glyph)}</button>`;
- const tools=(ready&&quickShortcut()&&!clients?mini('Quick create',codeFor('quick'),'bolt'):'')+(home?'':mini('Refresh','refresh','refresh')+(ready?mini('Inbound actions',codeFor('tools'),'more'):''));
+ const tools=(home&&ready?'<button class="btn health-shortcut" data-action="network-health" aria-label="Network health" title="Network health">'+icon('Xray')+'<span>Network health</span></button>':'')+(ready&&quickShortcut()&&!clients?mini('Quick create',codeFor('quick'),'bolt'):'')+(home?'':mini('Refresh','refresh','refresh')+(ready?mini('Inbound actions',codeFor('tools'),'more'):''));
  const buttons=ready?(inventory.items.length?add:'')+(!clients||!inventory.items.length?actionBtn(icon('plus')+' New inbound','new',null,null,'primary'):''):'';
  return `<div class="page-head fleet-head"><div class="title-group"><h1>${names[mode]}</h1>${home?state:''}</div>
  <div class="actions">${tools}${buttons}</div></div>`;
@@ -2056,33 +2241,46 @@ function chooseInbound(){
   actionBtn('New inbound','new'));
 }
 
-let activity=null,activityVersion=0,activityResult='all',activityLimit=20,activityError=false;
+let activity=null,changeLog=null,activityVersion=0,activityResult='all',activityLimit=20,activityError=false;
 function clearActivity(){
- activityVersion++;activity=null;activityResult='all';activityLimit=20;activityError=false;
+ activityVersion++;activity=null;changeLog=null;activityResult='all';activityLimit=20;activityError=false;
 }
 async function loadActivity(){
  const requestId=++activityVersion;
- try{
-  const data=await request('events');
-  if(requestId!==activityVersion||consoleLocked)return;
-  activity=data.events;activityError=false;
- }catch(e){
-  if(requestId!==activityVersion||consoleLocked)return;
-  if(e.status===401)return lockConsole();
-  activityError=true;
- }
+ const [events,changes]=await Promise.allSettled([request('events'),request('changes')]);
+ if(requestId!==activityVersion||consoleLocked)return;
+ if([events,changes].some(r=>r.reason?.status===401))return lockConsole();
+ activityError=events.status==='rejected';
+ activity=events.value?.events||[];
+ changeLog=changes.value||null;
  if(page==='activity')render();
 }
+function changeHistory(){
+ if(!changeLog)return '<section class="card activity-sheet" role="status">Could not load configuration changes. Refresh to retry.</section>';
+ return `<section class="card activity-sheet"><div class="card-head"><h3>Configuration changes</h3><small>Revision ${esc(changeLog.revision)}</small></div>
+ ${hint('Roll back settings for one change. Adding or removing records and rotating keys are logged only.')}
+ <ol id="changes" class="change-list">${changeLog.changes.map(c=>`<li><div>
+ <strong>${esc(c.summary)}</strong><small>Revision ${esc(c.revision)} · ${dateTime(c.at*1000)}</small>
+ ${hint(c.detail)}</div>${c.canRollback?btn('Roll back','rollback:'+c.revision,'small'):''}</li>`).join('')||'<li>No changes recorded.</li>'}</ol></section>`;
+}
+function reviewRollback(target){
+ const change=changeLog?.changes.find(c=>c.revision===target&&c.canRollback);
+ if(!change||saving||page!=='activity')return;
+ return editor('Roll back settings',hint(change.summary+' · '+dateTime(change.at*1000))+
+  hint(change.detail)+hint('Restore these settings to their values before revision '+target+'. Later edits to the same settings will be replaced. Counters and credentials stay intact.'),
+  'Roll back',()=>({action:'rollback',target}),'Apply the previous settings. This can change access and interrupt active connections.',changeLog.revision);
+}
 function activityView(){
- const head=pageHead('Activity','Recent console actions since startup',
+ const head=pageHead('Activity','Configuration history and recent console actions',
   btn(icon('refresh')+' Refresh','reload-events')+`<button id="downloadEvents" data-action="save-events" class="btn primary">${icon('download')} Export log</button>`);
- if(activityError)return head+'<div role="status" class="notice">Could not load the activity log. Refresh to retry.</div>';
  if(!activity)return head+'<div role="status">Loading activity…</div>';
- return head+`<section class="card activity-sheet"><div class="event-filters">
+ if(activityError)return head+'<div role="status" class="notice">Could not load the activity log. Refresh to retry.</div>'+changeHistory();
+ return head+`<div class="panel-grid activity-grid">${changeHistory()}<section class="card activity-sheet">
+ <div class="card-head"><h3>Console activity</h3><small>Since startup</small></div><div class="event-filters">
  <select id="eventLimit" aria-label="Maximum entries">${options(activityLimit,{10:'10 entries',20:'20 entries',50:'50 entries',100:'100 entries',500:'500 entries'})}</select>
  <select id="eventFilter" aria-label="Action result">${options(activityResult,{all:'All results',ok:'Success',failed:'Failed'})}</select>
  ${btn('Service journal','guide:service','ghost')}</div>
- <ul id="events" class="event-list">${eventRows(selectedActivity())}</ul></section>`;
+ <ul id="events" class="event-list">${eventRows(selectedActivity())}</ul></section></div>`;
 }
 function selectedActivity(){
  return (activity||[]).filter(e=>activityResult==='all'||e.ok===(activityResult==='ok')).slice(0,activityLimit);
@@ -2343,14 +2541,16 @@ async function refresh(manual=false,includeInbounds=true){
   if(e.status===401){lockConsole();return}
   error=e.challenge?e.message:'Connection interrupted. Readings may be out of date.';
  }
- if(page==='routing'&&manual)loadRouting();
+ if(page==='routing'&&manual){
+  if(routeTab==='health')loadHealth();else loadRouting();
+ }
  if(manual||(!layer.open&&!['settings','activity','routing'].includes(page)&&!screenEl.contains(document.activeElement)&&!$('.line-chart-plot:hover,.live-plot:hover')))render();
 }
 function lockConsole(){
  const old=token;sequence++;token='';deadline=0;clearInterval(timer);clearTimeout(expiry);challengePaused=false;
  closeSheet();screenEl.innerHTML='';
  statusInfo={};routingDraft=null;autoInbounds=0;lastPoll=0;
- routeTab='overview';routeReadError='';routeStatus=null;routeGeneration++;routeLoading=false;
+ clearHealth();routeTab='overview';routeReadError='';routeStatus=null;routeGeneration++;routeLoading=false;
  const feedback=$('#feedback');if(feedback){feedback.hidden=true;feedback.textContent='';clearTimeout(announce.timeout)}
  host=null;inventory={state:'off'};page='overview';error='';saving=false;clearActivity();liveCatalogReset();lastPage=null;
  consoleLocked=true;finishUnlockSweep(false);resetPIN(true);window.scrollTo(0,0);
@@ -2364,6 +2564,7 @@ function startSession(session){
  timer=setInterval(()=>{
   if(Date.now()>=deadline)return lockConsole();
   if(challengePaused||document.hidden||busy||saving||layer.open||unlockSweepActive)return;
+  if(page==='routing'&&routeTab==='health')loadHealth();
   if(page==='routing'&&['overview','outbounds'].includes(routeTab))loadRouting();
   if(['overview','xray'].includes(page)||(['inbounds','clients'].includes(page)&&autoInbounds&&Date.now()-lastPoll>=autoInbounds*1000-500))refresh(false,true);
  },5000);
@@ -2387,7 +2588,7 @@ function initAuth(){
   if(session)startSession(session);
  };
 }
-const choices=[['Connection check · Cloudflare','connection-check','server'],['Host details','host','server'],['Activity log','events','logs'],['Generated configuration','config','config'],
+const choices=[['Network health','network-health','Xray'],['Connection check · Cloudflare','connection-check','server'],['Host details','host','server'],['Activity log','events','logs'],['Generated configuration','config','config'],
  ['Server commands','guide','menu'],['Backup and restore','guide:backup','backup'],['Set up panel HTTPS','guide:panel','lock'],['Set up client TLS','guide:clients','lock'],['Import inbound','edit:import','plus'],
  ['Subscription settings','edit:feeds','settings'],['Session length','edit:session','lock'],
  ['Quick create','edit:quick','plus'],['New inbound','edit:new','plus'],['Clients','clients','Clients'],['Activity','activity','Activity'],['Overview','overview','Overview'],['Inbounds','inbounds','inbounds'],['Routing and DNS','routing','routing'],['Xray','xray','xray'],['Settings','settings','settings'],['CPU history','cpu','history'],['Refresh','refresh','refresh'],['Appearance','theme','sun'],['Lock console','lock','lock']];
@@ -2424,8 +2625,14 @@ function act(a){
  if(consoleLocked||unlockSweepActive)return;
  if(a.startsWith('catalog:'))return liveCatalogAct(a);
  if(a==='add-client')return chooseInbound();
+ if(a==='network-health'){
+  routeTab='health';
+  if(page==='routing')return routeAction('route:tab:health');
+  return act('routing');
+ }
  if(a==='reload-events'||(a==='events'&&page==='activity'))return loadActivity();
- if(a==='save-events'&&activity)return download('nodal-events.json',pretty(selectedActivity()));
+ if(a.startsWith('rollback:'))return reviewRollback(Number(a.split(':')[1]));
+ if(a==='save-events'&&activity&&!activityError)return download('nodal-events.json',pretty(selectedActivity()));
  if(a.startsWith('edit:'))return editAction(a);
  if(a.startsWith('route:'))return routeAction(a);
  if(a==='connection-check'||a==='measure-panel')return connectionCheck(a==='measure-panel');
