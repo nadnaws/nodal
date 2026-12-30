@@ -74,7 +74,10 @@ class Tests(unittest.TestCase):
             self.assertNotIn(b'064928',content)
         req('/api/status',401)
         req('/api/ping',401)
-        req('/api/routing',401)
+        for url in ('/api/health','/api/report','/api/changes','/api/routing'):
+            req(url,401)
+        for url in ('/api/health','/api/client-history'):
+            req(url,401,{})
         req('/api/diagnose',401,{'domain':'example.org'})
         req('/api/probe',401,{'tag':'internet'})
         req('/api/inbounds',401)
@@ -90,6 +93,11 @@ class Tests(unittest.TestCase):
         self.assertEqual(json.loads(req('/api/inbounds',token=t))['state'],'ready')
         self.assertEqual(json.loads(req('/api/routing',token=t))['outbounds'][0]['tag'],'internet')
         self.assertEqual(json.loads(req('/api/diagnose',payload={'routing':{}},token=t))['warnings'],[])
+        req('/api/health',400,{'server':'example.org'},token=t)
+        req('/api/client-history',400,{},token=t)
+        self.assertFalse(json.loads(req('/api/health',token=t))['checkedAt'])
+        self.assertFalse(json.loads(req('/api/changes',token=t))['changes'])
+        self.assertNotIn(b'internet',req('/api/report',token=t))
         req('/api/probe',400,{'tag':'unknown'},token=t)
         req('/server.py',404,token=t)
         req('/api/lock',payload={},token=t)

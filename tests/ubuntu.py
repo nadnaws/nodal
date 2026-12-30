@@ -136,7 +136,7 @@ def install(first=True,any_ip=False,bootstrap=False):
     assert run('systemctl','is-enabled','nodal')=='enabled'
     assert run('stat','-c','%a:%U','/etc/nodal/pin')=='600:root'
     assert run('stat','-c','%a:%U','/etc/nodal/nodal.conf')=='600:root'
-    assert '0.7.0' in run(cli,'version')
+    assert '0.7.1' in run(cli,'version')
     assert 'Daily updates: disabled' in run(cli,'geo','status')
     assert run('systemctl','is-enabled','nodal-geo-update.timer',ok=False)=='disabled'
     control=Path('/run/nodal/xray.sock')
@@ -381,7 +381,18 @@ with tempfile.TemporaryDirectory() as tmp:
     session=api('/api/unlock',dict(pin=pin))
     assert session['seconds']==600
     token=session['token']
-    manage('prefs',**original)
+    history=api('/api/changes')
+    prefs_edit=history['changes'][0]
+    assert prefs_edit['action']=='prefs' and prefs_edit['canRollback']
+    assert 'changes' not in api('/api/inbounds') and 'before' not in prefs_edit
+    manage('rollback',target=prefs_edit['revision'])
+    assert api('/api/inbounds')['prefs']==original
+    assert api('/api/changes')['changes'][0]['action']=='rollback'
+    assert 'Shadowrocket' in api('/api/inbounds')['items'][0]['compatibility']['note']
+    assert 'sessions' in api('/api/client-history',dict(id=rid,client=user))
+    assert api('/api/health')['checkedAt']==0
+    api('/api/health',dict(server='127.0.0.1'),status=400)
+    api('/api/report',status=404,port=9443,name=client)
     api(newpath,status=404,port=9443,name=client)
     manage('routing',routing=dict(dns=['1.1.1.1'],hosts={'example.org':'192.0.2.1'},
         outbounds=[dict(tag='secondary',protocol='freedom',strategy='UseIPv4'),
@@ -392,6 +403,9 @@ with tempfile.TemporaryDirectory() as tmp:
     cfg=api('/api/config')
     assert cfg['inbounds'][0]['settings']['clients'][0]['id']=='[redacted]'
     assert cfg['routing']['rules'][0]['outboundTag']=='deny'
+    report=json.dumps(api('/api/report'))
+    assert all(value not in report for value in (rid,user,host,client,'secondary','8.8.8.8',token))
+    print('PASS: authenticated health, private reporting and durable preference rollback')
     manage('reset-clients',id=rid)
     manage('pause')
     assert not api('/api/inbounds')['running']

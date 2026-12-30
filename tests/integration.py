@@ -3,7 +3,8 @@ import tempfile, threading, subprocess, secrets
 from test_nodal import server, metrics, fixture, Path, json, time
 from unittest.mock import patch
 
-with tempfile.TemporaryDirectory() as tmp:
+# Both clients use the real HTTP handlers, with no DNS or HTTPS probes leaving the fixture.
+with tempfile.TemporaryDirectory() as tmp, patch('health._measure',return_value=(25,12,8)):
     directory=Path(tmp)
     store=Store(tmp,Fake(),'test.invalid',sub_port=9443)
     sample(store)

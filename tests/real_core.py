@@ -74,6 +74,8 @@ def round_trip(store,folder,proto,net):
             time.sleep(.1)
             before=state['clients'][0]['down']
             store.collect()
+            windows=store.routes.client_history(store,dict(id=state['id'],client=state['clients'][0]['id']))
+            assert windows['active'] and windows['sessions'][0]['down']>0
             assert state['clients'][0]['down']>before and state['up']>0, 'missing statistics'
         finally:
             client.stop()
