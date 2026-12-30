@@ -611,6 +611,8 @@ class Store:
         self._saved_at=time.monotonic()
         self._active=None
         from diagnostics import RouteMonitor
+        from health import Health
+        self.health=Health()
         self.routes=RouteMonitor()
         self.tls_names=certificate_names(self.tls/'fullchain.pem') if self.domain else []
         # The CLI checks the primary name at setup. Only custom aliases need extra checks.
@@ -648,9 +650,11 @@ class Store:
             raise Invalid('Malformed backup. Check the state structure and host settings.') from None
 
     def _check_state(self,state):
-        require(isinstance(state,dict) and state.keys()<=set(initial())|{'routing'},'Unknown state fields.')
+        import revisions
+        require(isinstance(state,dict) and state.keys()<=set(initial())|{'routing','changes'},'Unknown state fields.')
         require(type(state.get('schema')) is int and state['schema']==1,'Unsupported state version.')
         integer(state.get('revision'),1)
+        revisions.validate(state)
         boolean(state.setdefault('paused',False))
         prefs=state.get('prefs')
         require(isinstance(prefs,dict) and prefs.keys()<=initial()['prefs'].keys(),'Invalid preferences.')
@@ -875,6 +879,8 @@ class Store:
                 amount=int(metric.get('value',0))
                 if dest and amount>0:
                     up=parts[3]=='uplink'
+                    if parts[0]=='user':
+                        self.routes.traffic(dest['id'], now//1000, up, amount)
                     dest['up' if up else 'down']+=amount
                     dest['totalUp' if up else 'totalDown']+=amount
                     dest['lastOnline']=now
@@ -905,11 +911,13 @@ class Store:
     def view(self):
         with self.lock:
             now=now_ms()
-            result=copy.deepcopy(self.data)
+            from compatibility import advice
+            result=copy.deepcopy({k:v for k,v in self.data.items() if k!='changes'})
             running=self.core.running()
             for row in result['items']:
                 row['status']=reason(row,now)
                 row['clash']=clash_supported(row)
+                row['compatibility']=advice(row,self.domain,self.data.get('routing',{}))
                 for user in row['clients']:
                     del user['secret'],user['token']
                     user['status']=reason(user,now) if row['status']=='Active' else 'Inbound unavailable'
@@ -937,7 +945,10 @@ class Store:
         with self.lock:
             match=self._subscriber(token)
             if match and (format in ('uri','xray') or format=='clash' and clash_supported(match[0])):
-                link=profile(*match,self.domain,format,self.data.get('routing'))
+                try:
+                    link=self._link(*match,dict(format=format))
+                except Invalid:
+                    return None
                 return (encode(link) if format=='uri' and self.data['prefs']['subEncode'] else link).encode()
         return None
 
@@ -951,6 +962,8 @@ class Store:
         return None
 
     def _link(self,row,user,b):
+        from compatibility import preflight
+        preflight(self,row,user)
         fmt=b.get('format','uri')
         require(fmt in ('uri','xray','clash'),'Unknown profile format.')
         require(fmt!='clash' or clash_supported(row),'These connection settings require an Xray profile.')
@@ -1022,7 +1035,11 @@ class Store:
             self.collect()
             candidate=copy.deepcopy(self.data)
             created={}
-            if action=='prefs':
+            import revisions
+            scope,source=action,b
+            if action=='rollback':
+                scope,source=revisions.restore(self,candidate,b.get('target'))
+            elif action=='prefs':
                 candidate['prefs']=preferences({**candidate['prefs'],**b})
             elif action=='routing':
                 require(isinstance(b.get('routing'),dict),'Invalid routing settings.')
@@ -1037,6 +1054,7 @@ class Store:
             else:
                 self.edit(candidate['items'],b,action)
             candidate['revision']+=1
+            revisions.record(self,candidate,action,scope,source)
             removed=(self._active or frozenset())-self._membership(candidate)
             # Only an explicit single deletion may let an existing stream drain.
             # Other revocations (disable, quota, expiry) terminate active streams.
@@ -1056,6 +1074,8 @@ class Store:
                     raise
                 raise
             self.data=candidate
+            if action in ('delete-client','delete-depleted','rotate'):
+                self.routes.prune(candidate['items'],b.get('client') if action=='rotate' else None)
             self.warning=''
             return dict(revision=candidate['revision'],**created)
 

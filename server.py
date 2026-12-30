@@ -217,6 +217,14 @@ class Handler(BaseHTTPRequestHandler):
             with store.lock:
                 config=redacted(store.config(store.data))
             return self.send(200,config)
+        store=self.server.store
+        if path=='/api/changes':
+            import revisions
+            return self.send(200,revisions.view(store))
+        if path=='/api/health':
+            return self.send(200,store.routes.health_view(store))
+        if path=='/api/report':
+            return self.send(200,store.routes.report(store))
         if path=='/api/routing':
             return self.send(200,self.server.store.routes.view(self.server.store))
         if path=='/api/inbounds':
@@ -228,7 +236,7 @@ class Handler(BaseHTTPRequestHandler):
         path=self.panel_route()
         if path is None:
             return
-        diagnostic=path in ('/api/diagnose','/api/probe')
+        diagnostic=path in ('/api/diagnose','/api/probe','/api/health','/api/client-history')
         manage=path=='/api/manage' or diagnostic
         if manage and not self.server.auth.check(self.token()):
             return self.send(401)
@@ -253,7 +261,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(401)
             try:
                 store=self.server.store
-                return self.send(200,store.routes.run(store,path,body))
+                result=store.routes.run(store,path,body)
+                if not self.server.auth.check(self.token()):
+                    return self.send(401)
+                return self.send(200,result)
             except Invalid as exc:
                 return self.send(exc.code,dict(message=str(exc)))
             except (ValueError,TypeError,KeyError,RecursionError,OverflowError):
@@ -409,6 +420,23 @@ if __name__=='__main__':
             server.monitor.managed=pid
         server.monitor.sample()
     wake=threading.Event()
+    def observe_routes():
+        # A stalled control socket must never delay accounting or quota enforcement.
+        while not stop.wait(5):
+            try:
+                store.routes.observe(store)
+            except (Invalid,OSError,ValueError,subprocess.SubprocessError):
+                server.activity.record('route-monitor',False)
+    def benchmark():
+        while not stop.wait(10):
+            with store.lock:
+                cfg=store.data.get('routing',{})
+                paused=store.data['paused']
+            if not paused:
+                try:
+                    store.health.tick(cfg)
+                except (Invalid,OSError,ValueError,subprocess.SubprocessError):
+                    server.activity.record('network-check',False)
     def collect():
         while not stop.is_set():
             signalled=wake.wait(5)
@@ -425,7 +453,6 @@ if __name__=='__main__':
                 except (Invalid,OSError,ValueError,subprocess.SubprocessError):
                     server.activity.record('cli-restart',False)
             store.tick()
-            store.routes.observe(store)
             if store.warning!=previous:
                 server.activity.record('engine-health',not bool(store.warning))
             sample()
@@ -448,6 +475,8 @@ if __name__=='__main__':
     signal.signal(signal.SIGTERM,shutdown)
     signal.signal(signal.SIGUSR1,lambda *_:wake.set())
     threading.Thread(target=collect,daemon=True).start()
+    threading.Thread(target=benchmark,daemon=True).start()
+    threading.Thread(target=observe_routes,daemon=True).start()
     try:
         server.serve_forever()
     finally:

@@ -42,7 +42,7 @@ LIVE = Path('/etc/letsencrypt/live')
 UNIT = 'nodal.service'
 UNIT_PATH = Path('/etc/systemd/system') / UNIT
 COMMAND = Path('/usr/local/bin/nodal')
-PROGRAM = ('access.py', 'routing.py', 'diagnostics.py', 'geo_updates.py', 'cli.py', 'purge.py',
+PROGRAM = ('access.py', 'routing.py', 'diagnostics.py', 'health.py', 'sticky.py', 'compatibility.py', 'revisions.py', 'geo_updates.py', 'cli.py', 'purge.py',
            'hostmenu.py', 'terminal_ui.py', 'hotcore.py', 'telemetry.py', 'control.py', 'server.py',
            'engine.py', 'metrics.py',
            'qrcodegen.py', 'configure-tls.sh', 'prerequisites.sh', 'xray', 'LICENSE-Xray',
