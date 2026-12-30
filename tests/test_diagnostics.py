@@ -126,7 +126,7 @@ class Diagnostics(unittest.TestCase):
             reply=conn.getresponse.return_value
             reply.status=200
             reply.headers.get_content_type.return_value='application/dns-message'
-            reply.read.side_effect=lambda size: conn.request.call_args.args[2][:2]+b'\x81\x80\0\1\0\1\0\0\0\0'+conn.request.call_args.args[2][12:]+b'answer'
+            reply.read.side_effect=lambda size: conn.request.call_args.args[2][:2]+b'\x81\x80\0\1\0\1\0\0\0\0'+conn.request.call_args.args[2][12:]+b'\xc0\x0c\0\1\0\1\0\0\0\x3c\0\4\x5d\xb8\xd8\x22'
             self.assertTrue(probe(dns='https://1.1.1.1/dns-query')['alive'])
             reply.status=302
             self.assertFalse(probe(dns='https://1.1.1.1/dns-query')['alive'])

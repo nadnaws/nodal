@@ -1,5 +1,6 @@
 """Read-only routing checks. The simulator has no network listeners or outbound transports."""
 import http.client
+from collections import OrderedDict
 import ipaddress
 import secrets
 import socket
@@ -12,7 +13,7 @@ from urllib.parse import urlsplit
 from functools import lru_cache
 
 from access import domain_name
-from engine import Core, Invalid, client_email, integer, require
+from engine import Core, Invalid, client_email, find, integer, now_ms, reason, require
 
 OBSERVE = '/xray.core.app.observatory.command.ObservatoryService/GetOutboundStatus'
 SIMULATE = '/xray.app.router.command.RoutingService/TestRoute'
@@ -298,6 +299,7 @@ def _dns_check(server):
     if (len(data) <= len(msg) or data[:2] != msg[:2] or data[12:len(msg)].lower() != question
             or data[2] & 0x82 != 0x80 or data[3] & 15 or data[4:6] != b'\0\1' or data[6:8] == b'\0\0'):
         raise ValueError
+    return data
 
 
 def _outbound_check(row, strategy):
@@ -335,6 +337,9 @@ def _exits(cfg):
 class RouteMonitor:
     """Service-lifetime totals, with separate probe state for each configured exit."""
     def __init__(self):
+        from sticky import StickyRouter
+        self.sticky = StickyRouter()
+        self.windows = OrderedDict()
         self.rows = {}
         self.exits = {}
         self.last = time.monotonic()
@@ -344,9 +349,39 @@ class RouteMonitor:
         exits = {row['tag']:row for row in _exits(cfg)}
         self.rows = {tag:self.rows[tag] if row == self.exits.get(tag) else
                      dict(tag=tag, up=0, down=0, upRate=0, downRate=0,
-                          latencyMs=None, alive=None, checkedAt=None, failures=0)
+                          latencyMs=None, alive=None, checkedAt=None, failures=0,
+                          history=[], jitterMs=None, successPct=None)
                      for tag,row in exits.items()}
         self.exits = exits
+
+    def traffic(self, uid, stamp, up, delta):
+        windows = self.windows.setdefault(uid, [])
+        self.windows.move_to_end(uid)
+        if len(self.windows) > 2048:
+            self.windows.popitem(last=False)
+        if not windows or not 0 <= stamp - windows[-1]['end'] < 60:
+            windows.append(dict(start=stamp, end=stamp, up=0, down=0))
+            del windows[:-12]
+        windows[-1]['end'] = stamp
+        windows[-1]['up' if up else 'down'] += delta
+
+    def prune(self, rows, rotated):
+        live = {u['id'] for row in rows for u in row['clients']}
+        for uid in list(self.windows):
+            if uid == rotated or uid not in live:
+                del self.windows[uid]
+
+    def client_history(self, store, body):
+        require(set(body) == {'id', 'client'}, 'Choose a client.')
+        with store.lock:
+            row = find(store.data['items'], body['id'])
+            user = find(row['clients'], body['client'])
+            windows = self.windows.get(user['id'], [])
+            now = now_ms()
+            active = bool(windows and store.core.running() and reason(row, now) == reason(user, now) == 'Active'
+                          and 0 <= now-user['lastOnline'] < 60000)
+            return dict(active=active, sessions=[dict(w, active=active and i==0)
+                        for i,w in enumerate(reversed(windows))])
 
     def sample(self, cfg, metrics):
         self._sync(cfg)
@@ -370,6 +405,12 @@ class RouteMonitor:
         row = self.rows.get(tag)
         if row and (manual or stamp > (row['checkedAt'] or 0)):
             row.update(checkedAt=stamp, alive=alive, latencyMs=latency)
+            history = row['history'] = (row['history'] + [
+                dict(at=stamp, alive=alive, latencyMs=latency)])[-24:]
+            row['successPct'] = round(100 * sum(h['alive'] for h in history)/len(history), 1)
+            diffs = [abs(a['latencyMs']-b['latencyMs']) for a,b in zip(history,history[1:])
+                     if a['alive'] and b['alive']]
+            row['jitterMs'] = round(sum(diffs)/len(diffs), 1) if diffs else None
             if not alive:
                 row['failures'] += 1
 
@@ -377,31 +418,67 @@ class RouteMonitor:
         with store.lock:
             core = store.core
             config = core.applied
+            child = core.child
             if not core.running() or not config or 'observatory' not in config:
                 return
         try:
             events = list(observe(core.socket_path))
         except (OSError, subprocess.SubprocessError, ValueError):
-            # Telemetry must never take a working engine offline.
-            return
+            events = None
+        self.sticky.update(store, child, config, events)
         with store.lock:
-            if core.applied is config:
+            if core.applied is config and core.child is child:
                 self._sync(store.data.get('routing',{}))
-                for args in events:
+                for args in events or ():
                     self._record(*args)
 
     def view(self, store):
         from geo_updates import status
         with store.lock:
             self._sync(store.data.get('routing',{}))
+            sticky = self.sticky.view(store)
             rows = [dict(row) for row in self.rows.values()]
             if not store.core.running():
                 for row in rows:
                     row.update(upRate=0, downRate=0, alive=None, latencyMs=None)
         geo = status()
-        return dict(outbounds=rows, geo=dict(enabled=geo['enabled'],updatedAt=geo['lastSuccess']//1000))
+        return dict(outbounds=rows, sticky=sticky, geo=dict(enabled=geo['enabled'],updatedAt=geo['lastSuccess']//1000))
+
+    def health_view(self, store):
+        with store.lock:
+            result = store.health.view(store.data.get('routing', {}))
+        result['outbounds'] = self.view(store)['outbounds']
+        return result
+
+    def report(self, store):
+        # Only measured fields. Never copy settings, addresses or user labels.
+        from access import VERSION
+        result = self.health_view(store)
+        report = dict(version=VERSION, generatedAt=int(time.time()), checkedAt=result['checkedAt'])
+        for group in ('dns', 'paths', 'outbounds'):
+            report[group] = []
+            for i, row in enumerate(result[group], 1):
+                public = dict(index=i)
+                for key in ('alive','unhealthy','checkedAt','latencyMs','meanMs','tcpMs','tlsMs',
+                            'jitterMs','successPct','failures'):
+                    if key in row:
+                        public[key] = row[key]
+                if group == 'outbounds':
+                    public['history'] = [{k:h[k] for k in ('at','alive','latencyMs')} for h in row['history']]
+                else:
+                    public.update(family=row['family'], history=row['history'])
+                report[group].append(public)
+        return report
 
     def run(self, store, path, data):
+        if path == '/api/client-history':
+            return self.client_history(store, data)
+        if path == '/api/health':
+            require(not data, 'Health checks use saved settings only.')
+            with store.lock:
+                cfg = store.data.get('routing', {})
+            store.health.run(cfg)
+            return self.health_view(store)
         if not self.busy.acquire(blocking=False):
             raise Invalid('A routing check is already running.', 429)
         try:
@@ -424,11 +501,12 @@ class RouteMonitor:
                     _outbound_check(row, cfg.get('ipStrategy','UseIP'))
                     reason = 'HTTPS connectivity verified to a fixed test address.'
                 else:
-                    _dns_check(data['dns'])
+                    from health import _verify_answer
+                    _verify_answer(_dns_check(data['dns']))
                     reason = 'Received a DNS answer for example.org.'
                 alive = True
                 latency = round(1000*(time.monotonic()-start), 1)
-            except (OSError, ValueError, http.client.HTTPException, subprocess.SubprocessError):
+            except (OSError, ValueError, IndexError, struct.error, http.client.HTTPException, subprocess.SubprocessError):
                 alive, latency = False, None
                 reason = 'No valid reply. Check the route, service and firewall.'
             if 'tag' in data:

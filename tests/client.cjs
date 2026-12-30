@@ -87,6 +87,7 @@ async function test(){
  assert.deepEqual(JSON.parse(run('JSON.stringify(liveReadings().map(p=>[p.x,p.down,p.up]))')),[[0,1,2],[1,2,1]]);
  assert.equal(run('host.history[1][0]-host.history[0][0]'),5);
  assert(run('overview()').includes('Network activity'));
+ assert(run('overview()').includes('data-action="network-health"'));
  assert(run('overview()').includes('2 logical CPUs'));
  assert(run('overview()').includes('Xray process'));
  assert(run('overview()').includes('class="line download-line"'));
@@ -233,13 +234,20 @@ async function test(){
   assert.doesNotMatch(markup,/<img>|<script>|vless:\/\//i);
  }
  assert(run("liveCatalog('clients')").includes('edit:details:'+rid+':'+uid));
- run("act('edit:details:"+rid+":"+uid+"')");
+ nodes['#clientHistory']=element();
+ await run("act('edit:details:"+rid+":"+uid+"')");
+ assert.match(nodes['#clientHistory'].innerHTML,/No traffic/);
+ assert.match(run("sessionRows({sessions:[{start:100,end:130,up:2048,down:3000,active:true}]})"),/Active.*2 KiB/s);
+ assert.match(nodes['#layer'].innerHTML,/Traffic sessions/);
+ delete nodes['#clientHistory'];
  assert(nodes['#layer'].innerHTML.includes('Subscription QR'));
  run("act('close')");
  nodes['#copyLink']=element();
  await run("editAction('edit:profile:"+rid+":"+uid+"')");
  assert(nodes['#layer'].innerHTML.includes('vless://'));
  assert(nodes['#layer'].innerHTML.includes('Scan to import'));
+ assert(nodes['#layer'].innerHTML.includes('profile-advice'));
+ assert.match(run("profileAdvice({compatibility:{level:'limited',note:'<img>',tips:['<script>']}})"),/&lt;img&gt;.*&lt;script&gt;/s);
  run("act('close')");
  assert(!nodes['#layer'].innerHTML.includes('vless://'));
  await run("editAction('edit:profile-json:"+rid+":"+uid+"')");
@@ -319,7 +327,7 @@ async function test(){
  assert(run('routingView()').includes('Unapplied changes'));
  assert(!run('processesView()').includes('route:raw'));
  assert(run("commands('Routing')").includes('data-action="routing"'));
- for(const tab of ['overview','rules','outbounds','dns','diagnostics']){
+ for(const tab of ['overview','rules','outbounds','dns','health','diagnostics']){
   run("routeTab='"+tab+"'");
   const markup=run('routingView()');
   assert.match(markup,new RegExp('route:tab:'+tab+'" aria-current="page"'));
@@ -335,6 +343,17 @@ async function test(){
  assert.equal(legacy.domain[0],'example.org');
  assert.equal(legacy.enabled,false);
  assert.throws(()=>run("routeRecord('balancers',new URLSearchParams('tag=test&selector=internet&fallbackTag=internet'))"));
+ const sticky=run("routeRecord('balancers',new URLSearchParams('tag=test&selector=internet&strategy=sticky'))");
+ assert.equal(sticky.cooldown,120);
+ assert.equal(sticky.marginMs,25);
+ assert.equal(run('routes().autoBenchmark'),false);
+ assert.throws(()=>run("validateRouteShape({...routes(),autoBenchmark:'false'})"));
+ for(const value of ['marginMs:1001','cooldown:3601','marginMs:2.5','cooldown:-1']){
+  assert.throws(()=>run("validateRouteShape({...routes(),balancers:[{tag:'pool',selector:['internet'],strategy:'sticky',"+value+"}]})"));
+ }
+ assert.match(run("healthTrend([30,null,20])"),/30 ms, Failed, 20 ms/);
+ assert.match(run("healthRow({tag:'<img>',history:[{at:10,alive:false,latencyMs:null}],alive:false})"),/&lt;img&gt;.*Failed.*1 \/ 1/s);
+ assert.doesNotMatch(run("healthTrend([null,null])"),/undefined|NaN/);
  run("routeAction('route:toggle:0')");
  assert.equal(run('routes().rules[0].enabled'),false);
  run("routeAction('route:toggle:0')");
@@ -367,6 +386,20 @@ async function test(){
  assert.equal(run('routingDraft'),null);
  assert.equal(run('inventory.routing.hosts["example.org"]'),'192.0.2.1');
  assert.equal(run('inventory.routing.rules[0].balancerTag'),'pool');
+ await run("routeAction('route:tab:health')");
+ assert.equal(run("healthData.checkedAt"),0);
+ // The browser exercises this button when present. Avoid a second request
+ // within the service's five-second cooldown on fast CI runners.
+ if(process.env.NODAL_CHROME!=='1'){
+  await run("routeAction('route:check')");
+  assert.match(run("healthReadings()"),/IPv4.*TCP 12 ms.*TLS 8 ms.*IPv6.*25 ms/s);
+  assert.equal(run("healthData.dns.length"),1);
+  assert(run("healthData.outbounds.every(o=>o.alive===null)"));
+  const report=await run("request('report')");
+  assert.equal(report.paths.length,2);
+  assert(!JSON.stringify(report).includes('1.1.1.1'));
+ }
+ assert.doesNotMatch(run("healthReadings()"),/undefined|NaN|<script>/);
  await run("manage({action:'pause',confirmed:true,revision:inventory.revision})");
  assert(run('processesView()').includes('Start Xray'));
  assert(!run('overview()').includes('edit:quick::'));
@@ -407,6 +440,16 @@ async function test(){
  assert(!nodes['#layer'].open);
  assert(nodes['#screen'].innerHTML.includes('id="downloadEvents"'));
  assert(nodes['#screen'].innerHTML.includes('new client'));
+ assert.match(run("changeHistory()"),/Configuration changes.*Roll back/s);
+ assert.doesNotMatch(run("changeHistory()"),/<img>|<script>|vless:\/\//);
+ const target=run("changeLog.changes[0].revision");
+ assert.equal(run("changeLog.changes[0].action"),'prefs');
+ run("act('rollback:"+target+"')");
+ assert.match(nodes['#layer'].innerHTML,/before revision.*name="confirmed" required/s);
+ run("act('close')");
+ await run("manage({action:'rollback',target:"+target+",revision:changeLog.revision,confirmed:true})");
+ assert.equal(run("changeLog.changes[0].action"),'rollback');
+ assert.equal(run("inventory.prefs.sessionMinutes"),15);
  assert(!nodes['#screen'].innerHTML.includes('vless://'));
  run("activityResult='failed'");
  assert(run("selectedActivity().some(e=>e.action==='unlock'&&!e.ok)"));
@@ -424,12 +467,14 @@ async function test(){
  assert.equal(run('host'),null);
  assert.equal(run('routingDraft'),null);
  assert.equal(run('routeStatus'),null);
+ assert.equal(run('healthData'),null);
+ assert.equal(run('changeLog'),null);
  assert.equal(run('routeTab'),'overview');
  assert.equal(run('catalogState.text'),'');
  assert.equal(run('activity'),null);
  assert.equal(run('JSON.stringify(statusInfo)'),'{}');
  assert.equal(nodes['#layer'].innerHTML,'');
  assert(requests.includes('/api/lock'));
- console.log('PASS: authenticated client, server metrics, seven navigation destinations, TLS setup, quick profiles, transport fields, clients, exports, QR, routes, redaction, activity, lifecycle, escaping, themes and lock');
+ console.log('PASS: authenticated client, server metrics, seven navigation destinations, TLS setup, quick profiles, transport fields, clients, exports, QR, health, sticky routing, redaction, activity, rollback, client history, lifecycle, escaping, themes and lock');
 }
 test().catch(e=>{console.error(e);process.exit(1)});

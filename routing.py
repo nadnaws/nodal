@@ -9,6 +9,8 @@ from engine import MAX_CLIENTS, Invalid, boolean, client_email, integer, require
 HTTPS_DNS = ('https://1.1.1.1/dns-query','https://8.8.8.8/dns-query','https://9.9.9.9/dns-query')
 IP_STRATEGIES = ('UseIP','UseIPv4v6','UseIPv6v4','ForceIPv4','ForceIPv6','ForceIP')
 PROBE_URL = 'https://www.google.com/generate_204'
+STICKY_COOLDOWN = 120
+STICKY_MARGIN_MS = 25
 TAG = re.compile(r'[a-zA-Z0-9_-]{1,48}')
 
 
@@ -141,8 +143,9 @@ def configure_balancers(result,cfg,destinations):
     pools=set()
     observed=[]
     interval=integer(cfg.get('probeInterval',60),10,3600)
+    boolean(cfg.get('autoBenchmark',False))
     for pool in array(cfg.get('balancers',[]),16):
-        keys(pool,'tag selector strategy fallbackTag')
+        keys(pool,'tag selector strategy fallbackTag cooldown marginMs')
         tag=new_tag(pool,tags)
         pools.add(tag)
         selectors=array(pool.get('selector'),32,1)
@@ -151,14 +154,26 @@ def configure_balancers(result,cfg,destinations):
             and all(t in selectors or not t.startswith(tuple(selectors)) for t in destinations),
             'Select valid outbound tags without ambiguous prefixes.')
         method=pool.get('strategy','random')
-        require(method in ('random','roundRobin','leastPing'),'Invalid balancing strategy.')
-        compiled=dict(tag=tag,selector=selectors,strategy=dict(type=method))
+        require(method in ('random','roundRobin','leastPing','sticky'),'Invalid balancing strategy.')
+        if method=='sticky':
+            integer(pool.get('cooldown',STICKY_COOLDOWN),0,3600)
+            integer(pool.get('marginMs',STICKY_MARGIN_MS),0,1000)
+            # The empty settings also distinguish sticky from ordinary leastPing
+            # on apply, so switching modes always drops any live override.
+            strategy=dict(type='leastPing',settings={})
+            if 'RoutingService' not in result['api']['services']:
+                result['api']['services'].append('RoutingService')
+        else:
+            require('cooldown' not in pool and 'marginMs' not in pool,
+                    'Cooldown and margin apply only to sticky groups.')
+            strategy=dict(type=method)
+        compiled=dict(tag=tag,selector=selectors,strategy=strategy)
         if 'fallbackTag' in pool:
             fallback=pool['fallbackTag']
             require(isinstance(fallback,str) and fallback in destinations and fallback not in selectors,
                     'Choose a fallback outbound outside the selected group.')
             compiled['fallbackTag']=fallback
-        elif method=='leastPing':
+        elif method in ('leastPing','sticky'):
             # Without a fallback Xray can use the default direct outbound
             # before the first successful probe or when the whole pool fails.
             compiled['fallbackTag']='deny'
@@ -174,7 +189,7 @@ def configure_balancers(result,cfg,destinations):
 
 def configure(result,state):
     cfg=state.get('routing',{})
-    keys(cfg,'dns dnsRules dnsCache dnsFallback hosts ipStrategy outbounds rules balancers probeInterval split')
+    keys(cfg,'dns dnsRules dnsCache dnsFallback hosts ipStrategy outbounds rules balancers probeInterval split autoBenchmark')
     destinations=configure_outbounds(result,cfg)
     pools=configure_balancers(result,cfg,destinations)
     rules=array(cfg.get('rules',[]),256)

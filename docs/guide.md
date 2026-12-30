@@ -26,10 +26,10 @@ Use `sudo nodal menu --plain` for the classic list. The list also appears automa
 Use an interactive shell on Ubuntu Server 22.04 or 24.04 with systemd 249+, tar, gzip, Bash and coreutils. The installer prepares Python 3, OpenSSL, CA certificates and Certbot before PIN setup. If packages are missing it needs access to Ubuntu mirrors. It enables Universe if APT cannot find Certbot. The Ubuntu Certbot timer is enabled for automatic renewal. An existing Certbot installation is reused. The installer contains Linux AMD64 and ARM64 builds. Check the SHA-256 digest against a trusted copy before running with administrator privileges.
 
 ```bash
-sudo bash nodal-install-0.7.0.sh
+sudo bash nodal-install-0.7.1.sh
 ```
 
-From an extracted source archive, use `sudo bash install.sh` instead. To check a self-contained package without installing it, use `bash nodal-install-0.7.0.sh --verify-only`. This tests integrity, not publisher identity. The first installation prompts twice for a six-digit PIN. An upgrade of a marked standalone installation reuses the verifier, settings, client credentials and usage records. Back up before upgrading. A fresh installation starts the service and enables autostart.
+From an extracted source archive, use `sudo bash install.sh` instead. To check a self-contained package without installing it, use `bash nodal-install-0.7.1.sh --verify-only`. This tests integrity, not publisher identity. The first installation prompts twice for a six-digit PIN. An upgrade of a marked standalone installation reuses the verifier, settings, client credentials and usage records. Back up before upgrading. A fresh installation starts the service and enables autostart.
 
 After the startup check, the installer offers setup for missing HTTPS and client TLS identities. Rerun `sudo nodal setup` at any time. The panel has its own IP access policy and PIN. Clients use their own ports, even when both services share a certificate. Declining client TLS leaves clients disabled until setup is complete.
 
@@ -133,6 +133,26 @@ New names match a domain and its subdomains by default. Choose **Exact name only
 
 **Overview** reports server-side outbound byte counts, rates, latency and failed checks observed during the service lifetime. Active monitoring sends HTTPS requests through monitored exits to `https://www.google.com/generate_204`. Manual outbound checks use a fixed HTTPS address at Cloudflare (1.1.1.1 or its IPv6 equivalent). Different endpoints can produce different timings. These checks measure the server’s path and do not include the link from your phone to Nodal.
 
+### Sticky latency
+
+Choose **Sticky latency** for a pool with independent exits. Nodal holds one healthy exit for the whole pool, including new connections from different clients. By default, an alternative must be at least 25 ms faster after a 120-second cooldown. A failed member can be replaced on the next monitor update even during cooldown. The monitor reads Xray observations every five seconds. The configured probe interval affects how quickly a failure is detected. Stale observations release the selection to native lowest-latency routing. Without a configured fallback the pool defaults to blocking. Existing streams cannot move between exits.
+
+### Network health
+
+Open **Routing → Network health → Check now**. Nodal asks each distinct saved public resolver for the A record of `example.org`. It also measures TCP connect time, the TLS handshake and a complete HTTPS HEAD request to `one.one.one.one` separately over IPv4 and IPv6. This compares direct server paths. An IPv6 failure can mean that the server has no IPv6 route. An empty DNS list means no explicit resolver is configured. Outbound results come from the separate manual and balancer checks described above.
+
+Use **Configure** and apply the draft to enable checks every five minutes. Automatic checks start disabled and pause with the engine. No setting is automatically changed by a benchmark. The latest 12 checks per resolver and address family and 24 checks per exit stay in memory. Success is the fraction of completed checks that succeeded. Jitter is the average absolute change in measured latency. Failures never count as zero time. Two consecutive failures or a success rate under 80% after five checks flags a path or resolver as unhealthy.
+
+**Download report** saves a JSON snapshot with timings, failure counts, address families, timestamps and the Nodal version. Numbers replace resolver and outbound labels. No client names, IP addresses, credentials, request destinations or settings are exported.
+
+### Client activity and rollback
+
+Open a client to review its recent traffic. Each window groups positive byte samples separated by less than 60 seconds. These are estimates of activity, not a count of sockets. Nodal keeps up to 12 windows for each of the 2,048 most recently active clients in memory. A restart clears the windows. Credentials, sites visited and device IPs are excluded. Profile checks run before sharing, bulk export and subscription delivery. Check the transport advice after importing into Shadowrocket, particularly Vision flow, SNI and WebSocket Host. A share URI cannot carry the split routing policy.
+
+Under **Activity → Configuration changes**, review and roll back an edit to panel preferences, routing, an inbound or a client. This replaces later edits within the same scope and can interrupt service. Nodal checks the current revision and validates the restored settings against current records before applying them. Credentials, current usage and first-use dates are preserved. Creation, deletion, credential rotation and counter resets are history only. Removing a record discards its snapshots.
+
+The journal is part of the private state and backups. It retains up to 30 changes within 1 MiB. Oversized snapshots are history only. Keep a pre-upgrade backup if you may need to reinstall an older build.
+
 ### DNS and split tunneling
 
 Use **DNS** to configure public resolver IPs, static hosts, caching and domain-specific resolvers. The supported DNS over HTTPS endpoints use `/dns-query` at 1.1.1.1, 8.8.8.8 and 9.9.9.9. With fallback off, only the first applicable resolver is used. The resolver test asks for an A record for `example.org`. DNS preferences apply to lookups made by Xray on the server. Device-side lookups depend on the client app.
@@ -165,7 +185,7 @@ The SNI suggestions come from the installed client certificate. Keep SNI blank t
 | Configure subscriptions | `sudo nodal subscriptions 9443` or `sudo nodal subscriptions 0` |
 | Back up and restore | `sudo nodal backup`, `sudo nodal backups`, `sudo nodal restore /absolute/backup.json --yes` (replace the path) |
 | Manage optional routing data | `sudo nodal geo status`, `sudo nodal geo install geoip /absolute/geoip.dat --sha256 HEX --yes`. Use `geosite` for domain data. |
-| Apply a trusted local upgrade | `sudo nodal update /absolute/nodal-install-0.7.0.sh --sha256 HEX --yes`. Replace `HEX` with the trusted installer digest. |
+| Apply a trusted local upgrade | `sudo nodal update /absolute/nodal-install-0.7.1.sh --sha256 HEX --yes`. Replace `HEX` with the trusted installer digest. |
 | Remove the program and service | `sudo nodal uninstall --yes` retains data, settings, account, optional databases and backups for reinstallation. Review Certbot hooks separately. |
 
 Backups contain the PIN verifier, client secrets, state, settings and TLS private keys in recoverable form. Keep them root-owned, mode 0600, and encrypt off-host copies. Restore replaces the current data and saves a pre-restore backup. Keep the original Geo files and any Certbot account and renewal data separately. Avoid sharing logs or exported links publicly.

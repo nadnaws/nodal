@@ -1,6 +1,6 @@
 # Nodal
 
-Manage Xray on one Ubuntu server. Create profiles, share QR codes and [test routing rules](docs/guide.md#routing) from a PIN-protected web panel.
+Manage Xray on one Ubuntu server. Create profiles, share QR codes and [test routing rules](docs/guide.md#routing) from a PIN-protected web panel. [Check network health](docs/guide.md#network-health) or [roll back a settings change](docs/guide.md#client-activity-and-rollback).
 
 [Install](#install) · [Update](#update) · [Reinstall](#reinstall) · [Uninstall](#uninstall) · [Server guide](docs/guide.md)
 

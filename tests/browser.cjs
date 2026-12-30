@@ -129,6 +129,7 @@ async function quickProfile(width){
   assert.equal(details.path,'/first');
  }
  assert(details.copy);
+ assert(await page("!!document.querySelector('#layer .profile-advice')"));
  await dismiss();
 }
 async function telemetry(width){
@@ -213,6 +214,7 @@ async function clients(width){
  await dismiss();
  await click('#rows [data-action^="edit:details:"]');
  assert.equal(await page("document.querySelector('#dialog-title').textContent"),name);
+ await until("document.querySelector('#clientHistory')?.textContent.includes('No traffic')",'empty traffic sessions');
  await click('#layer [data-action^="edit:profile:"]');
  await until(`document.querySelector('#shareValue')?.value.startsWith('vless://') &&
   !!document.querySelector('#layer [aria-label="Scan to import"]')`,'active client profile after cancelling toggle');
@@ -254,6 +256,28 @@ async function routing(width){
   assert(fits,key+' routing layout at '+width);
  }
  await until("document.querySelector('#routeReadings')?.innerText.includes('internet')",'saved outbound readings');
+ await tab('health');
+ await until("document.querySelector('#healthReadings')?.innerText.includes('internet')",'passive health readings');
+ if(width===1440)await route('check');
+ await until("document.querySelector('#healthReadings')?.innerText.includes('IPv6') && document.querySelector('#healthReadings')?.innerText.includes('25 ms')",'mock IPv4 and IPv6 probes');
+ assert(await page(`(()=>{
+  const panel=document.querySelector('#healthReadings'),root=document.documentElement;
+  return root.scrollWidth<=root.clientWidth+1&&panel.innerText.includes('TCP 12 ms')&&
+    panel.innerText.includes('TLS 8 ms')&&panel.querySelectorAll('svg.health-trend').length>=3;
+ })()`),'health indicators and responsive sparklines at '+width);
+ await page(`(()=>{
+  const old=URL.createObjectURL,click=HTMLAnchorElement.prototype.click;
+  URL.createObjectURL=blob=>{blob.text().then(text=>window.reportData=JSON.parse(text));URL.createObjectURL=old;return old(blob)};
+  HTMLAnchorElement.prototype.click=function(){window.reportName=this.download;HTMLAnchorElement.prototype.click=click};
+ })()`);
+ await route('report');
+ await until("window.reportData?.paths.length===2&&window.reportName==='nodal-network-report.json'",'health report');
+ assert(!await page("JSON.stringify(window.reportData).includes('internet')||JSON.stringify(window.reportData).includes('1.1.1.1')"));
+ await page("delete window.reportData;delete window.reportName");
+ await route('preset:custom');
+ assert(!await page("document.querySelector('#record [name=autoBenchmark]').checked"));
+ await click('#record [name=autoBenchmark]');
+ await submit();
  await tab('rules');
  await route('rules');
  await input('#record [name=domain]','Example.org');
@@ -280,6 +304,15 @@ async function routing(width){
  await submit();
  await until("document.querySelector('[data-action=\"route:balancers:0\"]')?.innerText.includes('Lowest latency')",'latency balancer');
  assert(await page("!!document.querySelector('[data-action=\"route:test:tag:-1\"]:enabled')"));
+ await route('balancers:0');
+ assert(await page("document.querySelector('#record [name=cooldown]').disabled"));
+ await input('#record [name=strategy]','sticky','change');
+ assert(await page(`(()=>{const f=document.querySelector('#record').elements;
+  return !f.cooldown.disabled&&f.cooldown.value==='120'&&f.marginMs.value==='25'})()`));
+ await input('#record [name=cooldown]','90');
+ await input('#record [name=marginMs]','15');
+ await submit();
+ await until(`document.querySelector('[data-action="route:balancers:0"]')?.innerText.includes('Sticky latency')`,'sticky balancer');
  await tab('dns');
  await route('dns');
  await input('#record [name=dns]','1.1.1.1\n9.9.9.9');
@@ -299,6 +332,10 @@ async function routing(width){
  assert.equal(draft.dnsFallback,false);
  assert(draft.dns.every(url=>url.startsWith('https://')));
  assert.equal(draft.dnsRules[0].server,'https://8.8.8.8/dns-query');
+ assert.equal(draft.autoBenchmark,true);
+ assert.equal(draft.balancers[0].strategy,'sticky');
+ assert.equal(draft.balancers[0].cooldown,90);
+ assert.equal(draft.balancers[0].marginMs,15);
  assert.equal(draft.balancers[0].fallbackTag,'deny');
  assert.equal(draft.rules[2].enabled,false);
  assert.equal(draft.rules[2].clients.length,1);
@@ -321,6 +358,9 @@ async function routing(width){
 }
 async function activity(){
  await until("!!document.querySelector('#screen #downloadEvents') && !!document.querySelector('#screen #events li')",'activity history');
+ await click('#changes [data-action^="rollback:"]');
+ assert(await page("!!document.querySelector('#record [name=confirmed]:required:not(:checked)') && document.querySelector('#record').innerText.includes('before revision')"));
+ await dismiss();
  await input('#eventLimit','100','change');
  await input('#eventFilter','failed','change');
  await until(`[...document.querySelectorAll('#events li')].some(row=>/unlock/i.test(row.innerText)) &&
@@ -355,7 +395,13 @@ async function main(){
    if(tab==='clients')await clients(width);
    if(tab==='routing')await routing(width);
    if(tab==='activity')await activity();
-   if(tab==='overview')await telemetry(width);
+   if(tab==='overview'){
+    await telemetry(width);
+    await click('#screen [data-action=network-health]');
+    await until("!!document.querySelector('#healthReadings')",'overview network health shortcut');
+    await click('#screen [data-action="route:tab:overview"]');
+    await navigate('overview',width);
+   }
    if(tab==='settings'){
     await click('#screen [data-action="connection-check"]');
     await click('#layer [data-action="measure-panel"]');
@@ -392,7 +438,7 @@ async function main(){
  await until(`document.querySelector('#consoleApp').hidden && !document.querySelector('#screen').innerHTML &&
   !document.querySelector('#layer').innerHTML && !document.querySelector('#authSecret').value`,'session cleanup');
  assert.deepEqual(errors,[]);
- console.log('PASS Chrome PIN, desktop and mobile navigation, themes, traffic charts, quick profiles, SNI and Host, client creation and filtering, routing drafts, mouse and touch reordering, DNS, failover, diagnostics, activity, search, layout and lock.');
+ console.log('PASS Chrome PIN, desktop and mobile navigation, themes, traffic charts, quick profiles, SNI and Host, client creation and filtering, routing drafts, mouse and touch reordering, DNS, health charts, report download, sticky failover, diagnostics, rollback review, activity, search, layout and lock.');
 }
 main().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>{
  closing=true;
