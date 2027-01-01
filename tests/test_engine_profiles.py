@@ -57,6 +57,18 @@ class Profiles(unittest.TestCase):
         self.assertEqual(self.store.data,before)
         self.assertEqual(self.store.path.read_bytes(),disk)
 
+    def test_edit_to_low_port_and_refresh_link(self):
+        result=self.create(port=8443)
+        for port in (443,80):
+            self.change('inbound',id=result['id'],name='Personal',port=port,protocol='vless',
+                        network='tcp',vision=True,enabled=True,limit=0,expiry=0)
+            self.assertEqual(self.core.applied['inbounds'][0]['port'],port)
+            link=self.change('share',id=result['id'],client=result['client'])['link']
+            self.assertEqual(urlsplit(link).port,port)
+            self.assertEqual(parse_qs(urlsplit(link).query)['security'],['tls'])
+            self.reject(name='Duplicate',port=port)
+        self.assertEqual(self.create(protocol='vmess',name='Other',port=1)['port'],1)
+
     def test_session_tickets_opt_in_native_profile_only(self):
         for opts in [dict(protocol='vmess'),dict(network='ws'),dict(fingerprint='chrome')]:
             self.reject(sessionResumption=True,**opts)

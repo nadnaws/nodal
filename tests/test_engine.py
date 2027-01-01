@@ -68,7 +68,7 @@ class TestEngine(unittest.TestCase):
             self.store.change(dict(action='restart',confirmed=True,revision=1))
         with self.assertRaises(Invalid):
             self.store.change(dict(action='restart',revision=3))
-        for port in (8765,18765,8443,9443,1,65536,False):
+        for port in (8765,18765,8443,9443,0,-1,65536,False):
             with self.assertRaises(Invalid):
                 self.call('new-inbound',port=port,name='New',network='tcp',protocol='vless',limit=0,enabled=True,expiry=0)
         with self.assertRaises(Invalid):

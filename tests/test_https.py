@@ -16,6 +16,13 @@ from test_nodal import key
 from engine import Invalid
 
 class HTTPS(unittest.TestCase):
+    def test_inbound_ports(self):
+        for port in (1,80,443,1023,65535):
+            self.assertEqual(port_number(str(port),inbound=True),port)
+        for port in (0,-1,8765,18765,65536,None,False,'443.1'):
+            with self.assertRaises(ValueError):
+                port_number(port,inbound=True)
+
     def test_ports(self):
         self.assertEqual(DEFAULT_PANEL,54321)
         for v in (80,443,8765,18765,65536,-1,None,True):

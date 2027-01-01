@@ -1290,20 +1290,27 @@ def first_vless(settings):
         return
     value = '8443'
     public = settings['PUBLIC'] == '1'
+    print('VLESS will listen on', 'all IPv4 interfaces.' if public else 'loopback only.')
     while True:
         try:
-            port = port_number(value)
+            port = port_number(value, inbound=True)
             check(str(port) not in (settings['PANEL_PORT'], settings['SUB_PORT']), f'TCP {port} is reserved.')
             available(port, public)
-            break
         except ValueError as exc:
             print(exc)
             value = input('Alternative VLESS TCP port (Enter to skip): ').strip()
             if not value:
                 return
-    print('VLESS will listen on', 'all IPv4 interfaces.' if public else 'loopback only.')
-    if not confirm(f'Create first VLESS client on TCP {port} and show its private link?'):
-        return
+            continue
+        if port == 80:
+            print('TCP 80 blocks standalone Certbot HTTP-01 renewal. Use DNS validation or another port.')
+        answer = input(f'Create first VLESS client on TCP {port} and show its private link? '
+                       '[y/N or enter another port]: ').strip().lower()
+        if answer in ('y', 'yes'):
+            break
+        if answer in ('', 'n', 'no'):
+            return
+        value = answer
     with exclusive():
         check(current() == settings, 'Settings changed. Run sudo nodal setup again.')
         result = control.first_vless(port=port)

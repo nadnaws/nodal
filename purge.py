@@ -182,7 +182,7 @@ def firewall():
         if not match:
             continue
         port, label, source = match.groups()
-        if not 1024 <= int(port) <= 65535 or source != ('0.0.0.0/0' if label == 'Anywhere' else label):
+        if not 1 <= int(port) <= 65535 or source != ('0.0.0.0/0' if label == 'Anywhere' else label):
             continue
         ipaddress.IPv4Network(source)
         sockets = run('ss', '-H', '-ltnp', capture=True)

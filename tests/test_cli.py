@@ -102,6 +102,12 @@ class CommandTests(unittest.TestCase):
                 self.command('allow',bad)
         self.assertEqual(cli.current()['PANEL_ALLOW'],'any')
 
+    def test_custom_first_vless_port(self):
+        self.setup_fixtures()
+        prompts=self.wizard('panel.example.org','me@example.org','any','y','y','443','y')
+        self.create.assert_called_once_with(port=443)
+        self.assertIn('TCP 443',prompts[-1])
+
     def test_guided_single_certificate_and_first_vless(self):
         self.setup_fixtures()
         os.environ['SSH_CONNECTION'] = '192.0.2.13 55222 198.51.100.1 22'

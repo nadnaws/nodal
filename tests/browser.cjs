@@ -86,9 +86,26 @@ async function navigate(tab,width){
  })()`);
  assert(layout[0]<=layout[1]+1 && layout[2]>40 && layout[3]===1,tab+' layout failed at '+width+': '+layout);
 }
+async function checkInboundPorts(quick=false){
+ const result=await page(`(()=>{
+  const port=document.querySelector('#record [name=port]'),hint=document.querySelector('#inboundPortHint');
+  const initial=port.valueAsNumber;
+  const valid=['',0,1,22,80,81,443,1023,1024,8765,18765,65535,65536].filter(value=>{
+   port.value=value;
+   port.dispatchEvent(new Event('input',{bubbles:true}));
+   if(hint.textContent.includes('Certbot')!==(value===80))throw Error('Unexpected certificate warning at '+value);
+   return port.checkValidity();
+  });
+  return {initial,valid};
+ })()`);
+ assert.deepEqual(result.valid,[...(quick?['']:[]),1,22,80,81,443,1023,1024,65535]);
+ return result.initial;
+}
 async function quickProfile(width){
+ const port=width===1440?80:443;
  await click('#screen [data-action="edit:quick::"]');
  await until("!!document.querySelector('#record [name=network]')",'quick profile form');
+ assert(await checkInboundPorts(true)>=1024);
  const fields=await page(`(()=>{
   const form=document.querySelector('#record'),f=form.elements;
   const set=(name,value)=>{
@@ -97,7 +114,7 @@ async function quickProfile(width){
    input.value=value;
    for(const event of ['input','change'])input.dispatchEvent(new Event(event,{bubbles:true}));
   };
-  set('name','Test ${width}');set('clientName','Phone ${width}');set('port','${width+20000}');
+  set('name','Test ${width}');set('clientName','Phone ${width}');set('port','${port}');
   if(f.sessionResumption.checked||f.sessionResumption.disabled)throw Error('Unexpected session ticket default');
   f.sessionResumption.checked=true;
   if(${width}===1440){
@@ -116,11 +133,14 @@ async function quickProfile(width){
   const field=document.querySelector('#shareValue');
   if(!field)return {error:document.querySelector('#editError')?.textContent};
   const u=new URL(field.value);
-  return {protocol:u.protocol,host:u.hostname,sni:u.searchParams.get('sni'),httpHost:u.searchParams.get('host'),
+  return {protocol:u.protocol,host:u.hostname,port:u.port,security:u.searchParams.get('security'),
+   sni:u.searchParams.get('sni'),httpHost:u.searchParams.get('host'),
    path:u.searchParams.get('path'),network:u.searchParams.get('type'),copy:!!document.querySelector('#copyLink')};
  })()`);
  assert(!details.error,details.error);
  assert.equal(details.protocol,'vless:');
+ assert.equal(details.port,String(port));
+ assert.equal(details.security,'tls');
  assert.equal(details.host,width===1440?'192.0.2.44':'test.invalid');
  assert.equal(details.sni,'test.invalid');
  assert.equal(details.network,width===1440?'ws':'tcp');
@@ -157,6 +177,15 @@ async function inbounds(width){
  await input('#find','phone '+width);
  await until(`document.querySelectorAll('#rows [data-row]').length===1 &&
   document.querySelector('#rows').innerText.includes('Test ${width}')`,'inbound filtered by client');
+ await click('#rows [data-action^="edit:row:"]');
+ await click('#layer [data-action^="edit:inbound:"]');
+ assert.equal(await checkInboundPorts(),width===1440?80:443);
+ await dismiss();
+ await click('#rows [data-action^="edit:row:"]');
+ await click('#layer [data-action^="edit:tools:"]');
+ await click('#layer [data-action^="edit:clone:"]');
+ assert(await checkInboundPorts()>=1024);
+ await dismiss();
  const expand='#rows [data-action^="catalog:expand:"]';
  await until(`!!document.querySelector('${expand}[aria-expanded="true"]')`,'automatically expanded search match');
  await click(expand);
@@ -415,9 +444,12 @@ async function main(){
     await click('#screen [data-action="'+action+'"]');
     await until(`!!document.querySelector('#layer[open] #record [name="${name}"]')`,action);
     if(tab==='inbounds'){
+     assert(await checkInboundPorts()>=1024);
+     await input('#record [name=port]','80');
      const transport=await page(`(()=>{const f=document.querySelector('#record').elements;f.protocol.value='hysteria';
        f.protocol.dispatchEvent(new Event('change',{bubbles:true}));return f.network.value})()`);
      assert.equal(transport,'hysteria');
+     assert(await page("document.querySelector('#record [name=port]').checkValidity() && !document.querySelector('#inboundPortHint').textContent.includes('Certbot')"));
     }
     await dismiss();
    }

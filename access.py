@@ -4,7 +4,7 @@ import re
 import ssl
 from pathlib import Path
 
-VERSION = '0.7.1'
+VERSION = '0.7.2'
 DEFAULT_PANEL = 54321
 PRIVATE = 8765
 STATS = 18765
@@ -20,14 +20,15 @@ def domain_name(value):
     return value
 
 
-def port_number(value, optional=False):
+def port_number(value, optional=False, *, inbound=False):
     if not re.fullmatch('[0-9]{1,5}',str(value)):
         raise ValueError('Enter a numeric TCP port.')
     port=int(value)
     if not port and optional:
         return 0
-    if not 1024<=port<=65535 or port in (PRIVATE,STATS):
-        raise ValueError('Choose 1024–65535, excluding 8765 and 18765.')
+    minimum=1 if inbound else 1024
+    if not minimum<=port<=65535 or port in (PRIVATE,STATS):
+        raise ValueError(f'Choose {minimum}–65535, excluding 8765 and 18765.')
     return port
 
 

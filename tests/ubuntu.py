@@ -9,6 +9,7 @@ import secrets
 import select
 import signal
 import socket
+import ssl
 import hashlib
 import struct
 import subprocess
@@ -16,7 +17,7 @@ import tempfile
 import termios
 import time
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 if (os.geteuid()!=0 or os.getenv('NODAL_TEST_RUNNER')!='github-hosted'
         or os.getenv('GITHUB_ACTIONS')!='true' or Path('/opt/nodal').exists()):
@@ -136,7 +137,7 @@ def install(first=True,any_ip=False,bootstrap=False):
     assert run('systemctl','is-enabled','nodal')=='enabled'
     assert run('stat','-c','%a:%U','/etc/nodal/pin')=='600:root'
     assert run('stat','-c','%a:%U','/etc/nodal/nodal.conf')=='600:root'
-    assert '0.7.1' in run(cli,'version')
+    assert '0.7.2' in run(cli,'version')
     assert 'Daily updates: disabled' in run(cli,'geo','status')
     assert run('systemctl','is-enabled','nodal-geo-update.timer',ok=False)=='disabled'
     control=Path('/run/nodal/xray.sock')
@@ -241,9 +242,67 @@ def assert_panel_denied(source):
         return
     raise AssertionError('Unexpected HTTPS access from excluded address')
 
-def manage(action,**fields):
+def manage(action,*,status=200,**fields):
     revision=api('/api/inbounds')['revision']
-    return api('/api/manage',dict(action=action,revision=revision,confirmed=True,**fields))
+    return api('/api/manage',dict(action=action,revision=revision,confirmed=True,**fields),status=status)
+
+def check_bind_privileges():
+    # A runner can already allow low ports for every UID. Verify the actual
+    # systemd process and its Xray child independently of the host sysctl.
+    uid=run('id','-u','nodal')
+    assert uid!='0'
+    main=run('systemctl','show','--property=MainPID','--value','nodal')
+    child=next(line.split()[-1] for line in run(cli,'status').splitlines() if line.startswith('Xray PID'))
+    assert Path('/proc',child,'exe').samefile('/opt/nodal/xray')
+    for pid in (main,child):
+        fields=dict(line.split(':',1) for line in Path('/proc',pid,'status').read_text().splitlines())
+        assert set(fields['Uid'].split())=={uid} and fields['NoNewPrivs'].strip()=='1'
+        if pid==child:
+            assert fields['PPid'].strip()==main
+        for key in ('CapInh','CapPrm','CapEff','CapBnd','CapAmb'):
+            assert int(fields[key],16)==1<<10,(pid,key,fields[key])  # CAP_NET_BIND_SERVICE only
+
+def check_low_inbounds(created):
+    check_bind_privileges()
+    view=api('/api/inbounds')
+    assert view['running'] and view['listen']==local and view['subscriptionPort']==9443
+    rows={row['id']:row for row in view['items']}
+    context=ssl.create_default_context(cafile='root.crt')
+    for port,record in created.items():
+        row=rows[record['id']]
+        assert row['port']==port and row['protocol']=='vless' and row['status']=='Active'
+        link=urlsplit(manage('share',id=row['id'],client=record['client'])['link'])
+        assert (link.scheme,link.hostname,link.port)==('vless',client,port)
+        params=parse_qs(link.query)
+        assert params['security']==['tls'] and params['sni']==[client]
+        with socket.create_connection((local,port),timeout=5) as raw:
+            with context.wrap_socket(raw,server_hostname=client) as tls:
+                assert tls.version()
+
+def create_low_inbounds():
+    print('Checking VLESS TLS on TCP 80 and 443, least privilege and occupied-port recovery',flush=True)
+    # Panel and subscription settings must reject these ports even when free.
+    assert api('/api/inbounds')['listen']==local
+    for port in (80,443):
+        run(cli,'port',port,ok=False)
+        run(cli,'subscriptions',port,ok=False)
+    first=manage('quick-create',name='VLESS 443',protocol='vless',port=443)
+    manage('quick-create',name='Duplicate',port=443,status=400)
+    with socket.socket() as busy:
+        busy.bind((local,80))
+        busy.listen()
+        manage('quick-create',name='VLESS 80',protocol='vless',port=80,status=503)
+        assert api('/api/inbounds')['revision']==first['revision']
+        check_low_inbounds({443:first})
+    second=manage('quick-create',name='VLESS 80',protocol='vless',port=80)
+    created={443:first,80:second}
+    check_low_inbounds(created)
+    return created
+
+def remove_low_inbounds(created):
+    for record in created.values():
+        manage('delete-client',id=record['id'],client=record['client'])
+        manage('delete-inbound',id=record['id'])
 
 def issue(name,suffix=''):
     key=name+suffix+'.key'
@@ -419,15 +478,21 @@ with tempfile.TemporaryDirectory() as tmp:
     load=api('/api/status')['host']
     ram={k:round(v['rss']/1048576,1) for k,v in load['services'].items() if v['rss']}
     print('Test fixture RSS in MiB',ram,'install size in KiB',run('du','-sk','/opt/nodal').split()[0],flush=True)
+    low_inbounds=create_low_inbounds()
     print('Checking recovery, upgrades, retained credentials and TLS deployment hook',flush=True)
     backup=Path(run(cli,'backup'))
     assert backup.is_file() and backup.stat().st_mode&0o777==0o600
+    remove_low_inbounds(low_inbounds)
     manage('rotate',id=rid,client=user)
     api(path,port=9443,name=client,status=404)
     run(cli,'restore',backup,'--yes')
     assert api(path,port=9443,name=client)
+    assert login()['secure']
+    check_low_inbounds(low_inbounds)
     install(False)
     assert login()['secure'] and api(path,port=9443,name=client)
+    check_low_inbounds(low_inbounds)
+    remove_low_inbounds(low_inbounds)
     renewed=issue(host,'renew')
     folder=Path('/etc/letsencrypt/live')/('nodal-panel-'+host)
     folder.mkdir(parents=True)

@@ -55,7 +55,7 @@ def tcp_rules():
                 if (row['enabled'] and row['network'] not in ('hysteria', 'kcp')
                         and row.get('listen', '') in ('', '0.0.0.0')
                         and any(client['enabled'] for client in row['clients'])):
-                    rules[port_number(row['port']), PUBLIC] = 'Client inbound'
+                    rules[port_number(row['port'], inbound=True), PUBLIC] = 'Client inbound'
     return rules
 
 
@@ -70,7 +70,7 @@ def managed(status):
             source = PUBLIC if source == 'Anywhere' else source
             if port == tag_port and source == tag_source:
                 try:
-                    rules[port_number(port), str(ipaddress.IPv4Network(source)) if '/' in source
+                    rules[port_number(port, inbound=True), str(ipaddress.IPv4Network(source)) if '/' in source
                           else str(ipaddress.IPv4Address(source))] = number
                 except ValueError:
                     continue

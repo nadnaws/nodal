@@ -72,6 +72,10 @@ class HostUtilities(unittest.TestCase):
             conf['PANEL_ALLOW']='any'
             self.assertEqual(menu.tcp_rules(), {(54321, menu.PUBLIC): 'HTTPS panel'})
 
+    def test_managed_low_port(self):
+        status='[ 1] 443/tcp ALLOW IN Anywhere # Nodal-443-0.0.0.0/0'
+        self.assertEqual(menu.managed(status),{(443,menu.PUBLIC):'1'})
+
     def test_ufw_never_enables_or_changes_ssh_or_unmanaged_rules(self):
         self.query.return_value = 'Status: inactive'
         self.choose('firewall')

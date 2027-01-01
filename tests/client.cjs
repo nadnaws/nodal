@@ -23,6 +23,30 @@ async function request(path,options){
 }
 const ctx=vm.createContext({document,window,localStorage:{getItem(){},setItem(){}},console,performance,fetch:request,URL,URLSearchParams,AbortController,setTimeout,clearTimeout,setInterval,clearInterval});
 const run=s=>vm.runInContext(s,ctx);
+function testInboundPorts(){
+ const row="{id:'existing',protocol:'vless',network:'tcp',port:80}";
+ const payload=(action,port,protocol='vless')=>{
+  const data=`new URLSearchParams('name=A&clientName=B&protocol=${protocol}&network=tcp&tlsMin=1.2&port=${port}')`;
+  if(action==='quick')return run(`quickPayload(${data})`);
+  if(action==='clone')return run(`clonePayload(${data},${row})`);
+  return run(`recordPayload(${data},${action==='edit'?row:'null'},null,false)`);
+ };
+ for(const action of ['new','edit','clone','quick']){
+  for(const port of [1,22,80,81,443,444,1023,1024,8443,65535])assert.equal(payload(action,port).port,port);
+  for(const port of [-1,0,80.5,8765,18765,65536])assert.throws(()=>payload(action,port),/1–65535/);
+  if(action==='quick')assert.equal(payload(action,'').port,0);
+  else assert.throws(()=>payload(action,''),/1–65535/);
+ }
+ for(const protocol of run('Object.keys(protocols)')){
+  const config=payload('quick',443,protocol);
+  assert.equal(config.port,443);
+  assert.equal(config.tlsMin,protocol==='hysteria'?'1.3':'1.2');
+ }
+ assert.equal(run('nextFreePort()'),8444);
+ for(const start of [2,81,444,1023])assert.equal(run(`nextFreePort(${start})`),8444);
+ for(const start of [8765,9443,18765])assert.equal(run(`nextFreePort(${start})`),start+1);
+ assert.equal(run('nextFreePort(65536)'),1024);
+}
 function testSessionResumption(){
  for(const quick of [false,true]){
   const markup=run('inboundFields({},'+quick+')');
@@ -32,25 +56,26 @@ function testSessionResumption(){
  assert.match(run('inboundFields({sessionResumption:true})'),/name="sessionResumption" checked/);
  const base='protocol=vless&network=tcp';
  const opt='&sessionResumption=on';
- const config=query=>run("transportPayload(new URLSearchParams('"+query+"')).sessionResumption");
+ const config=query=>run("transportPayload(new URLSearchParams('port=443&"+query+"')).sessionResumption");
  assert.equal(config(base),false);
  assert.equal(config(base+opt),true);
  for(const query of ['protocol=vmess&network=tcp','protocol=vless&network=ws',base+'&fingerprint=chrome']){
   assert.equal(config(query+opt),false);
  }
- assert.equal(run("quickPayload(new URLSearchParams('name=A&clientName=B&"+base+opt+"')).sessionResumption"),true);
+ assert.equal(run("quickPayload(new URLSearchParams('name=A&clientName=B&port=443&"+base+opt+"')).sessionResumption"),true);
  const row="{protocol:'vless',network:'tcp',sessionResumption:true}";
- assert.equal(run("recordPayload(new URLSearchParams('network=tcp"+opt+"'),"+row+",null,false).sessionResumption"),true);
- assert.equal(run("clonePayload(new URLSearchParams('"+opt+"'),"+row+").sessionResumption"),true);
- assert.equal(run('clonePayload(new URLSearchParams(),'+row+').sessionResumption'),false);
- assert.equal(run("clonePayload(new URLSearchParams('"+opt+"'),{..."+row+",fingerprint:'chrome'}).sessionResumption"),false);
+ assert.equal(run("recordPayload(new URLSearchParams('port=443&network=tcp"+opt+"'),"+row+",null,false).sessionResumption"),true);
+ assert.equal(run("clonePayload(new URLSearchParams('port=443"+opt+"'),"+row+").sessionResumption"),true);
+ assert.equal(run("clonePayload(new URLSearchParams('port=443'),"+row+").sessionResumption"),false);
+ assert.equal(run("clonePayload(new URLSearchParams('port=443"+opt+"'),{..."+row+",fingerprint:'chrome'}).sessionResumption"),false);
  // Clearing the option must survive switching back to a compatible connection.
- const ids=['#sessionResumptionOptions','#sniHint','#endpointHint','#networkHint','#networkOptions','#pathOptions'];
+ const ids=['#sessionResumptionOptions','#sniHint','#endpointHint','#networkHint','#networkOptions','#pathOptions','#inboundPortHint'];
  for(const id of ids)nodes[id]=element();
  const fields={};
  for(const key of ['protocol','network','tlsMin','alpn','sni','host','authority','fingerprint','address','sessionResumption',
   'vision','path','multiMode','method','udpIdleTimeout'])fields[key]={...element(),parentElement:{firstChild:{}}};
  fields.protocol.value='vless';fields.network.value='tcp';
+ fields.port={value:'443',setCustomValidity(message){this.error=message}};
  ctx.resumptionForm={elements:fields};
  run('wireTransport(resumptionForm,{})');
  for(const [key,value] of [['fingerprint','chrome'],['network','ws'],['protocol','vmess']]){
@@ -141,6 +166,7 @@ async function test(){
   assert(run('inboundFields({})').includes('name="'+name+'"'));
  }
  assert(run('inboundFields({},true)').includes('name="vision" checked'));
+ testInboundPorts();
  testSessionResumption();
  run("const beforeNames=inventory;inventory={...inventory,tlsNames:['test.invalid','Alias.Example.org','*.edge.example.org']}");
  for(const quick of [false,true]){
@@ -157,7 +183,7 @@ async function test(){
  run('inventory=beforeNames');
  assert.equal(sni('test.invalid')[0],'ok');
  assert.equal(sni('unlisted.invalid')[0],'');
- const payload=values=>run("transportPayload(new URLSearchParams('"+values+"&host=web.example.org&authority=rpc.example.org&fingerprint=chrome&alpn=h2&vision=on&multiMode=on&address=192.0.2.30'))");
+ const payload=values=>run("transportPayload(new URLSearchParams('"+values+"&port=443&host=web.example.org&authority=rpc.example.org&fingerprint=chrome&alpn=h2&vision=on&multiMode=on&address=192.0.2.30'))");
  for(const network of ['ws','xhttp','httpupgrade']){
   const config=payload('protocol=vless&network='+network);
   assert.equal(config.host,'web.example.org');
@@ -203,7 +229,7 @@ async function test(){
  run("act('close');inventory=originalInventory;statusInfo=originalStatus;render()");
  assert.deepEqual(Array.from(run("Object.keys(networksFor('mixed'))")),['tcp']);
  assert.deepEqual(Array.from(run("Object.keys(networksFor('hysteria'))")),['hysteria']);
- assert.equal(run("recordPayload(new URLSearchParams('protocol=hysteria&network=hysteria&udpIdleTimeout=120'),null,null,false).tlsMin"),'1.3');
+ assert.equal(run("recordPayload(new URLSearchParams('protocol=hysteria&network=hysteria&port=443&udpIdleTimeout=120'),null,null,false).tlsMin"),'1.3');
  assert.equal(run("sniffPayload(new URLSearchParams('sniff=on&sniffProtocols=quic&sniffExcludedIps=192.0.2.0/24')).sniffExcludedIps[0]"),'192.0.2.0/24');
  assert.throws(()=>run("sniffPayload(new URLSearchParams('sniff=on'))"));
  assert.equal(run("accessPayload(new URLSearchParams('validity=days&startDays=5&expiry=invalid'),true).expiry"),0);

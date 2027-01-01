@@ -26,6 +26,8 @@ curl -fsSL https://raw.githubusercontent.com/nadnaws/nodal/main/get.sh | bash
 
 Open the exact URL printed by setup. Run `sudo nodal status` to find it again or `sudo nodal setup` to resume setup.
 
+For VLESS on **443**, enter `443` at the first client prompt or edit **Inbounds → Port**. Keep the panel on its own port. [Check port availability and renewal requirements](docs/guide.md#client-ports).
+
 ## Update
 
 This backs up your data, installs the latest `main` and restarts the service. Your PIN, clients, usage, certificates and access settings stay in place.

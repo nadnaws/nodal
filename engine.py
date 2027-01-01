@@ -759,7 +759,7 @@ class Store:
                    fingerprint=fingerprint,alpn=selected)
 
     def _connection(self,row,b):
-        port=integer(b.get('port'),1024,65535)
+        port=integer(b.get('port'),1,65535)
         require(port not in (8765,18765,self.core.port,self.sub_port,self.panel_port),'Port is reserved by Nodal.')
         protocol,net=b.get('protocol'),b.get('network')
         require(protocol in PROTOCOLS and net in NETWORKS,'Select a supported protocol and transport.')

@@ -26,7 +26,7 @@ def provision(store, port):
         if not store.domain or store.data.get('paused') or not store.core.running():
             raise ValueError('Configure client TLS and start Xray before creating a profile.')
         created = store.change(dict(action='quick-create', confirmed=True, revision=store.data['revision'],
-                                    name='VLESS', port=port_number(port), protocol='vless', network='tcp',
+                                    name='VLESS', port=port_number(port, inbound=True), protocol='vless', network='tcp',
                                     vision=True, clientName='First client'))
         # Share through the existing profile generator, only after the transaction succeeded.
         shared = store.share(dict(id=created['id'], client=created['client']))
@@ -73,7 +73,7 @@ def first_vless(port=8443):
         conn.connect(str(PATH))
         if peer_uid(conn) != pwd.getpwnam('nodal').pw_uid:
             raise ValueError('Unexpected local setup service account.')
-        conn.sendall(str(port_number(port)).encode() + b'\n')
+        conn.sendall(str(port_number(port, inbound=True)).encode() + b'\n')
         with conn.makefile('rb') as stream:
             result = json.loads(stream.readline(8192))
         if 'error' in result:

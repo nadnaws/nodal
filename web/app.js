@@ -472,9 +472,38 @@ function networksFor(protocol){
  if(['http','mixed'].includes(protocol))return {tcp:'TCP'};
  return transports;
 }
+const reservedPorts=[8765,18765];
+const inboundPortHelp='Use 1–65535. Nodal reserves 8765 and 18765.';
+const inboundPortHint=`<p class="hint" id="inboundPortHint" role="status">${inboundPortHelp}</p>`;
+const inboundPortField=(title,value,quick=false)=>field('port',title,value,'number',
+ 'min="1" max="65535" aria-describedby="inboundPortHint" '+(quick?'placeholder="Automatic"':'required'));
+function validInboundPort(port){
+ return Number.isInteger(port)&&port>=1&&port<=65535&&!reservedPorts.includes(port);
+}
+function inboundPort(data,automatic=false){
+ const value=data.get('port');
+ if(automatic&&value==='')return 0;
+ const port=Number(value);
+ if(!validInboundPort(port))throw new Error(inboundPortHelp);
+ return port;
+}
+function wireInboundPort(form,network){
+ const input=form.elements.port,help=$('#inboundPortHint');
+ const update=()=>{
+  const port=Number(input.value),net=form.elements.network?.value||network;
+  input.setCustomValidity(input.value&&!validInboundPort(port)?inboundPortHelp:'');
+  const warn=port===80&&!['kcp','hysteria'].includes(net);
+  const message=inboundPortHelp+(warn?' Standalone Certbot needs TCP port 80 free for certificate issuance and renewal.':'');
+  if(help.textContent!==message)help.textContent=message;
+ };
+ input.oninput=update;
+ update();
+ return update;
+}
 function nextFreePort(start=8443){
- const reserved=new Set([8765,18765,inventory.subscriptionPort,Number(statusInfo.panel?.match(/:(\d+)(?:\/|$)/)?.[1]),...inventory.items.map(i=>i.port)]);
- let port=start;
+ const reserved=new Set([...reservedPorts,inventory.subscriptionPort,Number(statusInfo.panel?.match(/:(\d+)(?:\/|$)/)?.[1]),...inventory.items.map(i=>i.port)]);
+ // Low ports are explicit choices only, including when cloning an inbound.
+ let port=start<1024?8443:start;
  while(reserved.has(port)||port>65535)port=port>=65535?1024:port+1;
  return port;
 }
@@ -521,8 +550,8 @@ function inboundFields(t,quick=false){
  const endpoint=(key,title,extra='')=>field(key,title,t[key],'text',dns+' placeholder="'+domain+'" '+extra);
  const suggestions=sniNames().filter(name=>!name.includes('*')).map(name=>`<option value="${esc(name)}"></option>`).join('');
  return pair(pick('protocol','Protocol',t.protocol||'vless',protocols),pick('network','Transport',t.network||'tcp',networksFor(t.protocol)))+
-  pair(field('port','Port',t.port||nextFreePort(),'number','min="1024" max="65535" '+(quick?'placeholder="Automatic"':'required')),
-   pick('tlsMin','Minimum TLS',t.tlsMin||'1.2',{'1.2':'TLS 1.2','1.3':'TLS 1.3'}))+
+  pair(inboundPortField('Port',t.port||nextFreePort(),quick),
+   pick('tlsMin','Minimum TLS',t.tlsMin||'1.2',{'1.2':'TLS 1.2','1.3':'TLS 1.3'}))+inboundPortHint+
   `<div id="networkOptions">
   ${check('vision','XTLS Vision',t.vision??quick)}
   <div class="native-pair" id="pathOptions">
@@ -547,6 +576,7 @@ function inboundFields(t,quick=false){
 }
 function wireTransport(form,t){
  const f=form.elements,{protocol,network,tlsMin,alpn}=f;
+ const updatePort=wireInboundPort(form,t.network);
  protocol.disabled=Boolean(t.clients?.length);
  f.sni.disabled=needsClientTLS();
  if(f.sni.disabled)f.sni.placeholder='Set up TLS first';
@@ -569,6 +599,7 @@ function wireTransport(form,t){
  f.fingerprint.onchange=updateResumption;
  const update=()=>{
   const net=network.value,proto=protocol.value,mode=connectionMode(proto,net);
+  updatePort();
   const hasPath=mode.host||mode.grpc,ss=proto==='shadowsocks';
   show(f.vision,mode.vision);show(f.path,hasPath);show(f.host,mode.host);show(f.authority,mode.grpc);
   show(f.multiMode,mode.grpc);
@@ -608,11 +639,11 @@ function wireTransport(form,t){
  network.onchange=update;
  update();
 }
-function transportPayload(data,row){
+function transportPayload(data,row,quick=false){
  const protocol=data.get('protocol')||row?.protocol,network=data.get('network');
  const mode=connectionMode(protocol,network);
  const value=key=>data.get(key)?.trim()||'';
- const result={protocol,network,port:Number(data.get('port')),path:mode.host||mode.grpc?value('path'):'',
+ const result={protocol,network,port:inboundPort(data,quick),path:mode.host||mode.grpc?value('path'):'',
   vision:mode.vision&&data.has('vision'),listen:value('listen'),rejectUnknownSni:data.has('rejectUnknownSni'),
   tlsMin:mode.hysteria?'1.3':data.get('tlsMin'),address:mode.shared?'':value('address'),sni:value('sni'),
   host:mode.host?value('host'):'',authority:mode.grpc?value('authority'):'',multiMode:mode.grpc&&data.has('multiMode'),
@@ -629,7 +660,7 @@ function recordPayload(data,row,user,asClient){
  return result;
 }
 function quickPayload(data){
- return {action:'quick-create',name:data.get('name').trim(),clientName:data.get('clientName').trim(),...transportPayload(data)};
+ return {action:'quick-create',name:data.get('name').trim(),clientName:data.get('clientName').trim(),...transportPayload(data,null,true)};
 }
 function quickForm(){
  if(needsClientTLS())return guide('clients');
@@ -709,15 +740,16 @@ function copyForm(row){
  update();
 }
 function clonePayload(data,row){
- return {action:'clone-inbound',id:row.id,name:data.get('name'),port:Number(data.get('port')),withClients:data.has('withClients'),
+ return {action:'clone-inbound',id:row.id,name:data.get('name'),port:inboundPort(data),withClients:data.has('withClients'),
   sessionResumption:canResumeTLS(row.protocol,row.network,row.fingerprint)&&data.has('sessionResumption')};
 }
 function cloneForm(row){
- editor('Clone '+row.name,field('name','New inbound name',row.name.slice(0,59)+' copy','text','maxlength="64" required')+
-  field('port','New port',nextFreePort(row.port+1),'number','min="1024" max="65535" required')+
+ const form=editor('Clone '+row.name,field('name','New inbound name',row.name.slice(0,59)+' copy','text','maxlength="64" required')+
+  inboundPortField('New port',nextFreePort(row.port+1))+inboundPortHint+
   (canResumeTLS(row.protocol,row.network,row.fingerprint)?sessionResumptionField(row):'')+check('withClients','Copy clients with new credentials'),
   'Clone inbound',data=>clonePayload(data,row),
   'Apply the copied access settings on a separate port with empty counters.');
+ wireInboundPort(form,row.network);
 }
 function importForm(){
  const form=editor('Import inbound',hint('Paste a Nodal inbound export or choose its JSON file. Review the name, port and enabled clients before importing.')+
