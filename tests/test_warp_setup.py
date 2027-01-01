@@ -141,7 +141,7 @@ class Setup(unittest.TestCase):
                 cli.run(cli.parser().parse_args(['warp','setup']))
         self.run.assert_not_called()
 
-    def consumer(self,choice,unlimited=True):
+    def consumer(self,choice,unlimited=True,initial=None,status='Disconnected'):
         self.input.side_effect=[choice]
         self.hide.side_effect=['test-key-12345']
         calls=[]
@@ -150,10 +150,20 @@ class Setup(unittest.TestCase):
                 return
             self.assertEqual(args[:3],['/usr/bin/warp-cli','--no-ansi','--no-paginate'])
             self.assertEqual(kwargs['stderr'],ws.subprocess.DEVNULL)
-            calls.append(args[3:])
+            # Fresh setup needs explicit consent on each noninteractive CLI call.
+            if not self.which.return_value:
+                self.assertEqual(args[3],'--accept-tos')
+                calls.append(args[4:])
+            else:
+                self.assertNotIn('--accept-tos',args)
+                calls.append(args[3:])
             output=b'Success'
             if args[-1]=='settings':
-                output=b'(User)  Mode: WarpProxy on port 40000\n'
+                output=b'(consumer overrides)    Mode: WarpProxy on port 40000\n(network policy) WARP tunnel protocol: MASQUE\n'
+                if initial and ['mode','proxy'] not in calls:
+                    output=initial
+            if args[-1]=='status':
+                output=('Status update: '+status+'\nReason: Manual Disconnection\n').encode()
             if args[-2:]==['registration','show']:
                 paid=unlimited and any('license' in arg for arg in calls)
                 output=b'Account type: Unlimited\nLicense: test-key-12345' if paid else b'Account type: Free'
@@ -166,7 +176,7 @@ class Setup(unittest.TestCase):
         with patch.object(ws,'_install') as install:
             ws.setup(lambda _:True)
         install.assert_called_once()
-        self.assertEqual(calls[0],['--accept-tos','registration','new'])
+        self.assertEqual(calls[0],['registration','new'])
         self.assertIn(['mode','proxy'],calls)
         self.assertIn(['proxy','port','40000'],calls)
         self.assertIn(['tunnel','protocol','set','MASQUE'],calls)
@@ -211,6 +221,49 @@ class Setup(unittest.TestCase):
         self.assertEqual(calls[-1],['connect'])
         self.assertIn(['registration','license','test-key-12345'],calls)
 
+    def test_resume_disconnected_consumer(self):
+        ws.ROOT.mkdir()
+        self.which.return_value='/usr/bin/warp-cli'
+        calls=self.consumer('2',initial=b'(default)       Mode: Warp\n(network policy) WARP tunnel protocol: MASQUE\n')
+        with patch.object(ws.socket,'socket'),patch.object(ws,'_install',side_effect=AssertionError):
+            ws.setup(lambda _:True)
+        self.assertNotIn(['registration','new'],calls)
+        self.assertIn(['mode','proxy'],calls)
+        self.assertIn(['proxy','port','40000'],calls)
+        self.assertIn(['tunnel','protocol','set','MASQUE'],calls)
+        self.assertEqual(calls[-1],['connect'])
+        self.compare.assert_called_once()
+
+    def test_resume_declined_active_and_custom_profiles_untouched(self):
+        ws.ROOT.mkdir()
+        self.which.return_value='/usr/bin/warp-cli'
+        for source,status in [('default','Connected'),('consumer overrides','Disconnected'),
+                              ('default','Disconnected')]:
+            calls=self.consumer('2',initial=f'({source}) Mode: Warp'.encode(),status=status)
+            ws.setup(lambda _:False)
+            self.assertTrue(all(call in (['settings'],['registration','show'],['status']) for call in calls))
+        self.hide.assert_not_called()
+        self.compare.assert_not_called()
+
+    def test_resume_rechecks_state_before_switch(self):
+        ws.ROOT.mkdir()
+        self.which.return_value='/usr/bin/warp-cli'
+        calls=self.consumer('2',initial=b'(default) Mode: Warp')
+        with patch.object(ws,'_existing_mode',side_effect=['resume',None]),self.assertRaisesRegex(ValueError,'state changed'):
+            ws.setup(lambda _:True)
+        self.assertFalse(calls)
+
+    def test_ambiguous_or_wrong_proxy_is_refused(self):
+        for text in ['Mode: WarpProxy on port 40001', 'Ignored Mode: WarpProxy on port 40000',
+                     'Mode: Warp\nMode: WarpProxy on port 40000']:
+            self.assertFalse(ws._proxy_mode(text))
+
+    def test_safe_step_error(self):
+        self.run.return_value=SimpleNamespace(returncode=1,stdout=b'secret',stderr=b'secret')
+        with self.assertRaisesRegex(ValueError,'local proxy mode') as error:
+            ws._client('mode','proxy')
+        self.assertNotIn('secret',str(error.exception))
+
     def test_existing_zero_trust_untouched(self):
         ws.ROOT.mkdir()
         (ws.ROOT/'mdm.xml').write_text('existing')
@@ -226,7 +279,7 @@ class Setup(unittest.TestCase):
                               ws.subprocess.TimeoutExpired(['test-key-12345'],35)]
         for _ in range(2):
             with self.assertRaises(ValueError) as error:
-                ws._activate_plus()
+                ws._activate_plus(ws._client)
             self.assertNotIn('test-key',str(error.exception))
         self.assertNotIn('test-key',self.stdout.getvalue())
 
@@ -238,5 +291,5 @@ class Setup(unittest.TestCase):
         self.fetch.assert_not_called()
         self.hide.side_effect=ws.getpass.GetPassWarning()
         with self.assertRaisesRegex(ValueError,'hide input'):
-            ws._activate_plus()
+            ws._activate_plus(ws._client)
         self.run.assert_not_called()
