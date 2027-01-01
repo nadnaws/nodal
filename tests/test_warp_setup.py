@@ -32,8 +32,53 @@ class Setup(unittest.TestCase):
         self.hide=stack.enter_context(patch.object(ws.getpass,'getpass',side_effect=['user.access','sensitive&hidden']))
         self.input=stack.enter_context(patch('builtins.input',side_effect=['3','test-team']))
         stack.enter_context(patch('socket.create_connection'))
-        stack.enter_context(patch.object(ws.platform,'freedesktop_os_release',return_value={'ID':'ubuntu','VERSION_CODENAME':'jammy'}))
+        self.arch=stack.enter_context(patch.object(ws.platform,'machine',return_value='x86_64'))
+        self.release=stack.enter_context(patch.object(ws.platform,'freedesktop_os_release',
+            return_value={'ID':'ubuntu','VERSION_ID':'22.04','VERSION_CODENAME':'jammy'}))
         self.fetch=stack.enter_context(patch.object(ws.subprocess,'check_output',side_effect=[b'key',b'valid key']))
+
+    def test_resolute_and_lts_minimal_images(self):
+        for version, code in [('22.04','jammy'),('24.04','noble'),('26.04','resolute')]:
+            self.release.return_value={'ID':'ubuntu','VERSION_ID':version}
+            self.assertEqual(ws._suite(),code)
+            self.release.return_value['VERSION_CODENAME']=code
+            self.assertEqual(ws._suite(),code)
+
+    def test_stonking_plus_requires_opt_in(self):
+        self.release.return_value={'ID':'ubuntu','VERSION_ID':'26.10','VERSION_CODENAME':'stonking'}
+        self.input.side_effect=['2']
+        confirm=Mock(return_value=False)
+        ws.setup(confirm)
+        confirm.assert_called_once()
+        self.hide.assert_not_called()
+        self.fetch.assert_not_called()
+        self.run.assert_not_called()
+        self.assertFalse(ws.REPO.exists())
+        with self.assertRaisesRegex(ValueError,'26.10'):
+            ws._install()
+        calls=self.consumer('2')
+        command=self.run.side_effect
+        self.run.side_effect=lambda args,**kw: command(args,**kw) if args[0]!='apt-get' else None
+        confirm=Mock(side_effect=[True,True])
+        ws.setup(confirm)
+        self.assertEqual(confirm.call_count,2)
+        self.assertIn('https://pkg.cloudflareclient.com/ resolute main',ws.REPO.read_text())
+        self.assertIn('cloudflare-mesh',str(self.run.call_args_list))
+        self.assertEqual(calls[-1],['connect'])
+        self.compare.assert_called_once()
+
+    def test_unknown_or_mismatched_platform_stops_before_secrets(self):
+        for distro,version,code,arch in [('ubuntu','26.10','stonking','aarch64'),
+                ('ubuntu','26.10','resolute','x86_64'),('ubuntu','26.04','stonking','x86_64'),
+                ('ubuntu','27.04','unknown','x86_64'),('debian','13','trixie','x86_64')]:
+            self.release.return_value={'ID':distro,'VERSION_ID':version,'VERSION_CODENAME':code}
+            self.arch.return_value=arch
+            self.input.side_effect=['3']
+            with self.assertRaisesRegex(ValueError,'WARP setup unavailable'):
+                ws.setup(lambda _:True)
+        self.hide.assert_not_called()
+        self.run.assert_not_called()
+        self.fetch.assert_not_called()
 
     def test_fresh_headless_proxy(self):
         with patch.object(ws.ROOT.__class__,'lstat',return_value=SimpleNamespace(st_uid=0,st_mode=0o040700)):

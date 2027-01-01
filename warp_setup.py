@@ -32,11 +32,30 @@ def _create(path, data, mode):
         os.link(tmp.name, path)
 
 
-def _install():
+def _suite(confirm=None):
     release = platform.freedesktop_os_release()
-    code = release.get('VERSION_CODENAME')
-    if release.get('ID') != 'ubuntu' or code not in ('jammy','noble'):
-        raise ValueError('Use the official Cloudflare One Client installer on this OS.')
+    distro = release.get('ID')
+    version = release.get('VERSION_ID')
+    code = release.get('VERSION_CODENAME') or release.get('UBUNTU_CODENAME')
+    arch = platform.machine().lower()
+    if distro == 'ubuntu' and arch in ('x86_64', 'aarch64', 'arm64'):
+        supported = {'22.04': 'jammy', '24.04': 'noble', '26.04': 'resolute'}
+        if version in supported and code in (None, supported[version]):
+            return supported[version]
+        if (version, code, arch) == ('26.10', 'stonking', 'x86_64') and confirm:
+            print('Ubuntu 26.10 is outside Cloudflare’s supported releases.')
+            print('Experimental setup uses Cloudflare’s signed 26.04 (resolute) repository for the client and its updates.')
+            print('Ubuntu package sources stay on 26.10. Decline to leave the server unchanged.')
+            return 'resolute' if confirm('Use this compatibility option?') else None
+    raise ValueError(f'WARP setup unavailable on {distro} {version} ({code}, {arch}). '
+                     'Use Ubuntu 22.04, 24.04 or 26.04 LTS on AMD64 or ARM64.')
+
+
+def _install(code=None):
+    if code is None:
+        code = _suite()
+    if code not in ('jammy', 'noble', 'resolute'):
+        raise ValueError('Unknown Cloudflare package suite.')
     apt = ['apt-get','-o','DPkg::Lock::Timeout=120','-o','Acquire::Retries=3']
     install = [*apt,'install','--no-install-recommends','--no-remove','-y']
     source = f'deb [signed-by={KEY}] {URL} {code} main\n'.encode()
@@ -154,9 +173,9 @@ def _activate_plus():
     print('Cloudflare confirmed WARP+ Unlimited.')
 
 
-def _consumer(plan,existing):
+def _consumer(plan,existing,suite):
     if not existing:
-        _install()
+        _install(suite)
         subprocess.run(['systemctl','enable','--now','warp-svc'],check=True)
         _client('registration','new',accept=True)
         _client('mode','proxy')
@@ -203,7 +222,11 @@ def setup(confirm):
     plan={'1':'free','2':'plus','3':'team'}.get(choice)
     if not plan or (existing and plan=='team'):
         raise ValueError('Choose a listed option.')
+    suite = None
     if not existing:
+        suite = _suite(confirm)
+        if not suite:
+            return
         print('This installs the signed Cloudflare client in Local proxy mode on 127.0.0.1:40000.')
         print('Cloudflare is managed separately and survives Nodal uninstall and purge. No Nodal route changes.')
     if plan=='team':
@@ -213,7 +236,7 @@ def setup(confirm):
             return
         team=input('Zero Trust team name: ').strip().lower()
         data=_profile(team,_private('Service token Client ID: '),_private('Service token Client Secret: '))
-        _install()
+        _install(suite)
         _save(data)
         subprocess.run(['systemctl','enable','warp-svc'],check=True)
         subprocess.run(['systemctl','restart','warp-svc'],check=True)
@@ -227,7 +250,7 @@ def setup(confirm):
                 return
         elif not confirm('Continue with this consumer registration and connect the local proxy?'):
             return
-        _consumer(plan,existing)
+        _consumer(plan,existing,suite)
     print('Waiting for local proxy enrollment…')
     for _ in range(30):
         try:

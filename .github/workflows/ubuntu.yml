@@ -1,11 +1,11 @@
 name: Nodal Ubuntu acceptance
 on:
   push:
-    branches: [ci/nodal-082-ubuntu]
+    branches: [ci/nodal-083-ubuntu]
 permissions:
   contents: read
 concurrency:
-  group: nodal-ubuntu-082
+  group: nodal-ubuntu-083
   cancel-in-progress: true
 jobs:
   validate:
@@ -78,13 +78,13 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p /tmp/build
-          cp /tmp/nodal-install.sh /tmp/build/nodal-install-0.8.2.sh
-          git archive --format=zip --prefix=Nodal-Standalone-0.8.2/ -o /tmp/build/Nodal-Standalone-0.8.2.zip HEAD
+          cp /tmp/nodal-install.sh /tmp/build/nodal-install-0.8.3.sh
+          git archive --format=zip --prefix=Nodal-Standalone-0.8.3/ -o /tmp/build/Nodal-Standalone-0.8.3.zip HEAD
           (cd /tmp/build && sha256sum *.sh *.zip | tee SHA256SUMS)
       - uses: actions/upload-artifact@v4
         if: matrix.os == 'ubuntu-24.04'
         with:
-          name: nodal-082
+          name: nodal-083
           retention-days: 2
           compression-level: 0
           path: /tmp/build/
@@ -94,3 +94,31 @@ jobs:
         run: |
           sudo systemctl show nodal -p ActiveState -p Result -p ExecMainStatus || true
           sudo journalctl -u nodal.service -n 40 --no-pager -o cat || true
+  warp-package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    strategy:
+      fail-fast: false
+      matrix:
+        release: ['26.04', '26.10']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check signed client and CLI in a clean Ubuntu container without enrolling
+        run: |
+          docker run --rm -i -v "$PWD:/src:ro" -w /src -e DEBIAN_FRONTEND=noninteractive ubuntu:${{ matrix.release }} bash -seu <<'BASH'
+          cat /etc/os-release
+          apt-get update
+          apt-get install --no-install-recommends -y python3 curl ca-certificates gpg
+          sha256sum /etc/apt/sources.list.d/ubuntu.sources > /tmp/sources.sha
+          python3 -B -c 'import warp_setup as w; suite=w._suite(lambda _:True); assert suite=="resolute"; w._install(suite)'
+          sha256sum --check /tmp/sources.sha
+          apt-get check
+          dpkg-query -W cloudflare-mesh
+          warp-cli --version
+          warp-cli registration license --help | grep -F '<KEY>'
+          warp-cli mode --help | grep -F 'proxy:'
+          warp-cli tunnel protocol set --help | grep -F MASQUE
+          warp-svc --version
+          BASH

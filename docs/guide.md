@@ -26,10 +26,10 @@ Use `sudo nodal menu --plain` for the classic list. The list also appears automa
 Use an interactive shell on Ubuntu Server 22.04 or 24.04 with systemd 249+, tar, gzip, Bash and coreutils. The installer prepares Python 3, OpenSSL, CA certificates and Certbot before PIN setup. If packages are missing it needs access to Ubuntu mirrors. It enables Universe if APT cannot find Certbot. The Ubuntu Certbot timer is enabled for automatic renewal. An existing Certbot installation is reused. The installer contains Linux AMD64 and ARM64 builds. Check the SHA-256 digest against a trusted copy before running with administrator privileges.
 
 ```bash
-sudo bash nodal-install-0.8.2.sh
+sudo bash nodal-install-0.8.3.sh
 ```
 
-From an extracted source archive, use `sudo bash install.sh` instead. To check a self-contained package without installing it, use `bash nodal-install-0.8.2.sh --verify-only`. This tests integrity, not publisher identity. The first installation prompts twice for a six-digit PIN. An upgrade of a marked standalone installation reuses the verifier, settings, client credentials and usage records. Back up before upgrading. A fresh installation starts the service and enables autostart.
+From an extracted source archive, use `sudo bash install.sh` instead. To check a self-contained package without installing it, use `bash nodal-install-0.8.3.sh --verify-only`. This tests integrity, not publisher identity. The first installation prompts twice for a six-digit PIN. An upgrade of a marked standalone installation reuses the verifier, settings, client credentials and usage records. Back up before upgrading. A fresh installation starts the service and enables autostart.
 
 After the startup check, the installer offers setup for missing HTTPS and client TLS identities. Rerun `sudo nodal setup` at any time. The panel has its own IP access policy and PIN. Clients use their own ports, even when both services share a certificate. Declining client TLS leaves clients disabled until setup is complete.
 
@@ -138,7 +138,9 @@ WARP is optional. A standard install or update does not install the Cloudflare c
 
 #### Set up the local proxy on Ubuntu
 
-1. In an interactive SSH terminal run `sudo nodal warp setup` or choose **10 → WARP outbound → Set up local proxy**. On a fresh Ubuntu 22.04 or 24.04 server, choose one of the three options below. Allow outbound UDP for MASQUE. Keep TCP 40000 closed to the public.
+The WARP installer uses [Cloudflare’s signed APT repository](https://developers.cloudflare.com/cloudflare-one/team-and-resources/devices/cloudflare-one-client/download/linux-package-repository/) for Ubuntu 22.04, 24.04 and 26.04 LTS. **Ubuntu 26.10 on x86-64 is experimental.** Cloudflare does not list this release. Setup asks first before using Cloudflare’s 26.04 repository for the client and subsequent updates. Your Ubuntu repositories remain on 26.10. Press Enter to cancel without changes. Leave routing on Direct until verification passes.
+
+1. In an interactive SSH terminal run `sudo nodal warp setup` or choose **10 → WARP outbound → Set up local proxy**. Choose one of the three options below. Allow outbound UDP for MASQUE. Keep TCP 40000 closed to the public.
    - **1 · WARP Free** registers a consumer device. No license or service token is required.
    - **2 · WARP+ Unlimited** registers a consumer device and applies your existing subscription. In the 1.1.1.1 mobile app, open **Settings → Account → Key**. Enter it only at the hidden terminal prompt. Nodal checks that Cloudflare reports an Unlimited account before connecting. A failed activation stops setup. Rerun setup on the consumer proxy to retry. See [Cloudflare’s Linux instructions](https://developers.cloudflare.com/warp-client/get-started/linux/).
    - **3 · Zero Trust** requires a team name and a service token. Follow the [headless enrollment guide](https://developers.cloudflare.com/cloudflare-one/tutorials/deploy-client-headless-linux/). Under **Team & Resources → Devices → Management → Device enrollment permissions**, attach a **Service Auth** policy limited to the token. Give setup your team name without the Cloudflare suffix, Client ID and Client Secret.
@@ -239,7 +241,7 @@ The SNI suggestions come from the installed client certificate. Keep SNI blank t
 | Configure subscriptions | `sudo nodal subscriptions 9443` or `sudo nodal subscriptions 0` |
 | Back up and restore | `sudo nodal backup`, `sudo nodal backups`, `sudo nodal restore /absolute/backup.json --yes` (replace the path) |
 | Manage optional routing data | `sudo nodal geo status`, `sudo nodal geo install geoip /absolute/geoip.dat --sha256 HEX --yes`. Use `geosite` for domain data. |
-| Apply a trusted local upgrade | `sudo nodal update /absolute/nodal-install-0.8.2.sh --sha256 HEX --yes`. Replace `HEX` with the trusted installer digest. |
+| Apply a trusted local upgrade | `sudo nodal update /absolute/nodal-install-0.8.3.sh --sha256 HEX --yes`. Replace `HEX` with the trusted installer digest. |
 | Remove the program and service | `sudo nodal uninstall --yes` retains data, settings, account, optional databases and backups for reinstallation. Review Certbot hooks separately. |
 
 Backups contain the PIN verifier, client secrets, state, settings and TLS private keys in recoverable form. Keep them root-owned, mode 0600, and encrypt off-host copies. Restore replaces the current data and saves a pre-restore backup. Keep the original Geo files and any Certbot account and renewal data separately. Avoid sharing logs or exported links publicly.
