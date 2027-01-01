@@ -1,0 +1,27 @@
+name: Check Ubuntu Cloudflare CLI support
+on:
+  push:
+    branches: [ci/nodal-082-warp-cli]
+permissions:
+  contents: read
+jobs:
+  cli:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Inspect supported commands without registering or connecting
+        run: |
+          set -eu
+          sudo env DEBIAN_FRONTEND=noninteractive /usr/bin/python3 -B -c 'import warp_setup; warp_setup._install()'
+          warp-cli --version
+          warp-cli --help
+          warp-cli registration --help
+          warp-cli registration license --help
+          warp-cli mode --help
+          warp-cli proxy --help
+          warp-cli proxy port --help
+          warp-cli tunnel protocol set --help
+          test ! -e /var/lib/cloudflare-warp/mdm.xml
