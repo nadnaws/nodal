@@ -30,7 +30,7 @@ class Setup(unittest.TestCase):
         self.which=stack.enter_context(patch.object(ws.shutil,'which',return_value=None))
         self.compare=stack.enter_context(patch.object(ws.warp,'compare',return_value=trace()))
         self.hide=stack.enter_context(patch.object(ws.getpass,'getpass',side_effect=['user.access','sensitive&hidden']))
-        stack.enter_context(patch('builtins.input',return_value='test-team'))
+        self.input=stack.enter_context(patch('builtins.input',side_effect=['3','test-team']))
         stack.enter_context(patch('socket.create_connection'))
         stack.enter_context(patch.object(ws.platform,'freedesktop_os_release',return_value={'ID':'ubuntu','VERSION_CODENAME':'jammy'}))
         self.fetch=stack.enter_context(patch.object(ws.subprocess,'check_output',side_effect=[b'key',b'valid key']))
@@ -94,4 +94,104 @@ class Setup(unittest.TestCase):
              patch.object(cli,'read_file',return_value=b'{"items":[{"port":40000}]}'):
             with self.assertRaisesRegex(ValueError,'40000'):
                 cli.run(cli.parser().parse_args(['warp','setup']))
+        self.run.assert_not_called()
+
+    def consumer(self,choice,unlimited=True):
+        self.input.side_effect=[choice]
+        self.hide.side_effect=['test-key-12345']
+        calls=[]
+        def command(args,**kwargs):
+            if args[0]=='systemctl':
+                return
+            self.assertEqual(args[:3],['/usr/bin/warp-cli','--no-ansi','--no-paginate'])
+            self.assertEqual(kwargs['stderr'],ws.subprocess.DEVNULL)
+            calls.append(args[3:])
+            output=b'Success'
+            if args[-1]=='settings':
+                output=b'(User)  Mode: WarpProxy on port 40000\n'
+            if args[-2:]==['registration','show']:
+                paid=unlimited and any('license' in arg for arg in calls)
+                output=b'Account type: Unlimited\nLicense: test-key-12345' if paid else b'Account type: Free'
+            return SimpleNamespace(stdout=output,returncode=0)
+        self.run.side_effect=command
+        return calls
+
+    def test_personal_plus(self):
+        calls=self.consumer('2')
+        with patch.object(ws,'_install') as install:
+            ws.setup(lambda _:True)
+        install.assert_called_once()
+        self.assertEqual(calls[0],['--accept-tos','registration','new'])
+        self.assertIn(['mode','proxy'],calls)
+        self.assertIn(['proxy','port','40000'],calls)
+        self.assertIn(['tunnel','protocol','set','MASQUE'],calls)
+        self.assertIn(['registration','license','test-key-12345'],calls)
+        self.assertEqual(calls[-2:],[['settings'],['connect']])
+        self.assertEqual(calls.count(['registration','show']),2)
+        self.assertNotIn('test-key',self.stdout.getvalue())
+        self.assertFalse(ws.ROOT.exists())
+        self.compare.assert_called_once()
+
+    def test_personal_free_no_secrets(self):
+        calls=self.consumer('1')
+        with patch.object(ws,'_install'):
+            ws.setup(lambda _:True)
+        self.hide.assert_not_called()
+        self.assertEqual(calls[-2:],[['settings'],['connect']])
+        self.compare.assert_called_once()
+
+    def test_no_silent_free_fallback(self):
+        calls=self.consumer('2',unlimited=False)
+        with patch.object(ws,'_install'), self.assertRaisesRegex(ValueError,'Unlimited'):
+            ws.setup(lambda _:True)
+        self.assertNotIn(['connect'],calls)
+        self.compare.assert_not_called()
+
+    def test_fail_closed_on_non_proxy(self):
+        self.input.side_effect=['2']
+        with patch.object(ws,'_install'),patch.object(ws,'_client',return_value='Mode: Warp') as command:
+            with self.assertRaisesRegex(ValueError,'Refusing to connect'):
+                ws.setup(lambda _:True)
+            self.assertFalse(any(c.args==('connect',) for c in command.call_args_list))
+        self.hide.assert_not_called()
+        self.compare.assert_not_called()
+
+    def test_existing_personal_proxy_upgrades_without_reregistering(self):
+        ws.ROOT.mkdir()
+        self.which.return_value='/usr/bin/warp-cli'
+        calls=self.consumer('2')
+        with patch.object(ws,'_install',side_effect=AssertionError):
+            ws.setup(lambda _:True)
+        self.assertFalse(any('new' in args or '--accept-tos' in args for args in calls))
+        self.assertEqual(calls[-1],['connect'])
+        self.assertIn(['registration','license','test-key-12345'],calls)
+
+    def test_existing_zero_trust_untouched(self):
+        ws.ROOT.mkdir()
+        (ws.ROOT/'mdm.xml').write_text('existing')
+        self.which.return_value='/usr/bin/warp-cli'
+        ws.setup(None)
+        self.input.assert_not_called()
+        self.run.assert_not_called()
+        self.assertEqual((ws.ROOT/'mdm.xml').read_text(),'existing')
+
+    def test_secret_not_echoed_by_failure_or_timeout(self):
+        self.hide.side_effect=['test-key-12345','test-key-12345']
+        self.run.side_effect=[SimpleNamespace(returncode=1,stderr=b'test-key-12345'),
+                              ws.subprocess.TimeoutExpired(['test-key-12345'],35)]
+        for _ in range(2):
+            with self.assertRaises(ValueError) as error:
+                ws._activate_plus()
+            self.assertNotIn('test-key',str(error.exception))
+        self.assertNotIn('test-key',self.stdout.getvalue())
+
+    def test_decline_terms_and_no_echo_fallback(self):
+        self.input.side_effect=['2']
+        ws.setup(lambda _:False)
+        self.hide.assert_not_called()
+        self.run.assert_not_called()
+        self.fetch.assert_not_called()
+        self.hide.side_effect=ws.getpass.GetPassWarning()
+        with self.assertRaisesRegex(ValueError,'hide input'):
+            ws._activate_plus()
         self.run.assert_not_called()

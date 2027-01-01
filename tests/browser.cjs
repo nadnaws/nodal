@@ -284,7 +284,7 @@ async function warpRouting(width,route,tab,submit){
  await tab('outbounds');
  assert.equal(await page('window.warpCalls.length'),width===1440?0:1);
  await click('.warp-panel summary');
- assert.match(await page("document.querySelector('.warp-panel').innerText"),/sudo nodal warp setup.*127\.0\.0\.1:40000.*sudo nodal warp check/s);
+ assert.match(await page("document.querySelector('.warp-panel').innerText"),/WARP Free.*WARP\+ Unlimited.*Zero Trust.*sudo nodal warp setup.*127\.0\.0\.1:40000.*sudo nodal warp check/s);
  await route('compare');
  await until("document.querySelector('#warpResult')?.innerText.includes('WARP on')",'WARP trace');
  assert.equal(await page('window.warpCalls.length'),width===1440?1:2);

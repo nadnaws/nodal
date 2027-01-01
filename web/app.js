@@ -1266,7 +1266,7 @@ function warpPanel(data){
  ${problem?hint(problem):''}
  ${added&&all>=0?hint('Rule '+(all+1)+' matches all remaining TCP. Place more specific rules above it.'):''}
  <details class="fold"><summary>Server setup and limits</summary><div>
- ${hint('Set up the official Cloudflare One Client over SSH. A new install needs a Zero Trust team and a service token authorized for enrollment.')}
+ ${hint('Choose WARP Free, WARP+ Unlimited or Zero Trust over SSH. Enter license keys only at the hidden terminal prompt.')}
  <code>sudo nodal warp setup</code>
  ${hint('Choose Local proxy mode with MASQUE over HTTP/3. Allow outbound UDP for MASQUE and keep SOCKS5 on 127.0.0.1:40000. Verify with')}
  <code>sudo nodal warp check</code>
@@ -1305,7 +1305,7 @@ function warpForm(data,revision){
  const added=hasWarp(data),tcp=catchAll(data,'tcp'),udp=catchAll(data,'udp');
  if(added&&tcp>=0)return routeAction('route:tab:rules');
  const form=editForm(added?'Route remaining TCP':'Add Cloudflare WARP',
-  hint('Use the Cloudflare One Client in Local proxy mode with MASQUE at 127.0.0.1:40000. Requests time out after 10 seconds.')+
+  hint('Use the Cloudflare client in Local proxy mode with MASQUE at 127.0.0.1:40000. Requests time out after 10 seconds.')+
   (added?'':hint('Adding the outbound alone leaves routing unchanged. For selected traffic, add TCP rules in Rules.'))+
   (tcp>=0?hint('Rule '+(tcp+1)+' already matches all remaining TCP. Edit it in Rules.'):
    (added?'':check('routeTCP','Route remaining TCP through WARP'))+

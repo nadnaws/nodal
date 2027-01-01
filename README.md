@@ -34,7 +34,7 @@ Open **Routing → Network health** to see [TCP latency and retransmissions](doc
 
 ## Optional Cloudflare WARP
 
-Direct remains the default. To try a different exit for selected TCP connections, follow the [Cloudflare WARP setup guide](docs/guide.md#cloudflare-warp). You need a Cloudflare One enrollment or an existing Local proxy. **Routing → Outbounds → Compare exits** checks the host and the local proxy before you apply rules.
+Direct remains the default. To try a different exit for selected TCP connections, follow the [Cloudflare WARP setup guide](docs/guide.md#cloudflare-warp). Run `sudo nodal warp setup` and choose **1** for WARP Free, **2** for WARP+ Unlimited or **3** for Zero Trust. The consumer plans do not need a team or service token. **Routing → Outbounds → Compare exits** checks the host and the local proxy before you apply rules.
 
 ## Update
 
