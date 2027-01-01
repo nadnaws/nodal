@@ -441,12 +441,14 @@ class RouteMonitor:
         with store.lock:
             self._sync(store.data.get('routing',{}))
             sticky = self.sticky.view(store)
+            guard = getattr(store.core,'warp_guard',None)
+            warp_view = guard.snapshot() if guard and store.core.running() else None
             rows = [dict(row) for row in self.rows.values()]
             if not store.core.running():
                 for row in rows:
                     row.update(upRate=0, downRate=0, alive=None, latencyMs=None)
         geo = status()
-        return dict(outbounds=rows, sticky=sticky, geo=dict(enabled=geo['enabled'],updatedAt=geo['lastSuccess']//1000))
+        return dict(outbounds=rows, sticky=sticky, warpGuard=warp_view, geo=dict(enabled=geo['enabled'],updatedAt=geo['lastSuccess']//1000))
 
     def health_view(self, store):
         with store.lock:

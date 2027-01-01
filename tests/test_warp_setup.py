@@ -1,4 +1,4 @@
-"""Simulate a fresh service-token enrollment. Never install packages here."""
+"""Simulate WARP enrollment and local health checks without touching the host."""
 import contextlib
 import io
 from pathlib import Path
@@ -130,8 +130,81 @@ class Setup(unittest.TestCase):
             result=trace()
             result[which].update(change)
             self.compare.return_value=result
-            with self.assertRaises(ValueError):
+            with self.assertRaises(ValueError) as error:
                 ws.check()
+            if which == 'warp' and (not result['warp']['ok'] or not result['warp']['warp']):
+                self.assertIn('sudo nodal warp health', str(error.exception))
+
+    def test_health_is_local_filtered_and_redacted(self):
+        fatal = b'proxy: Socks greeting failed and connection error is fatal error=Fatal(StreamLimitHit)\n'
+        replies = {
+            ('/usr/bin/warp-cli','--no-ansi','--no-paginate','status'):
+                b'Status update: Connected\nDevice ID: sensitive-id\n',
+            ('/usr/bin/warp-cli','--no-ansi','--no-paginate','registration','show'):
+                b'Account type: Unlimited\nLicense: sensitive-license\n',
+            ('ss','-Hnlt4','src','127.0.0.1:40000'):
+                b'LISTEN 0 128 127.0.0.1:40000 0.0.0.0:*\n',
+            ('ss','-Hnt4','state','established','dst','127.0.0.1:40000'):
+                b'0 0 127.0.0.1:48001 127.0.0.1:40000\n0 0 127.0.0.1:48002 127.0.0.1:40000\n',
+            ('journalctl','-u','warp-svc.service','--since','10 minutes ago','-n','2000',
+             '--no-pager','--quiet','-o','cat'):
+                fatal * 2 + b'caused by: Fatal(StreamLimitHit)\ntrace: StreamLimitHit\n'
+                b'proxy: Socks greeting failed and connection error is fatal error=Fatal(Other)\n'
+                b'connect to upstream timed out sensitive-host\nDisconnected(InternalTunnelError)\n'
+                b'Disconnected(Manual)\n'
+        }
+        def command(args, **kwargs):
+            self.assertEqual(kwargs['stdin'], ws.subprocess.DEVNULL)
+            self.assertEqual(kwargs['stderr'], ws.subprocess.DEVNULL)
+            self.assertLessEqual(kwargs['timeout'], 5)
+            return SimpleNamespace(returncode=0, stdout=replies.pop(tuple(args)))
+        self.run.side_effect = command
+        cli.run(cli.parser().parse_args(['warp','health']))
+        self.assertFalse(replies)
+        self.compare.assert_not_called()
+        ws.socket.create_connection.assert_not_called()
+        output = self.stdout.getvalue()
+        self.assertIn('Connected', output)
+        self.assertIn('WARP+ Unlimited', output)
+        self.assertIn('Listening on 127.0.0.1:40000  yes', output)
+        self.assertIn('Established TCP connections to 127.0.0.1:40000 (all processes)  2', output)
+        self.assertIn('StreamLimitHit)  2', output)
+        self.assertIn('Upstream connection timeouts  1', output)
+        self.assertIn('InternalTunnelError)  1', output)
+        self.assertIn('Reduce concurrent connections', output)
+        for value in ('sensitive', '48001', 'Fatal(Other)', 'caused by'):
+            self.assertNotIn(value, output)
+
+    def test_health_missing_tools_timeouts_and_failed_journal(self):
+        self.run.side_effect = [FileNotFoundError(), ws.subprocess.TimeoutExpired(['sensitive'], 4),
+                                FileNotFoundError(), FileNotFoundError(),
+                                SimpleNamespace(returncode=1, stdout=b'sensitive-journal')]
+        ws.health()
+        output = self.stdout.getvalue()
+        self.assertIn('WARP status  unavailable    Plan  unavailable', output)
+        self.assertIn('Listening on 127.0.0.1:40000  unavailable', output)
+        self.assertIn('(all processes)  unavailable', output)
+        self.assertIn('Journal unavailable', output)
+        self.assertNotIn('StreamLimitHit', output)
+        self.assertNotIn('sensitive', output)
+
+    def test_health_menu_empty_journal_and_disconnected(self):
+        self.input.side_effect = ['3']
+        self.run.side_effect = [SimpleNamespace(returncode=0, stdout=row) for row in (
+            b'Status update: Disconnected\nReason: sensitive-id\n',
+            b'Account type: sensitive-team\n', b'', b'', b'')]
+        cli.menu_action(cli.parser(), 'WARP outbound', 'warp')
+        output = self.stdout.getvalue()
+        self.assertIn('Disconnected', output)
+        self.assertIn('Plan  unknown', output)
+        self.assertNotIn('sensitive', output)
+        self.assertIn('Listening on 127.0.0.1:40000  no', output)
+        self.assertIn('(all processes)  0', output)
+        self.assertIn('StreamLimitHit)  0', output)
+        self.assertIn('Verify warp-svc', output)
+        self.assertNotIn('refused new streams', output)
+        self.compare.assert_not_called()
+        self.assertEqual(cli.parser().parse_args(['warp']).action, 'check')
 
     def test_cli_port_conflict(self):
         with patch.object(cli,'exclusive',return_value=contextlib.nullcontext()), \

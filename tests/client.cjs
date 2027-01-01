@@ -53,6 +53,39 @@ async function testWarp(){
  assert.deepEqual(pool,{tag:'warp-failover',strategy:'roundRobin',selector:['warp'],fallbackTag:'internet'});
  assert.deepEqual(open.rules,[...original.rules,{network:'udp',outboundTag:'deny'},{network:'tcp',balancerTag:pool.tag}]);
  validate(open);
+ const guarded={privacy:true,recovery:true,limit:32};
+ validate({...draft,warpSettings:guarded});
+ validate({...open,warpSettings:{limit:4}});
+ assert.equal(read('warpSettings('+JSON.stringify(open)+')').privacy,false);
+ assert.throws(()=>validate({...original,warpSettings:guarded}),/WARP outbound/);
+ for(const value of [null,[],false,{limit:3},{limit:129},{limit:5.5},{limit:'32'},{privacy:0},{recovery:'true'},{unknown:1}]){
+  assert.throws(()=>validate({...draft,warpSettings:value}));
+ }
+ for(const change of [{},{selector:['warp','internet'],fallbackTag:'deny'},{selector:['internet'],fallbackTag:'warp'}]){
+  assert.throws(()=>validate({...open,warpSettings:guarded,balancers:[{...pool,...change}]}),/privacy/);
+ }
+ const configure=(data,query)=>read('warpDraft('+JSON.stringify(data)+',new URLSearchParams('+JSON.stringify('limit=12&recovery=on&'+query)+'))');
+ assert.throws(()=>configure(draft,'warpMode=domain'),/domain/);
+ assert.throws(()=>configure(draft,'warpMode=clients'),/client/);
+ assert.throws(()=>configure({...closed,rules:[...closed.rules,original.rules[0]]},'warpMode=domain&domain=example.org'),/existing rule/);
+ assert.throws(()=>configure({...draft,rules:[{network:'tcp',outboundTag:'internet'}]},'warpMode=clients&clients=abc'),/existing rule/);
+ const selected=configure(closed,'warpMode=domain&domain=Example.org,example.org&privacy=on&directFailover=on&blockUDP=on');
+ assert.deepEqual(selected.rules,[...original.rules,{network:'tcp',outboundTag:'warp',domain:['domain:example.org']},
+  {network:'udp',outboundTag:'deny',domain:['domain:example.org']}]);
+ assert.deepEqual(selected.balancers,original.balancers);
+ assert.deepEqual(selected.warpSettings,{...guarded,limit:12});
+ const migrated=configure(open,'warpMode=clients&clients=abc');
+ assert.deepEqual(migrated.balancers,open.balancers);
+ assert.deepEqual(migrated.rules,[...open.rules.slice(0,-1),{...open.rules.at(-1),clients:['abc']}]);
+ const hardened=configure(open,'warpMode=keep&privacy=on');
+ assert.deepEqual(hardened.balancers,[...original.balancers,{...pool,fallbackTag:'deny'}]);
+ validate(hardened);
+ assert.equal(run('warpHealth(null)'),'');
+ const guard={state:'recovering',active:3,limit:32,effectiveLimit:8,queued:1,peak:26,rejected:8,disconnects:1,lastReason:'<img>',latencyMs:0,checkedAt:1700000000000,retryIn:6,privacy:true,recovery:true,recoveries:2};
+ const status=run('warpHealth('+JSON.stringify(guard)+')');
+ assert.match(status,/Recovering · retry in 6 s.*3 \/ 8.*reduced from 32.*&lt;img&gt;.*0 ms/s);
+ assert.doesNotMatch(status,/<img>/);
+ assert.deepEqual(read('routes()'),original);
  for(const network of [undefined,'udp','tcp,udp']){
   for(const target of [{outboundTag:'warp'},{balancerTag:pool.tag}]){
    const rules=[{...target,port:'443',network,enabled:false}];

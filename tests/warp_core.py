@@ -1,4 +1,5 @@
 """Check WARP routing through the packaged Xray and a loopback-only SOCKS5 relay."""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import http.client
 import http.server
@@ -29,6 +30,8 @@ class Origin(http.server.BaseHTTPRequestHandler):
             return
         peer = self.client_address[0]
         self.server.hits.append(peer)
+        if self.path == '/hold' and not self.server.release.wait(4):
+            return
         self.send_response(200)
         self.send_header('Content-Length', str(len(peer)))
         self.end_headers()
@@ -88,7 +91,10 @@ def live(binary, stack):
         stack.callback(server.shutdown)
         return server
 
-    proxy = start(Proxy(WARP, Relay), down=threading.Event(), ports=set(), refused=[])
+    def start_proxy(ports):
+        return start(Proxy(WARP, Relay), down=threading.Event(), ports=ports, refused=[])
+
+    proxy = start_proxy(set())
     selected, pooled, other = [start(http.server.ThreadingHTTPServer((LOCAL, 0), Origin), hits=[])
                                for _ in range(3)]
     proxy.ports.update(s.server_port for s in (selected, pooled, other))
@@ -112,19 +118,22 @@ def live(binary, stack):
         config['inbounds'] = [dict(tag='fixture', protocol='http', port=port, listen=LOCAL, settings={})]
         core.apply(config)
 
-    def check(target, expected):
-        before = len(target.hits)
+    def request(target, path='/traffic'):
         conn = http.client.HTTPConnection(LOCAL, port, timeout=5)
         conn.set_tunnel(LOCAL, target.server_port)
         try:
-            conn.request('GET', '/traffic')
+            conn.request('GET', path)
             response = conn.getresponse()
             assert response.status == 200, response.status
-            peer = response.read().decode()
+            return response.read().decode()
         except (http.client.RemoteDisconnected, ConnectionResetError):
-            peer = None
+            return None
         finally:
             conn.close()
+
+    def check(target, expected):
+        before = len(target.hits)
+        peer = request(target)
         assert peer == expected, (target.server_port, expected, peer)
         assert target.hits[before:] == ([] if expected is None else [expected]), target.hits
 
@@ -167,6 +176,63 @@ def live(binary, stack):
     check(selected, RELAY_IP)
     check(pooled, RELAY_IP)
     print('PASS: WARP refusal fails closed, explicit direct fallback and monitored recovery')
+
+    # Start with fresh guard counters and no pool or background observatory probes.
+    core.stop()
+    store.data['routing'] = dict(
+        outbounds=[dict(tag='warp', protocol='warp')],
+        warpSettings=dict(limit=4, privacy=True, recovery=True),
+        rules=[dict(network='tcp', port=str(selected.server_port), outboundTag='warp')])
+    apply(store.config(store.data))
+    guard = core.warp_guard
+    selected.hits.clear()
+    selected.release = threading.Event()
+
+    def wait_guard(ready):
+        deadline = time.monotonic() + 2
+        while True:
+            stats = guard.snapshot()
+            if ready(stats):
+                return stats
+            assert time.monotonic() < deadline, (stats, selected.hits)
+            time.sleep(.01)
+
+    # Hold four real responses open. The fifth request must reach the guard
+    # without reaching the origin, while an unrelated request can still finish.
+    with ThreadPoolExecutor(max_workers=5) as clients:
+        try:
+            held = [clients.submit(request, selected, '/hold') for _ in range(4)]
+            wait_guard(lambda s: s['active'] == 4 and len(selected.hits) == 4)
+            excess = clients.submit(request, selected)
+            stats = wait_guard(lambda s: s['queued'] or s['rejected'])
+            assert stats['limit'] == stats['active'] == stats['peak'] == 4, stats
+            check(other, LOCAL)
+            assert selected.hits == [RELAY_IP] * 4, selected.hits
+        finally:
+            selected.release.set()
+        assert [f.result() for f in held] == [RELAY_IP] * 4
+        # Xray can retry a rejected connection after a slot becomes available.
+        peer = excess.result()
+        assert peer in (None, RELAY_IP), peer
+        assert selected.hits == [RELAY_IP] * (4 if peer is None else 5), selected.hits
+    stats = wait_guard(lambda s: not s['active'] and not s['queued'])
+    assert stats['peak'] == 4, stats
+    assert peer == RELAY_IP or stats['rejected'], stats
+    print('PASS: four concurrent WARP tunnels, bounded overflow and independent direct traffic')
+
+    # Disappear at the TCP layer, unlike the per-destination SOCKS refusal above.
+    proxy.shutdown()
+    proxy.server_close()
+    check(selected, None)
+    check(other, LOCAL)
+    assert guard.snapshot()['disconnects'] > stats['disconnects'], guard.snapshot()
+    start_proxy(proxy.ports)
+    deadline = time.monotonic() + 5
+    while (peer := request(selected)) is None:
+        assert time.monotonic() < deadline, guard.snapshot()
+        time.sleep(.1)
+    assert peer == RELAY_IP and set(selected.hits) == {RELAY_IP}, selected.hits
+    print('PASS: WARP listener loss and automatic recovery without direct leakage')
 
 
 if __name__ == '__main__':

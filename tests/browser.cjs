@@ -296,19 +296,23 @@ async function warpRouting(width,route,tab,submit){
  await dismiss();
  assert(!await page("document.body.innerText.includes('192.0.2.34')"));
  await route('warp');
- assert(await page("!!document.querySelector('#warpOptions[hidden]')&&!document.querySelector('[name=routeTCP]').checked"));
+ assert(await page("!!document.querySelector('#warpOptions[hidden]')&&document.querySelector('[name=warpMode]').value==='keep'"));
  await submit();
  const base=await preview(),index=base.outbounds.length-1;
  assert.deepEqual(base.outbounds[index],{protocol:'warp',tag:'warp'});
+ assert.deepEqual(base.warpSettings,{limit:32,privacy:true,recovery:true});
  assert.equal(base.rules.length,2);
  assert.equal(base.balancers.length,1);
  assert(!JSON.stringify(base).includes('192.0.2.34'));
  assert(await page(`!!document.querySelector('[data-action="route:test:tag:${index}"]:disabled')`));
  await route('remove:outbounds:'+index);
- assert(!(await preview()).outbounds.some(o=>o.protocol==='warp'));
+ const removed=await preview();
+ assert(!removed.outbounds.some(o=>o.protocol==='warp')&&!('warpSettings' in removed));
  await route('warp');
  if(width===1440){
-  await click('#record [name=routeTCP]');
+  await input('#record [name=warpMode]','all','change');
+  assert(await page("document.querySelector('#record [name=directFailover]').disabled"));
+  await click('#record [name=privacy]');
   for(const name of ['blockUDP','directFailover']){
    assert(!await page("document.querySelector('#record [name="+name+"]').checked"));
    await click('#record [name='+name+']');
@@ -317,7 +321,17 @@ async function warpRouting(width,route,tab,submit){
   const draft=await preview();
   assert.deepEqual(draft.rules.slice(-2),[{network:'udp',outboundTag:'deny'},{network:'tcp',balancerTag:'warp-failover'}]);
   assert.deepEqual(draft.balancers.at(-1),{tag:'warp-failover',strategy:'roundRobin',selector:['warp'],fallbackTag:'internet'});
-  assert(!await page(`document.querySelector('.warp-panel [data-action="route:warp"]')`));
+  assert.equal(draft.warpSettings.privacy,false);
+  await route('warp');
+  await input('#record [name=warpMode]','domain','change');
+  await input('#record [name=domain]','Example.org, full:www.example.net');
+  await click('#record [name=privacy]');
+  await input('#record [name=limit]','16');
+  await submit();
+  const hybrid=await preview();
+  assert.deepEqual(hybrid.rules,[...draft.rules.slice(0,-1),{...draft.rules.at(-1),domain:['domain:example.org','full:www.example.net']}]);
+  assert.equal(hybrid.balancers.at(-1).fallbackTag,'deny');
+  assert.deepEqual(hybrid.warpSettings,{limit:16,privacy:true,recovery:true});
  }else{
   await submit();
   await tab('rules');
@@ -334,8 +348,20 @@ async function warpRouting(width,route,tab,submit){
   assert.deepEqual(draft.rules,[...base.rules,{network:'tcp',outboundTag:'warp',domain:['domain:example.org']}]);
   await tab('outbounds');
   await route('warp');
+  await input('#record [name=warpMode]','all','change');
   await submit();
   assert.deepEqual((await preview()).rules,[...draft.rules,{network:'tcp',outboundTag:'warp'}]);
+  await route('warp');
+  await input('#record [name=warpMode]','clients','change');
+  await click('#record [name=clients]');
+  const client=await page("document.querySelector('#record [name=clients]:checked').value");
+  await click('#record [name=blockUDP]');
+  await click('#record [name=recovery]');
+  assert(await page("document.querySelector('#layer').scrollWidth<=document.querySelector('#layer').clientWidth+1"));
+  await submit();
+  const selected=await preview();
+  assert.deepEqual(selected.rules,[...draft.rules,{network:'tcp',outboundTag:'warp',clients:[client]},{network:'udp',outboundTag:'deny',clients:[client]}]);
+  assert.equal(selected.warpSettings.recovery,false);
  }
  await route('remove:outbounds:'+index);
  assert.match(await page("document.querySelector('#dialog-title').innerText"),/WARP is in use/);

@@ -137,9 +137,10 @@ def install(first=True,any_ip=False,bootstrap=False):
     assert run('systemctl','is-enabled','nodal')=='enabled'
     assert run('stat','-c','%a:%U','/etc/nodal/pin')=='600:root'
     assert run('stat','-c','%a:%U','/etc/nodal/nodal.conf')=='600:root'
-    assert '0.8.4' in run(cli,'version')
+    assert '0.8.5' in run(cli,'version')
     assert 'setup' in run(cli,'warp','--help')
-    assert all(Path('/opt/nodal',module).is_file() for module in ('warp.py','warp_setup.py'))
+    assert 'Listening on 127.0.0.1:40000' in run(cli,'warp','health')
+    assert all(Path('/opt/nodal',module).is_file() for module in ('warp.py','warp_guard.py','warp_setup.py'))
     assert 'Daily updates: disabled' in run(cli,'geo','status')
     assert run('systemctl','is-enabled','nodal-geo-update.timer',ok=False)=='disabled'
     control=Path('/run/nodal/xray.sock')

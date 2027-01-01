@@ -502,6 +502,7 @@ class Core:
         self.child=None
         self.applied=None
         self.journal=False
+        self.warp_guard=None
 
     def running(self):
         return self.child is not None and self.child.poll() is None
@@ -521,8 +522,28 @@ class Core:
         self.child=None
         self.applied=None
 
+        if self.warp_guard is not None:
+            self.warp_guard.close()
+            self.warp_guard=None
+
+    def _runtime(self,config,*,validate=False):
+        # Keep credentials and the ephemeral local endpoint out of the state,
+        # configuration preview, API and backups. Only Xray reads the runtime file.
+        if '_nodalWarp' not in config:
+            return config
+        runtime=copy.deepcopy(config)
+        runtime.pop('_nodalWarp')
+        if not validate:
+            require(self.warp_guard is not None,'WARP stream guard is unavailable.')
+            outbound=next(item for item in runtime['outbounds'] if item['tag']=='warp')
+            outbound['settings']['servers']=[self.warp_guard.endpoint()]
+        return runtime
+
     def launch(self,config):
-        atomic(self.file,config)
+        if '_nodalWarp' in config:
+            from warp_guard import WarpGuard
+            self.warp_guard=WarpGuard(config['_nodalWarp'], [row['port'] for row in config['inbounds']])
+        atomic(self.file,self._runtime(config))
         # Xray binds gRPC in a goroutine. A failed listen can otherwise leave the
         # stats API healthy while a newly created profile is unreachable.
         # A stale filesystem socket can survive SIGKILL. Never replace a live
@@ -569,7 +590,7 @@ class Core:
             return
         candidate=self.file.with_suffix('.check.json')
         try:
-            atomic(candidate,config)
+            atomic(candidate,self._runtime(config,validate=True))
             subprocess.run([self.binary,'run','-test','-c',str(candidate)],
                            capture_output=True,check=True,timeout=6)
         except (OSError,subprocess.SubprocessError):
@@ -583,7 +604,7 @@ class Core:
             raise Invalid('Xray could not bind the new listener. Check port availability.',503) from None
         if live:
             try:
-                atomic(self.file,config)
+                atomic(self.file,self._runtime(config))
             except OSError:
                 self.stop()
                 self.launch(old)

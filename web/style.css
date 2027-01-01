@@ -950,6 +950,11 @@ html[data-theme=dark] .live-catalog .lc-badge[data-protocol=shadowsocks] {--lc-c
 .warp-panel code{font:13px/1.5 var(--ui-mono);user-select:all}
 .warp-panel .actions+.hint{font-size:13px;margin-top:10px}
 #warpOptions{padding:14px;gap:12px;border-radius:14px;background:var(--well)}
+.warp-health{margin-top:14px;background:var(--fill);padding:16px;border-radius:16px;font-size:14px;font-variant-numeric:tabular-nums}
+.warp-health .hint{font-size:13px;margin:6px 0 0}
+.warp-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,92px),1fr));gap:12px 6px;margin:14px 0}
+.warp-metrics small{color:var(--sub);font-size:12px}
+.warp-metrics strong{display:block;font-size:18px;font-weight:570;letter-spacing:-.02em;margin-top:3px}
 #warpResult small{margin-top:4px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .route-grab{display:grid;place-items:center;align-self:stretch;min-height:38px;width:29px;cursor:grab;color:var(--muted);touch-action:none;user-select:none;-webkit-user-select:none}
 .route-grab svg{pointer-events:none}

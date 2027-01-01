@@ -42,7 +42,8 @@ LIVE = Path('/etc/letsencrypt/live')
 UNIT = 'nodal.service'
 UNIT_PATH = Path('/etc/systemd/system') / UNIT
 COMMAND = Path('/usr/local/bin/nodal')
-PROGRAM = ('access.py', 'routing.py', 'diagnostics.py', 'health.py', 'dashboard.py', 'quality.py', 'warp.py', 'warp_setup.py', 'sticky.py', 'compatibility.py', 'revisions.py', 'geo_updates.py', 'cli.py', 'purge.py',
+PROGRAM = ('access.py', 'routing.py', 'diagnostics.py', 'health.py', 'dashboard.py', 'quality.py',
+           'warp.py', 'warp_setup.py', 'warp_guard.py', 'sticky.py', 'compatibility.py', 'revisions.py', 'geo_updates.py', 'cli.py', 'purge.py',
            'hostmenu.py', 'terminal_ui.py', 'hotcore.py', 'telemetry.py', 'control.py', 'server.py',
            'engine.py', 'metrics.py',
            'qrcodegen.py', 'configure-tls.sh', 'prerequisites.sh', 'xray', 'LICENSE-Xray',
@@ -693,6 +694,7 @@ Nodal {VERSION} · Host administration
     sudo nodal cloudflare-check
     sudo nodal warp setup
     sudo nodal warp check
+    sudo nodal warp health
     sudo nodal certbot panel --help
     sudo nodal allow any
     sudo nodal panel-off
@@ -910,6 +912,8 @@ def run(args):
                 if not shutil.which('warp-cli') and not warp_setup.ROOT.exists():
                     available(warp.PORT,False)
                 warp_setup.setup(confirm)
+        elif args.action == 'health':
+            warp_setup.health()
         else:
             warp_setup.check()
     elif command == 'cloudflare-check':
@@ -997,8 +1001,9 @@ def parser():
         if name == 'setup':
             command.add_argument('--any-ip', action='store_true',
                                  help='Allow any IPv4 source on the PIN-protected HTTPS panel')
-    commands.add_parser('warp', help='Set up the optional local WARP proxy or compare HTTPS exits').add_argument(
-        'action',choices=('check','setup'),nargs='?',default='check')
+    commands.add_parser('warp', help='Set up WARP, compare HTTPS exits or inspect proxy health').add_argument(
+        'action', choices=('check','setup','health'), nargs='?', default='check',
+        help='check compares exits (default), setup configures WARP and health reads local status and recent errors')
     commands.add_parser('base-path', help='Change the HTTPS web base path or reset with /').add_argument('slug')
     logs = commands.add_parser('logs', help='Read the service journal')
     logs.add_argument('-n', '--lines', type=int, default=60)
@@ -1601,7 +1606,8 @@ def menu_action(p, title, command, ui=None):
         if not command:
             return
     if command == 'warp':
-        action=submenu('WARP outbound', (('Compare exits','check'), ('Set up local proxy','setup')), ui)
+        action=submenu('WARP outbound', (('Compare exits','check'), ('Set up local proxy','setup'),
+                                        ('Proxy health and recent errors','health')), ui)
         if action:
             run(p.parse_args(['warp',action]))
         return

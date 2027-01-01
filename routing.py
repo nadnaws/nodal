@@ -13,7 +13,7 @@ STICKY_COOLDOWN = 120
 STICKY_MARGIN_MS = 25
 TAG = re.compile(r'[a-zA-Z0-9_-]{1,48}')
 ROUTING_FIELDS = ('dns dnsRules dnsCache dnsFallback adaptiveDns hosts ipStrategy outbounds '
-                  'rules balancers probeInterval split autoBenchmark')
+                  'rules balancers probeInterval split autoBenchmark warpSettings')
 
 
 def keys(obj, allowed):
@@ -209,8 +209,24 @@ def configure(result,state):
     tcp_only=set()
     if any(row['protocol']=='warp' for row in cfg.get('outbounds',[])):
         tcp_only.add('warp')
-        tcp_only.update(pool['tag'] for pool in cfg.get('balancers',[])
-                        if 'warp' in pool['selector'] or pool.get('fallbackTag')=='warp')
+        related = [pool for pool in cfg.get('balancers',[])
+                   if 'warp' in pool['selector'] or pool.get('fallbackTag')=='warp']
+        tcp_only.update(pool['tag'] for pool in related)
+        settings = cfg.get('warpSettings', {})
+        keys(settings,'limit recovery privacy')
+        # Preserve explicitly configured failover on upgrades. New rules can
+        # opt into privacy only if every possible WARP pool exit is private.
+        safe = all(p['selector']==['warp'] and p.get('fallbackTag','deny')=='deny' for p in related)
+        private = boolean(settings.get('privacy',safe))
+        require(not private or safe,'Privacy mode requires WARP-only balancers with no direct fallback.')
+        if private:
+            for pool in result['routing'].get('balancers',[]):
+                if pool['tag'] in tcp_only:
+                    pool['fallbackTag']='deny'
+        result['_nodalWarp'] = dict(limit=integer(settings.get('limit',32),4,128),
+                                    recovery=boolean(settings.get('recovery',True)), privacy=private)
+    else:
+        require('warpSettings' not in cfg,'Add the WARP outbound before configuring protection.')
     rules=array(cfg.get('rules',[]),256)
     if not rules:
         return
@@ -264,5 +280,5 @@ def redacted(obj):
         return [redacted(x) for x in obj]
     if isinstance(obj,dict):
         return {k:'[redacted]' if k.lower() in ('id','password','secret','privatekey','token','pass','auth','key','user')
-                else redacted(v) for k,v in obj.items()}
+                else redacted(v) for k,v in obj.items() if k!='_nodalWarp'}
     return obj

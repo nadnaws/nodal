@@ -1,4 +1,4 @@
-"""Host-only enrollment for a fresh Cloudflare One Local proxy installation."""
+"""Host-only enrollment and diagnostics for the local Cloudflare WARP proxy."""
 from functools import partial
 import getpass
 import os
@@ -117,7 +117,8 @@ def check():
             print(label,' unavailable')
     proxy=result['warp']
     if not proxy['ok'] or not proxy['warp']:
-        raise ValueError('WARP unverified. Check warp-cli status, Local proxy mode, outbound UDP and enrollment.')
+        raise ValueError('WARP unverified. Run sudo nodal warp health to check for stream limits and tunnel errors. '
+                         'Verify Local proxy mode, outbound UDP and enrollment before applying WARP rules.')
     direct=result['direct']
     if not direct['ok'] or direct['warp'] or direct['ip']==proxy['ip']:
         raise ValueError('The host exit is unavailable or already proxied. Check host routing before applying rules.')
@@ -133,7 +134,7 @@ def _private(prompt):
             raise ValueError('Could not hide input. Use an interactive SSH terminal.') from None
 
 
-def _client(*args, accept=False):
+def _client(*args, accept=False, timeout=35):
     # Never return the vendor's stderr, command line or account dump to a caller's log.
     cmd=['/usr/bin/warp-cli','--no-ansi','--no-paginate']
     step = {('registration','new'):'device registration', ('registration','show'):'account lookup',
@@ -145,7 +146,7 @@ def _client(*args, accept=False):
         cmd.append('--accept-tos')
     try:
         result=subprocess.run([*cmd,*args],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL,timeout=35,env={'PATH':'/usr/bin:/bin','LC_ALL':'C','HOME':'/root'})
+                              stderr=subprocess.DEVNULL,timeout=timeout,env={'PATH':'/usr/bin:/bin','LC_ALL':'C','HOME':'/root'})
     except (OSError,subprocess.SubprocessError):
         raise ValueError(f'Cloudflare {step} timed out or is unavailable. Check warp-svc and try again.') from None
     if result.returncode:
@@ -163,6 +164,67 @@ def _account(client):
     if not match:
         return None
     return 'free' if match[1].lower()=='free' else 'plus'
+
+
+def _read_health(*args):
+    """Use only local read-only tools. Unavailable observations must stay distinct from zero."""
+    try:
+        result = subprocess.run(list(args), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, timeout=4,
+                                env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C'})
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode:
+        return None
+    return result.stdout.decode('utf-8', 'replace').splitlines()
+
+
+def health():
+    """Summarize local observations without opening a stream or printing account or log data."""
+    client = partial(_client, timeout=4)
+    status = plan = 'unavailable'
+    try:
+        match = re.search(r'(?im)^Status update:[ \t]*(Connected|Disconnected|Connecting|Disconnecting|Paused)\b',
+                          client('status'))
+        status = match[1].capitalize() if match else 'unknown'
+    except ValueError:
+        pass
+    try:
+        plan = {'free':'WARP Free', 'plus':'WARP+ Unlimited'}.get(_account(client), 'unknown')
+    except ValueError:
+        pass
+    print(f'WARP status  {status}    Plan  {plan}')
+
+    # Filter in ss so neither the accepted ends of local connections nor unrelated sockets count.
+    target = f'{warp.HOST}:{warp.PORT}'
+    listeners = _read_health('ss', '-Hnlt4', 'src', target)
+    sockets = _read_health('ss', '-Hnt4', 'state', 'established', 'dst', target)
+    listening = 'unavailable' if listeners is None else 'yes' if listeners else 'no'
+    active = 'unavailable' if sockets is None else len(sockets)
+    print(f'Listening on {target}  {listening}')
+    print(f'Established TCP connections to {target} (all processes)  {active}')
+
+    lines = _read_health('journalctl', '-u', 'warp-svc.service', '--since', '10 minutes ago',
+                         '-n', '2000', '--no-pager', '--quiet', '-o', 'cat')
+    print('warp-svc in the last 10 minutes (up to 2,000 recent entries)')
+    if lines is None:
+        print('  Journal unavailable')
+    else:
+        # The same failure can also be mentioned in follow-up traces.
+        fatal = 'Socks greeting failed and connection error is fatal error=Fatal(StreamLimitHit)'
+        limits = sum(fatal in line for line in lines)
+        timeouts = sum('connect to upstream timed out' in line.lower() for line in lines)
+        disconnects = sum('Disconnected(InternalTunnelError)' in line for line in lines)
+        print(f'  Fatal SOCKS greetings (StreamLimitHit)  {limits}')
+        print(f'  Upstream connection timeouts  {timeouts}')
+        print(f'  Tunnel disconnect messages (InternalTunnelError)  {disconnects}')
+        if limits:
+            print('WARP refused new streams. Reduce concurrent connections or narrow the WARP rules, '
+                  'then run sudo nodal warp check.')
+        if timeouts or disconnects:
+            print('Check outbound UDP and MASQUE connectivity from this host.')
+    if listening == 'no' or status == 'Disconnected':
+        print('Verify warp-svc is running and Local proxy mode uses port 40000.')
 
 
 def _proxy_mode(settings):
