@@ -142,6 +142,77 @@ class WireTests(unittest.TestCase):
                 self.assertEqual(health._measure('paths', health.PATHS[1]), health.FAILED)
 
 
+class AdaptiveDnsTests(unittest.TestCase):
+    def setUp(self):
+        self.health = health.Health()
+        self.addCleanup(self.health._pool.shutdown)
+        self.a, self.b, self.c = '1.1.1.1', '8.8.8.8', '9.9.9.9'
+        self.cfg = dict(dns=[self.a, self.b], adaptiveDns=True)
+        clock = patch('health.time.monotonic', return_value=100)
+        self.now = clock.start()
+        self.addCleanup(clock.stop)
+        self.health._probe = Mock(side_effect=lambda targets, deadline: {
+            key: (self.values.get(key[1]), None, None) for key in targets})
+
+    def sample(self, *latencies):
+        self.now.return_value += 5
+        self.values = dict(zip(self.cfg['dns'], latencies))
+        self.values[self.c] = 0.1  # Domain-only resolver must never enter the defaults.
+        return self.health.run(self.cfg).get('adaptiveDns')
+
+    def test_opt_in_freshness_and_immutable_proposal(self):
+        self.health.tick(self.cfg)
+        self.health._probe.assert_not_called()
+        self.cfg.pop('adaptiveDns')
+        self.assertIsNone(self.sample(90, 10))
+        self.cfg['adaptiveDns'] = True
+        self.assertEqual(self.sample(90, 10)['order'], [self.a, self.b])
+        suggestion = self.sample(90, 10)
+        self.assertEqual(suggestion['current'], [self.a, self.b])
+        self.assertEqual(suggestion['order'], [self.b, self.a])
+        suggestion['current'].clear()
+        suggestion['order'].clear()
+        self.assertEqual(self.cfg['dns'], [self.a, self.b])
+        self.assertEqual(self.health.view()['adaptiveDns']['order'], [self.b, self.a])
+        self.now.return_value += 901
+        self.assertEqual(self.health.view()['adaptiveDns']['order'], [self.a, self.b])
+        self.assertEqual(self.sample(90, 10)['order'], [self.a, self.b])
+        self.assertNotIn('adaptiveDns', self.health.view(dict(self.cfg, adaptiveDns=False)))
+
+    def test_margin_jitter_and_single_outlier(self):
+        def compare(a, b):
+            for pair in zip(a, b):
+                proposal = self.sample(*pair)
+            return proposal['order']
+        self.assertEqual(compare([20]*3, [11]*3), [self.a, self.b])
+        self.assertEqual(compare([20]*3, [10]*3), [self.b, self.a])
+        self.assertEqual(compare([40]*3, [5, 40, 5]), [self.a, self.b])
+        self.assertEqual(compare([5, 300, 5], [20]*3), [self.a, self.b])
+        self.assertEqual(compare([40, 41, 40], [10, 11, 10]), [self.b, self.a])
+
+    def test_failed_and_recovering_resolvers(self):
+        self.sample(3, 50)
+        self.sample(3, 50)
+        self.assertEqual(self.sample(None, 50)['order'], [self.a, self.b])
+        self.assertEqual(self.sample(None, 50)['order'], [self.b, self.a])
+        self.assertEqual(self.sample(3, None)['order'], [self.a, self.b])
+        self.assertEqual(self.sample(None, None)['order'], [self.a, self.b])
+        self.assertEqual(self.sample(None, 50)['order'], [self.a, self.b])
+
+    def test_only_defaults_and_unchanged_transport_priority(self):
+        first, second, _ = health.HTTPS_DNS
+        self.cfg.update(dns=[first, self.a, second, self.b], dnsRules=[dict(server=self.c)])
+        for _ in range(3):
+            proposal = self.sample(95, 40, 50, 5)
+        self.assertEqual(proposal['order'], [second, self.b, first, self.a])
+        for settings in (dict(dnsFallback=False), dict(dns=[first, self.a]),
+                         dict(dns=[self.a, self.b, self.a]), dict(dns=[]),
+                         dict(dns=[first, second, health.HTTPS_DNS[2]])):
+            cfg = dict(self.cfg, **settings)
+            with self.subTest(settings=settings):
+                self.assertEqual(self.health.view(cfg)['adaptiveDns']['order'], cfg['dns'])
+
+
 class HealthTests(unittest.TestCase):
     def setUp(self):
         self.health = health.Health()

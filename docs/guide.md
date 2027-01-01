@@ -26,10 +26,10 @@ Use `sudo nodal menu --plain` for the classic list. The list also appears automa
 Use an interactive shell on Ubuntu Server 22.04 or 24.04 with systemd 249+, tar, gzip, Bash and coreutils. The installer prepares Python 3, OpenSSL, CA certificates and Certbot before PIN setup. If packages are missing it needs access to Ubuntu mirrors. It enables Universe if APT cannot find Certbot. The Ubuntu Certbot timer is enabled for automatic renewal. An existing Certbot installation is reused. The installer contains Linux AMD64 and ARM64 builds. Check the SHA-256 digest against a trusted copy before running with administrator privileges.
 
 ```bash
-sudo bash nodal-install-0.7.2.sh
+sudo bash nodal-install-0.8.0.sh
 ```
 
-From an extracted source archive, use `sudo bash install.sh` instead. To check a self-contained package without installing it, use `bash nodal-install-0.7.2.sh --verify-only`. This tests integrity, not publisher identity. The first installation prompts twice for a six-digit PIN. An upgrade of a marked standalone installation reuses the verifier, settings, client credentials and usage records. Back up before upgrading. A fresh installation starts the service and enables autostart.
+From an extracted source archive, use `sudo bash install.sh` instead. To check a self-contained package without installing it, use `bash nodal-install-0.8.0.sh --verify-only`. This tests integrity, not publisher identity. The first installation prompts twice for a six-digit PIN. An upgrade of a marked standalone installation reuses the verifier, settings, client credentials and usage records. Back up before upgrading. A fresh installation starts the service and enables autostart.
 
 After the startup check, the installer offers setup for missing HTTPS and client TLS identities. Rerun `sudo nodal setup` at any time. The panel has its own IP access policy and PIN. Clients use their own ports, even when both services share a certificate. Declining client TLS leaves clients disabled until setup is complete.
 
@@ -147,6 +147,25 @@ New names match a domain and its subdomains by default. Choose **Exact name only
 
 Choose **Sticky latency** for a pool with independent exits. Nodal holds one healthy exit for the whole pool, including new connections from different clients. By default, an alternative must be at least 25 ms faster after a 120-second cooldown. A failed member can be replaced on the next monitor update even during cooldown. The monitor reads Xray observations every five seconds. The configured probe interval affects how quickly a failure is detected. Stale observations release the selection to native lowest-latency routing. Without a configured fallback the pool defaults to blocking. Existing streams cannot move between exits.
 
+### Inbound TCP quality
+
+On **Overview** and **Inbounds**, the RTT beside an active TCP inbound is the mean smoothed round-trip time across its open TCP sockets. Select the inbound for a snapshot or open **Routing → Network health** for live readings. Nodal samples Linux socket statistics on demand, at most once every five seconds while the same listeners are active. It keeps aggregate values in memory without client addresses or browsing history.
+
+- **RTT** covers the connecting peer to this server. A relay can be the peer. DNS, application response time and the server’s onward route are separate measurements.
+- **Retransmits** counts retries over the lifetime of currently open sockets. A closing socket can lower the total. This count cannot tell you a packet loss percentage.
+- **In recovery** counts sockets showing loss, retransmission or congestion signals. **Window** is the average congestion window in TCP segments.
+- Idle, inactive, UDP-only and unavailable readings are distinct from a zero latency reading. Kernel restrictions can prevent measurement without affecting traffic.
+
+The dashboard fetches one inventory when it opens. Subsequent automatic refreshes request changed counters and new chart points. Configuration revisions trigger a full inventory refresh. A missing chart timestamp triggers a history refresh.
+
+### Adaptive DNS
+
+1. Open **Routing → DNS → Edit DNS**. Add at least two distinct default resolvers of the same transport, enable fallback and **Adaptive DNS recommendations**, then review and apply the draft.
+2. In **Network health**, run three checks within 15 minutes or configure five-minute automatic checks. These queries use the saved resolvers.
+3. If an alternative qualifies, choose **Use suggested order**. Review the DNS draft and apply it when convenient. Changing the runtime DNS configuration may restart Xray.
+
+A candidate must pass three checks. Nodal compares average latency plus jitter and keeps a healthy incumbent unless a candidate scores at least 10 ms better and wins at least two checks. Repeated failures or an unhealthy status remove that margin. The order preserves HTTPS and UDP positions, domain-specific rules and pinned defaults. Neither checks nor recommendations silently switch resolvers.
+
 ### Network health
 
 Open **Routing → Network health → Check now**. Nodal asks each distinct saved public resolver for the A record of `example.org`. It also measures TCP connect time, the TLS handshake and a complete HTTPS HEAD request to `one.one.one.one` separately over IPv4 and IPv6. This compares direct server paths. An IPv6 failure can mean that the server has no IPv6 route. An empty DNS list means no explicit resolver is configured. Outbound results come from the separate manual and balancer checks described above.
@@ -177,7 +196,7 @@ Nodal checks the published immutable releases of [V2Fly GeoIP](https://github.co
 
 ## Engine updates and accounting
 
-The client editor reports when an update applied live or required an Xray restart. Adding clients to a running, supported inbound and deleting an individual client can preserve other connections. Removing a client live denies new authentication. Already established streams may finish. To terminate them immediately, select **Restart Xray to end all active connections now** during deletion. This also disconnects other clients. Changes to active limits that revoke access, expiry, credential rotation, removing the last active account, transport changes and uncertain API responses can require a full restart.
+Nodal reports when an update applied live or required an Xray restart. It can bring one additional VLESS over TCP and TLS listener online while other listeners and settings remain unchanged. It checks for an occupied port before sending the live update. An uncertain response falls back to a full restart. Adding clients to a running, supported inbound and deleting an individual client can preserve other connections. Removing a client live denies new authentication. Already established streams may finish. To terminate them immediately, select **Restart Xray to end all active connections now** during deletion. This also disconnects other clients. Changes to active limits that revoke access, expiry, credential rotation, removing the last active account, transport changes and uncertain API responses can require a full restart.
 
 The engine samples cumulative counters every five seconds. On Ubuntu 24.04 with the optional distribution package `python3-grpcio`, it reuses a local gRPC connection. On Ubuntu 22.04 with Python 3.10, or if that package is unavailable, it uses the bundled Xray command over the same private socket. First use, quota-bearing traffic and scheduled resets are saved at sample time. Unlimited traffic is checkpointed every 30 seconds and on orderly shutdown or an edit. An abrupt shutdown can lose the latest uncheckpointed usage. A backup of the state file includes the last checkpoint.
 
@@ -195,7 +214,7 @@ The SNI suggestions come from the installed client certificate. Keep SNI blank t
 | Configure subscriptions | `sudo nodal subscriptions 9443` or `sudo nodal subscriptions 0` |
 | Back up and restore | `sudo nodal backup`, `sudo nodal backups`, `sudo nodal restore /absolute/backup.json --yes` (replace the path) |
 | Manage optional routing data | `sudo nodal geo status`, `sudo nodal geo install geoip /absolute/geoip.dat --sha256 HEX --yes`. Use `geosite` for domain data. |
-| Apply a trusted local upgrade | `sudo nodal update /absolute/nodal-install-0.7.2.sh --sha256 HEX --yes`. Replace `HEX` with the trusted installer digest. |
+| Apply a trusted local upgrade | `sudo nodal update /absolute/nodal-install-0.8.0.sh --sha256 HEX --yes`. Replace `HEX` with the trusted installer digest. |
 | Remove the program and service | `sudo nodal uninstall --yes` retains data, settings, account, optional databases and backups for reinstallation. Review Certbot hooks separately. |
 
 Backups contain the PIN verifier, client secrets, state, settings and TLS private keys in recoverable form. Keep them root-owned, mode 0600, and encrypt off-host copies. Restore replaces the current data and saves a pre-restore backup. Keep the original Geo files and any Certbot account and renewal data separately. Avoid sharing logs or exported links publicly.

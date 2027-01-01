@@ -73,6 +73,7 @@ class Tests(unittest.TestCase):
             self.assertNotIn(b'293000',content)
             self.assertNotIn(b'064928',content)
         req('/api/status',401)
+        req('/api/live/1/1/0',401)
         req('/api/ping',401)
         for url in ('/api/health','/api/report','/api/changes','/api/routing'):
             req(url,401)
@@ -90,7 +91,18 @@ class Tests(unittest.TestCase):
         t=json.loads(req('/api/unlock',payload={'pin':'064928'}))['token']
         self.assertEqual(json.loads(req('/api/ping',token=t)),{'ok':True})
         self.assertEqual(json.loads(req('/api/status',token=t))['host']['cores'],2)
-        self.assertEqual(json.loads(req('/api/inbounds',token=t))['state'],'ready')
+        first=json.loads(req('/api/inbounds',token=t))
+        self.assertEqual(first['state'],'ready')
+        srv.monitor.history.extend([[100,0,1,2],[105,2,1,0]])
+        path=f"/api/live/{first['revision']}/{first['cursor']}/"
+        live=json.loads(req(path+'100',token=t))
+        self.assertEqual(live['inventory']['updates'],[])
+        self.assertEqual(live['status']['host']['history'],[[105,2,1,0]])
+        self.assertEqual(live['status']['host']['since'],100)
+        reset=json.loads(req(path+'95',token=t))
+        self.assertNotIn('since',reset['status']['host'])
+        self.assertEqual(len(reset['status']['host']['history']),2)
+        req(path+'-1',404,token=t)
         self.assertEqual(json.loads(req('/api/routing',token=t))['outbounds'][0]['tag'],'internet')
         self.assertEqual(json.loads(req('/api/diagnose',payload={'routing':{}},token=t))['warnings'],[])
         req('/api/health',400,{'server':'example.org'},token=t)

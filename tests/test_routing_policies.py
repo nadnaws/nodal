@@ -3,9 +3,10 @@ import copy
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from test_engine import Fake, Invalid, Store, initial, sample
-from engine import RESERVED, client_email
+from engine import Core, RESERVED, client_email
 from routing import HTTPS_DNS, IP_STRATEGIES, PROBE_URL, redacted
 
 
@@ -18,6 +19,70 @@ def strategy(outbound):
 
 
 class ResolverPolicies(unittest.TestCase):
+    def test_adaptive_dns_is_only_a_preference(self):
+        policy=dict(dns=list(HTTPS_DNS),ipStrategy='ForceIP',dnsFallback=False,
+                    dnsRules=[dict(server=HTTPS_DNS[2],domains=['domain:example.org'])])
+        for enabled in (True,False):
+            self.assertEqual(compile_policy(**policy,adaptiveDns=enabled),compile_policy(**policy))
+            self.assertEqual(compile_policy(adaptiveDns=enabled),compile_policy())
+        for invalid in (0,1,'true',None,[],{}):
+            with self.subTest(value=invalid),self.assertRaises(Invalid):
+                compile_policy(adaptiveDns=invalid)
+        with self.assertRaises(Invalid):
+            compile_policy(adaptiveDns=True,ipStrategy='ForceIP',dns=['1.1.1.1'])
+
+    def test_adaptive_dns_no_restart_and_legacy_rollback(self):
+        with tempfile.TemporaryDirectory() as folder:
+            core=Fake()
+            store=Store(folder,core)
+            legacy=dict(dns=['1.1.1.1','9.9.9.9'])
+            enabled=dict(legacy,adaptiveDns=True)
+            store.change(dict(action='routing',confirmed=True,revision=1,routing=legacy))
+            # Exercise the real Core equality guard. No core check or launch is needed.
+            with patch.object(core,'apply',Core.apply.__get__(core)),patch('engine.subprocess.run') as run:
+                edit=store.change(dict(action='routing',confirmed=True,revision=2,routing=enabled))
+                run.assert_not_called()
+            restored=store.change(dict(action='rollback',confirmed=True,revision=3,target=edit['revision']))
+            self.assertEqual(store.data['routing'],legacy)
+            store=Store(folder,Fake())
+            self.assertNotIn('adaptiveDns',store.routes.health_view(store))
+            store.change(dict(action='rollback',confirmed=True,revision=4,target=restored['revision']))
+            self.assertEqual(store.data['routing'],enabled)
+            self.assertEqual(store.routes.health_view(store)['adaptiveDns']['current'],legacy['dns'])
+            self.assertNotIn('adaptiveDns',store.routes.report(store))
+            state=copy.deepcopy(store.data)
+            state['changes'][-1]['before']['adaptiveDns']='false'
+            with self.assertRaises(Invalid):
+                Store.validate_state(state)
+
+    def test_automatic_checks_only_propose_until_confirmed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store=Store(folder,Fake())
+            policy=dict(adaptiveDns=True,autoBenchmark=True,dns=list(HTTPS_DNS[:2]),
+                        ipStrategy='ForceIP',dnsRules=[dict(server=HTTPS_DNS[2],domains=['full:a.test'])])
+            store.change(dict(action='routing',confirmed=True,revision=1,routing=policy))
+            saved=store.path.read_bytes()
+            original=copy.deepcopy(store.core.applied)
+            timings=dict(zip(HTTPS_DNS,[90,25,1]))
+            def measure(kind,server):
+                return (timings.get(server),None,None)
+            try:
+                with patch('health._measure',measure),patch('health.time.monotonic') as clock:
+                    for now in (100,400,700):
+                        clock.return_value=now
+                        store.health.tick(policy)
+                    suggestion=store.routes.health_view(store)['adaptiveDns']
+            finally:
+                store.health._pool.shutdown()
+            self.assertEqual(suggestion['order'],list(reversed(HTTPS_DNS[:2])))
+            self.assertEqual(store.path.read_bytes(),saved)
+            self.assertEqual(store.core.applied,original)
+            draft=dict(policy,dns=suggestion['order'])
+            store.change(dict(action='routing',confirmed=True,revision=2,routing=draft))
+            servers=store.core.applied['dns']['servers']
+            self.assertEqual(servers[0],original['dns']['servers'][0])
+            self.assertEqual(servers[1:],suggestion['order'])
+
     def test_default_and_legacy(self):
         cfg=compile_policy()
         self.assertNotIn('dns',cfg)

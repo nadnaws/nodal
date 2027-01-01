@@ -111,7 +111,23 @@ async function test(){
  await run('refresh(true)');
  assert.deepEqual(JSON.parse(run('JSON.stringify(liveReadings().map(p=>[p.x,p.down,p.up]))')),[[0,1,2],[1,2,1]]);
  assert.equal(run('host.history[1][0]-host.history[0][0]'),5);
+ const calls=requests.length;
+ await run('Promise.all([pollDashboard(),pollDashboard()])');
+ assert.equal(requests.length,calls+1);
+ assert.match(requests.at(-1),/^\/api\/live\//);
+ assert.equal(run("host.history.length"),2);
+ assert.equal(run("inventory.state"),'ready');
+ assert.equal(run("error"),'');
  assert(run('overview()').includes('Network activity'));
+ run(`mergeReadings({revision:inventory.revision,updates:[[0,-1,9,11,9,11,100,0,0,0,'Active',true]]})`);
+ assert.equal(run("inventory.items[0].down"),11);
+ assert.throws(()=>run("mergeReadings({revision:-1,updates:[]})"));
+ await run('refresh(true)');
+ assert.equal(run("inventory.items[0].down"),0);
+ assert.equal(run("mergeHistory({history:[[9,1]],since:8},{history:[[8,2]]}).history.length"),2);
+ const qualityHtml=run(`tcpHealth({sampled:1,items:{[inventory.items[0].id]:{status:'ok',connections:3,rttMs:40.9,retransmissions:9,congested:1,cwnd:12}}})`);
+ assert.match(qualityHtml,/Inbound TCP quality.*41 ms.*Retransmits/s);
+ assert.doesNotMatch(qualityHtml,/<script>|NaN/);
  assert(run('overview()').includes('data-action="network-health"'));
  assert(run('overview()').includes('2 logical CPUs'));
  assert(run('overview()').includes('Xray process'));
@@ -248,7 +264,7 @@ async function test(){
  run("act('close')");
  activation='live';
  await run("manage({action:'new-client',id:inventory.items[0].id,revision:inventory.revision,name:'<img>',enabled:true,limit:0,expiry:0,confirmed:true})");
- assert.equal(nodes['#feedback'].textContent,'Client access updated without restarting Xray.');
+ assert.equal(nodes['#feedback'].textContent,'Applied without restarting Xray.');
  assert.equal(nodes['#feedback'].hidden,false);
  assert(nodes['#layer'].innerHTML.includes('&lt;img&gt;'));
  assert(!run('JSON.stringify(inventory)').includes('secret'));
@@ -414,6 +430,21 @@ async function test(){
  assert.equal(run('inventory.routing.rules[0].balancerTag'),'pool');
  await run("routeAction('route:tab:health')");
  assert.equal(run("healthData.checkedAt"),0);
+ assert(run("healthData.quality.sampled>0"));
+ run(`(()=>{
+  const original=inventory.routing;
+  const prior=healthData;
+  try{
+   inventory.routing={...original,adaptiveDns:true,dnsFallback:true,dns:['1.1.1.1','9.9.9.9']};
+   const current=[...inventory.routing.dns],order=[...current].reverse();
+   healthData={...prior,adaptiveDns:{current,order,reason:'Good'}};
+   if(!healthReadings().includes('Use suggested order'))throw Error('No ranking action');
+   routeAction('route:rank');
+   if(routes().dns[0]!==order[0]||inventory.routing.dns[0]!==current[0])throw Error('Unsafe DNS staging');
+   if(canRank(routes(),healthData.adaptiveDns))throw Error('Stale rank');
+   if(canRank({...routes(),dns:current,dnsFallback:false},healthData.adaptiveDns))throw Error('Fallback disabled');
+  }finally{inventory.routing=original;healthData=prior;routingDraft=null;routeTab='health'}
+ })()`);
  // The browser exercises this button when present. Avoid a second request
  // within the service's five-second cooldown on fast CI runners.
  if(process.env.NODAL_CHROME!=='1'){

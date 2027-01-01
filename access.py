@@ -4,7 +4,7 @@ import re
 import ssl
 from pathlib import Path
 
-VERSION = '0.7.2'
+VERSION = '0.8.0'
 DEFAULT_PANEL = 54321
 PRIVATE = 8765
 STATS = 18765

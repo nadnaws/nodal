@@ -28,6 +28,10 @@ Open the exact URL printed by setup. Run `sudo nodal status` to find it again or
 
 For VLESS on **443**, enter `443` at the first client prompt or edit **Inbounds → Port**. Keep the panel on its own port. [Check port availability and renewal requirements](docs/guide.md#client-ports).
 
+## Check connection quality
+
+Open **Routing → Network health** to see [TCP latency and retransmissions](docs/guide.md#inbound-tcp-quality) alongside DNS and server checks. To compare your default resolvers, enable [Adaptive DNS recommendations](docs/guide.md#adaptive-dns) in **Routing → DNS → Edit DNS**. You review each suggested change before applying it.
+
 ## Update
 
 This backs up your data, installs the latest `main` and restarts the service. Your PIN, clients, usage, certificates and access settings stay in place.

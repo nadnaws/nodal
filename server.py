@@ -8,6 +8,7 @@ import ssl, signal, subprocess, ipaddress
 from access import allowed_networks, domain_name, panel_path, tls_context, VERSION
 from engine import Store, Core, Invalid
 from metrics import Monitor
+from dashboard import Dashboard
 from control import SetupServer
 from routing import redacted
 
@@ -205,11 +206,24 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(401)
         if path=='/api/ping':
             return self.send(200,dict(ok=True))
-        if path=='/api/status':
-            return self.send(200,dict(host=self.server.monitor.snapshot(),version=VERSION,
+        live=re.fullmatch(r'/api/live/([0-9]{1,16})/([0-9]{1,16})/([0-9]{1,12})',path)
+        if path=='/api/status' or live:
+            status=dict(host=self.server.monitor.snapshot(),version=VERSION,
                 events=self.server.activity.recent(20),xrayVersion=self.server.xray_version,
                 certificates=self.server.certificates,
-                panel=self.server.panel_url,secure=isinstance(self.connection,ssl.SSLSocket)))
+                panel=self.server.panel_url,secure=isinstance(self.connection,ssl.SSLSocket))
+            if live:
+                revision,cursor,since=map(int,live.groups())
+                host=status['host']
+                if host and since:
+                    history=host['history']
+                    for pos in range(len(history)-1,-1,-1):
+                        if history[pos][0]==since:
+                            host['history']=history[pos+1:]
+                            host['since']=since
+                            break
+                return self.send(200,dict(status=status,inventory=self.server.dashboard.read(revision,cursor)))
+            return self.send(200,status)
         if path=='/api/events':
             return self.send(200,dict(events=self.server.activity.recent()))
         if path=='/api/config':
@@ -222,13 +236,13 @@ class Handler(BaseHTTPRequestHandler):
             import revisions
             return self.send(200,revisions.view(store))
         if path=='/api/health':
-            return self.send(200,store.routes.health_view(store))
+            return self.send(200,dict(store.routes.health_view(store),quality=self.server.dashboard.quality()))
         if path=='/api/report':
             return self.send(200,store.routes.report(store))
         if path=='/api/routing':
             return self.send(200,self.server.store.routes.view(self.server.store))
         if path=='/api/inbounds':
-            return self.send(200,self.server.store.view())
+            return self.send(200,self.server.dashboard.read())
         return self.send(404)
     def do_POST(self):
         if not self.allowed() or self.headers.get_content_type()!='application/json':
@@ -262,6 +276,8 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 store=self.server.store
                 result=store.routes.run(store,path,body)
+                if path=='/api/health':
+                    result['quality']=self.server.dashboard.quality()
                 if not self.server.auth.check(self.token()):
                     return self.send(401)
                 return self.send(200,result)
@@ -298,6 +314,7 @@ def make_server(key,store,port=8765):
         assets[path]=((ROOT/'web'/name).read_bytes(),mime+'; charset=utf-8')
     auth=Sessions(key)
     srv=ThreadingHTTPServer(('127.0.0.1',port),Handler)
+    srv.dashboard=Dashboard(store)
     srv.panel_url=''
     srv.base_path='/'
     srv.activity=Activity()
@@ -378,6 +395,7 @@ class PanelServer(TLSServer):
     def __init__(self,local,domain,networks,folder,bind='0.0.0.0',*,base_path=''):
         self.base_path=panel_path(base_path)
         self.store=local.store
+        self.dashboard=local.dashboard
         self.auth=local.auth
         self.assets=local.assets
         self.monitor=local.monitor

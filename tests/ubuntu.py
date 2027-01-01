@@ -137,7 +137,7 @@ def install(first=True,any_ip=False,bootstrap=False):
     assert run('systemctl','is-enabled','nodal')=='enabled'
     assert run('stat','-c','%a:%U','/etc/nodal/pin')=='600:root'
     assert run('stat','-c','%a:%U','/etc/nodal/nodal.conf')=='600:root'
-    assert '0.7.2' in run(cli,'version')
+    assert '0.8.0' in run(cli,'version')
     assert 'Daily updates: disabled' in run(cli,'geo','status')
     assert run('systemctl','is-enabled','nodal-geo-update.timer',ok=False)=='disabled'
     control=Path('/run/nodal/xray.sock')
@@ -297,6 +297,14 @@ def create_low_inbounds():
     second=manage('quick-create',name='VLESS 80',protocol='vless',port=80)
     created={443:first,80:second}
     check_low_inbounds(created)
+    print('Checking kernel TCP measurements on a real non-root Xray socket',flush=True)
+    time.sleep(5.1)  # Expire the idle snapshot before starting a short TLS session.
+    context=ssl.create_default_context(cafile='root.crt')
+    with socket.create_connection((local,443),timeout=5) as raw:
+        with context.wrap_socket(raw,server_hostname=client):
+            reading=api('/api/health')['quality']['items'][first['id']]
+            assert reading['status']=='ok' and reading['connections']>=1,reading
+            assert reading['rttMs'] is not None and reading['cwnd']>0
     return created
 
 def remove_low_inbounds(created):

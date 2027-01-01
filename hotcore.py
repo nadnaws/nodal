@@ -1,6 +1,7 @@
-"""Apply client membership changes to Nodal's private Xray 26.11.9 API."""
+"""Apply client changes and new listeners via Nodal's private Xray 26.11.9 API."""
 import json
 import re
+import socket
 import subprocess
 import time
 
@@ -10,6 +11,10 @@ _CREDENTIAL = {'vless':'id', 'vmess':'id', 'trojan':'password',
 _DEPRECATION = re.compile(
     rb'\d{4}/\d\d/\d\d \d\d:\d\d:\d\d\.\d+ \[Warning\] common/errors: '
     rb'The feature .+ is deprecated, .+')
+
+
+class ListenerUnavailable(Exception):
+    """The new port failed its bind check before Xray received any RPC."""
 
 
 def _index(users, field, credentials):
@@ -31,17 +36,32 @@ def _plan(previous, candidate):
     """Check the entire change before issuing the first non-transactional RPC."""
     old,new=previous.copy(),candidate.copy()
     before,after=old.pop('inbounds'),new.pop('inbounds')
-    if old!=new or len(before)!=len(after):
+    if old!=new:
+        return None
+    tags=[row['tag'] for row in after]
+    if len(set(tags))!=len(tags) or any(not re.fullmatch('[0-9a-f]{24}',tag) for tag in tags):
+        return None
+    if len(after)==len(before)+1:
+        # A waiting inbound can become active anywhere in the list. Existing
+        # handlers must be identical, including their users and their order.
+        existing={row['tag'] for row in before}
+        if [row for row in after if row['tag'] in existing]!=before:
+            return None
+        listener,=[row for row in after if row['tag'] not in existing]
+        stream=listener['streamSettings']
+        if (listener['protocol']!='vless' or stream['network']!='tcp' or stream['security']!='tls'
+                or not stream['tlsSettings']['certificates'] or listener['settings']['decryption']!='none'
+                or any(row['port']==listener['port'] for row in before)):
+            return None
+        _index(listener['settings']['clients'],'id',{})
+        return [],[],listener
+    if len(before)!=len(after):
         return None
     additions=[]
     removals=[]
-    tags=set()
     credentials={}
     for left,right in zip(before,after):
         tag=right['tag']
-        if not re.fullmatch('[0-9a-f]{24}',tag) or tag in tags:
-            return None
-        tags.add(tag)
         if left==right:
             continue
         protocol=right['protocol']
@@ -64,7 +84,7 @@ def _plan(previous, candidate):
                                   settings=dict(last,clients=added)))
         if removed:
             removals.append((tag,removed))
-    return additions,removals
+    return additions,removals,None
 
 
 def _run(core, deadline, command, args, expected, payload=None):
@@ -73,8 +93,8 @@ def _run(core, deadline, command, args, expected, payload=None):
         return False
     result=subprocess.run([core.binary,'api',command,'--server='+core.addr,'-timeout','2',*args],
                           input=payload,capture_output=True,timeout=remaining)
-    # Both tools can exit zero despite per-user RPC errors. Match each alias
-    # and the exact success total, allowing only Xray's deprecation notices.
+    # The user commands can exit zero despite per-user RPC errors. Match
+    # the exact acknowledgement, allowing only Xray's deprecation notices.
     return (result.returncode==0 and not result.stderr and
             [line for line in result.stdout.splitlines() if not _DEPRECATION.fullmatch(line)]
             == [line.encode() for line in expected])
@@ -88,8 +108,21 @@ def apply(core, config):
         plan=_plan(core.applied,config)
         if not plan:
             return False
-        additions,removals=plan
+        additions,removals,listener=plan
         deadline=time.monotonic()+4
+        if listener:
+            # Preserve the running process on an occupied port. A race after
+            # closing the probe still requires normal fallback if adi fails.
+            try:
+                with socket.socket() as probe:
+                    probe.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+                    probe.bind((listener['listen'],listener['port']))
+                    probe.listen(1)
+            except OSError as exc:
+                raise ListenerUnavailable from exc
+            payload=json.dumps(dict(inbounds=[listener]),allow_nan=False).encode()
+            # adi prints the tag and an empty AddInboundResponse with a blank line.
+            return _run(core,deadline,'adi',['stdin:'],['adding: '+listener['tag'],'{}',''],payload)
         if additions:
             expected=[]
             count=0

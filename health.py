@@ -16,6 +16,8 @@ from routing import HTTPS_DNS, address
 PATHS = ('1.1.1.1', '2606:4700:4700::1111')
 DEADLINE = 14
 FAILED = (None, None, None)
+DNS_WINDOW = 15 * 60
+DNS_MARGIN_MS = 10
 
 
 def _resolvers(cfg):
@@ -139,6 +141,61 @@ def _row(server, measurement, history):
                 successPct=round(success, 1), tcpMs=tcp, tlsMs=tls, history=history)
 
 
+def _adaptive_dns(defaults, fallback, rows, rounds):
+    """Suggest only permutations of the saved defaults, never a runtime override."""
+    order = list(defaults)
+
+    def result(reason):
+        return dict(current=list(defaults), order=order, reason=reason)
+
+    if not fallback:
+        return result('Fallback is off. The first default resolver stays pinned.')
+    if len(defaults) < 2 or len(_resolvers(dict(dns=defaults))) != len(defaults):
+        return result('Save at least two distinct default resolvers without duplicates.')
+    groups = {True: [], False: []}
+    for index, server in enumerate(defaults):
+        groups[server in HTTPS_DNS].append(index)
+    if all(len(slots) < 2 for slots in groups.values()):
+        return result('Keep the current order. HTTPS and UDP resolvers are ranked separately.')
+    now = time.monotonic()
+    recent = {row['server']: row['history'][-3:] for row in rows}
+    if (len(rounds) < 3 or any(not 0 <= now - t <= DNS_WINDOW for t in rounds)
+            or any(len(recent.get(s, ())) < 3 for s in defaults)):
+        return result('Run three health checks within 15 minutes for all saved defaults.')
+
+    # Require three consecutive successes to promote a resolver. Hold through
+    # one isolated miss. Repeated failures override the normal speed margin.
+    unhealthy = {row['server'] for row in rows if row['unhealthy']}
+    scores = {}
+    for server in defaults:
+        samples = recent[server]
+        if samples.count(None) >= 2:
+            unhealthy.add(server)
+        if server not in unhealthy and None not in samples:
+            a, b, c = samples
+            scores[server] = (a + b + c) / 3 + (abs(b - a) + abs(c - b)) / 2
+    if not scores:
+        return result('No healthy default resolver has passed three checks in a row.')
+
+    # Preserve every transport slot. A fast plaintext resolver must never
+    # displace encrypted DNS, even in a mixed list with fallback enabled.
+    for slots in groups.values():
+        remaining = [defaults[i] for i in slots]
+        for slot in slots:
+            first = remaining[0]
+            choices = [s for s in remaining if s in scores]
+            if first in scores:
+                choices = [s for s in choices if scores[first] - scores[s] >= DNS_MARGIN_MS
+                           and sum(x < y for x, y in zip(recent[s], recent[first])) >= 2]
+            if choices and (first in unhealthy or first in scores):
+                first = min(choices, key=scores.get)
+            order[slot] = first
+            remaining.remove(first)
+    if order == list(defaults):
+        return result('Keep the current order. No sustained improvement was measured.')
+    return result('The suggested order favors healthy resolvers with lower latency and jitter.')
+
+
 class Health:
     """Publish a complete round atomically. Readers never wait for network I/O."""
     def __init__(self):
@@ -149,22 +206,29 @@ class Health:
         self._running = False
         self._dns = ()
         self._rows = {}
+        self._rounds = []
+        self._adaptive = None
 
-    def _sync(self, servers):
-        self._dns = servers
-        self._rows = {k: v for k, v in self._rows.items() if k[0] != 'dns' or k[1] in servers}
+    def _sync(self, cfg):
+        self._dns = _resolvers(cfg)
+        self._adaptive = ((tuple(cfg.get('dns', [])), cfg.get('dnsFallback', True))
+                          if cfg.get('adaptiveDns') is True else None)
+        self._rows = {k: v for k, v in self._rows.items() if k[0] != 'dns' or k[1] in self._dns}
 
     def _snapshot(self):
         def rows(kind, targets):
             return [dict(row, history=row['history'][:]) for server in targets
                     if (row := self._rows.get((kind, server)))]
-        return dict(checkedAt=self._checked, running=self._running,
-                    dns=rows('dns', self._dns), paths=rows('paths', PATHS))
+        result = dict(checkedAt=self._checked, running=self._running,
+                      dns=rows('dns', self._dns), paths=rows('paths', PATHS))
+        if self._adaptive is not None:
+            result['adaptiveDns'] = _adaptive_dns(*self._adaptive, result['dns'], self._rounds)
+        return result
 
     def view(self, cfg=None):
         with self._lock:
             if cfg is not None:
-                self._sync(_resolvers(cfg))
+                self._sync(cfg)
             return self._snapshot()
 
     def tick(self, cfg):
@@ -178,7 +242,7 @@ class Health:
             now = time.monotonic()
             if not auto and (self._running or now - self._started < 5):
                 raise Invalid('A health check is running or was started within the last five seconds.', 429)
-            self._sync(_resolvers(cfg))
+            self._sync(cfg)
             if auto and (cfg.get('autoBenchmark') is not True or self._running or now - self._started < 300):
                 return
             self._running = True
@@ -200,6 +264,7 @@ class Health:
                 previous = self._rows.get(key, {}).get('history', [])
                 self._rows[key] = _row(key[1], result, previous)
             self._checked = int(time.time())
+            self._rounds = [*self._rounds[-2:], time.monotonic()]
             return self._snapshot()
 
     def _probe(self, targets, deadline):

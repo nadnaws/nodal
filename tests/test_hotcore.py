@@ -1,16 +1,17 @@
-"""Client deltas and the Xray 26.11.9 CLI acknowledgement contract."""
+"""Client and listener deltas and the Xray 26.11.9 CLI acknowledgement contract."""
 import copy
 import json
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import hotcore
-from engine import account
+from engine import Core, Invalid, account
 
 
 def client(index,protocol='vless'):
@@ -154,6 +155,94 @@ class TestHotCore(unittest.TestCase):
         with patch('hotcore.time.monotonic',side_effect=[1,1,6]):
             self.assertFalse(hotcore.apply(self.core,self.new))
         self.run.assert_called_once()
+
+
+class TestLiveListener(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.core=Core('fixture-xray',tmp.name)
+        self.core.child=Mock()
+        self.core.child.poll.return_value=None
+        self.old=self.core.applied=dict(inbounds=[inbound()],routing={})
+        self.new=copy.deepcopy(self.old)
+        self.listener=inbound(index=2)
+        self.listener['listen']='127.0.0.1'
+        self.listener['streamSettings']['tlsSettings']=dict(certificates=[
+            dict(certificateFile='/fixture/fullchain.pem',keyFile='/fixture/privkey.pem')])
+        self.new['inbounds'].insert(0,self.listener)
+        fake=patch('hotcore.subprocess.run')
+        self.run=fake.start()
+        self.addCleanup(fake.stop)
+        probe=patch('hotcore.socket.socket')
+        self.socket=probe.start()
+        self.addCleanup(probe.stop)
+        self.ack=reply('adding: '+self.listener['tag'],'{}','')
+
+    def test_only_new_listener_on_stdin(self):
+        before=copy.deepcopy((self.old,self.new))
+        self.run.return_value=self.ack
+        self.assertEqual(self.core.apply(self.new),'live')
+        self.assertEqual((self.old,self.new),before)
+        self.assertEqual(json.loads(self.core.file.read_text()),self.new)
+        probe=self.socket.return_value.__enter__.return_value
+        probe.bind.assert_called_once_with(('127.0.0.1',self.listener['port']))
+        args,kwargs=self.run.call_args
+        self.assertEqual(args[0],['fixture-xray','api','adi','--server='+self.core.addr,
+                                  '-timeout','2','stdin:'])
+        self.assertEqual(json.loads(kwargs['input']),dict(inbounds=[self.listener]))
+        self.core.child.terminate.assert_not_called()
+
+    def test_unsupported_or_mixed_changes_never_reach_xray(self):
+        for mutate in (
+            lambda cfg,row: cfg.update(routing={'changed':True}),
+            lambda cfg,row: cfg['inbounds'][1].update(port=9010),
+            lambda cfg,row: cfg['inbounds'].append(inbound(index=3)),
+            lambda cfg,row: row.update(tag=inbound()['tag']),
+            lambda cfg,row: row.update(port=inbound()['port']),
+            lambda cfg,row: row.update(protocol='vmess'),
+            lambda cfg,row: row['streamSettings'].update(network='grpc'),
+            lambda cfg,row: row['streamSettings'].update(security='none'),
+            lambda cfg,row: row['settings']['clients'].clear(),
+            lambda cfg,row: row['settings']['clients'][0].update(email='-unsafe'),
+        ):
+            config=copy.deepcopy(self.new)
+            mutate(config,config['inbounds'][0])
+            self.assertFalse(hotcore.apply(self.core,config))
+        self.socket.assert_not_called()
+        self.run.assert_not_called()
+
+    def test_occupied_port_preserves_running_child(self):
+        self.socket.return_value.__enter__.return_value.bind.side_effect=OSError('busy')
+        with self.assertRaises(Invalid) as error:
+            self.core.apply(self.new)
+        self.assertEqual(error.exception.code,503)
+        self.assertIs(self.core.applied,self.old)
+        self.core.child.terminate.assert_not_called()
+        self.run.assert_called_once()  # only the candidate validation
+        self.assertIn('-test',self.run.call_args.args[0])
+
+    def test_unconfirmed_listener_requires_reload(self):
+        tag='adding: '+self.listener['tag']
+        for result in (reply(tag),reply(tag,'{"error":1}',''),reply(tag,'{}','',code=1),
+                       reply(tag,'{}','',stderr=b'error'),reply('adding: '+inbound()['tag'],'{}',''),
+                       subprocess.TimeoutExpired([],1)):
+            self.run.side_effect=[result]
+            self.assertFalse(hotcore.apply(self.core,self.new))
+
+    def test_bind_race_falls_back_and_restores_previous_config(self):
+        self.run.return_value=reply('failed to add inbound',code=1)
+        with patch.object(self.core,'launch',side_effect=[OSError('busy'),None]) as launch, \
+                self.assertRaises(Invalid):
+            self.core.apply(self.new)
+        self.assertEqual(launch.call_args_list,[call(self.new),call(self.old)])
+
+    def test_failed_runtime_write_restores_previous_config(self):
+        self.run.return_value=self.ack
+        with patch('engine.atomic',side_effect=[None,OSError('full')]), \
+                patch.object(self.core,'launch') as launch,self.assertRaises(OSError):
+            self.core.apply(self.new)
+        launch.assert_called_once_with(self.old)
 
 
 if __name__=='__main__':

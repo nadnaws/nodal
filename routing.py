@@ -12,6 +12,8 @@ PROBE_URL = 'https://www.google.com/generate_204'
 STICKY_COOLDOWN = 120
 STICKY_MARGIN_MS = 25
 TAG = re.compile(r'[a-zA-Z0-9_-]{1,48}')
+ROUTING_FIELDS = ('dns dnsRules dnsCache dnsFallback adaptiveDns hosts ipStrategy outbounds '
+                  'rules balancers probeInterval split autoBenchmark')
 
 
 def keys(obj, allowed):
@@ -64,6 +66,8 @@ def configure_dns(result,cfg,private):
     require(not private or defaults,'Privacy requires at least one encrypted DNS resolver.')
     cache=boolean(cfg.get('dnsCache',True))
     fallback=boolean(cfg.get('dnsFallback',True))
+    # Health suggestions only become runtime settings via a reviewed DNS reorder.
+    boolean(cfg.get('adaptiveDns',False))
     defaults=[resolver(server) for server in defaults]
     servers=[]
     rules=array(cfg.get('dnsRules',[]),32)
@@ -189,7 +193,7 @@ def configure_balancers(result,cfg,destinations):
 
 def configure(result,state):
     cfg=state.get('routing',{})
-    keys(cfg,'dns dnsRules dnsCache dnsFallback hosts ipStrategy outbounds rules balancers probeInterval split autoBenchmark')
+    keys(cfg,ROUTING_FIELDS)
     destinations=configure_outbounds(result,cfg)
     pools=configure_balancers(result,cfg,destinations)
     rules=array(cfg.get('rules',[]),256)

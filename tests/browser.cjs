@@ -291,7 +291,7 @@ async function routing(width){
  await until("document.querySelector('#healthReadings')?.innerText.includes('IPv6') && document.querySelector('#healthReadings')?.innerText.includes('25 ms')",'mock IPv4 and IPv6 probes');
  assert(await page(`(()=>{
   const panel=document.querySelector('#healthReadings'),root=document.documentElement;
-  return root.scrollWidth<=root.clientWidth+1&&panel.innerText.includes('TCP 12 ms')&&
+  return root.scrollWidth<=root.clientWidth+1&&panel.innerText.includes('Inbound TCP quality')&&panel.innerText.includes('TCP 12 ms')&&
     panel.innerText.includes('TLS 8 ms')&&panel.querySelectorAll('svg.health-trend').length>=3;
  })()`),'health indicators and responsive sparklines at '+width);
  await page(`(()=>{
@@ -346,6 +346,7 @@ async function routing(width){
  await route('dns');
  await input('#record [name=dns]','1.1.1.1\n9.9.9.9');
  await click('#record [name=dnsCache]');
+ await click('#record [name=adaptiveDns]');
  await submit();
  await route('dnsRules');
  await input('#record [name=domain]','example.org');
@@ -362,6 +363,7 @@ async function routing(width){
  assert(draft.dns.every(url=>url.startsWith('https://')));
  assert.equal(draft.dnsRules[0].server,'https://8.8.8.8/dns-query');
  assert.equal(draft.autoBenchmark,true);
+ assert.equal(draft.adaptiveDns,true);
  assert.equal(draft.balancers[0].strategy,'sticky');
  assert.equal(draft.balancers[0].cooldown,90);
  assert.equal(draft.balancers[0].marginMs,15);

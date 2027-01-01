@@ -1,11 +1,11 @@
 name: Nodal Ubuntu acceptance
 on:
   push:
-    branches: [ci/nodal-072-ubuntu]
+    branches: [ci/nodal-080-ubuntu]
 permissions:
   contents: read
 concurrency:
-  group: nodal-ubuntu-072
+  group: nodal-ubuntu-080
   cancel-in-progress: true
 jobs:
   validate:
@@ -60,13 +60,13 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p /tmp/build
-          cp /tmp/nodal-install.sh /tmp/build/nodal-install-0.7.2.sh
-          git archive --format=zip --prefix=Nodal-Standalone-0.7.2/ -o /tmp/build/Nodal-Standalone-0.7.2.zip HEAD
+          cp /tmp/nodal-install.sh /tmp/build/nodal-install-0.8.0.sh
+          git archive --format=zip --prefix=Nodal-Standalone-0.8.0/ -o /tmp/build/Nodal-Standalone-0.8.0.zip HEAD
           (cd /tmp/build && sha256sum *.sh *.zip | tee SHA256SUMS)
       - uses: actions/upload-artifact@v4
         if: matrix.os == 'ubuntu-24.04'
         with:
-          name: nodal-072
+          name: nodal-080
           retention-days: 2
           compression-level: 0
           path: /tmp/build/

@@ -577,7 +577,11 @@ class Core:
         finally:
             candidate.unlink(missing_ok=True)
         old=self.applied
-        if not force and old and self.running() and hotcore.apply(self,config) and self.running():
+        try:
+            live=not force and old and self.running() and hotcore.apply(self,config) and self.running()
+        except hotcore.ListenerUnavailable:
+            raise Invalid('Xray could not bind the new listener. Check port availability.',503) from None
+        if live:
             try:
                 atomic(self.file,config)
             except OSError:
@@ -908,24 +912,36 @@ class Store:
                 self.core.stop()
                 self.warning='Engine paused. Check ports, certificate, storage and statistics service.'
 
+    def readings(self,now,running):
+        """Yield current client and inbound status under the store lock."""
+        for i,row in enumerate(self.data['items']):
+            status=reason(row,now)
+            active=online=False
+            for j,user in enumerate(row['clients']):
+                state=reason(user,now) if status=='Active' else 'Inbound unavailable'
+                connected=bool(running and state=='Active' and user['lastOnline'] and
+                               0<=now-user['lastOnline']<60000)
+                active |= state=='Active'
+                online |= connected
+                yield i,j,user,state,connected
+            yield i,-1,row,'Waiting' if status=='Active' and not active else status,online
+
     def view(self):
         with self.lock:
             now=now_ms()
             from compatibility import advice
             result=copy.deepcopy({k:v for k,v in self.data.items() if k!='changes'})
             running=self.core.running()
-            for row in result['items']:
-                row['status']=reason(row,now)
-                row['clash']=clash_supported(row)
-                row['compatibility']=advice(row,self.domain,self.data.get('routing',{}))
-                for user in row['clients']:
-                    del user['secret'],user['token']
-                    user['status']=reason(user,now) if row['status']=='Active' else 'Inbound unavailable'
-                    user['online']=bool(running and user['status']=='Active' and user['lastOnline'] and
-                                        0<=now-user['lastOnline']<60000)
-                if row['status']=='Active' and not any(c['status']=='Active' for c in row['clients']):
-                    row['status']='Waiting'
-                row['online']=any(c['online'] for c in row['clients'])
+            for i,j,_,status,online in self.readings(now,running):
+                row=result['items'][i]
+                if j<0:
+                    row['clash']=clash_supported(row)
+                    row['compatibility']=advice(row,self.domain,self.data.get('routing',{}))
+                    item=row
+                else:
+                    item=row['clients'][j]
+                    del item['secret'],item['token']
+                item.update(status=status,online=online)
             result.update(state='ready',timestamp=now//1000,domain=self.domain,tlsNames=list(self.tls_names),subscriptions=bool(self.sub_port),
                           subscriptionPort=self.sub_port,running=running,warning=self.warning,listen=self.core.listen)
             return result

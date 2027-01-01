@@ -3,6 +3,7 @@ import copy
 import json
 import re
 from engine import CLIENT_FIELDS, INBOUND_FIELDS, find, initial, integer, now_ms, preferences, require
+from routing import ROUTING_FIELDS
 
 SCOPES = {'prefs':'Panel preferences', 'routing':'Routing policy',
           'inbound':'Inbound settings', 'client':'Client settings'}
@@ -42,8 +43,8 @@ def validate(state):
         require(isinstance(before,dict))
         if scope=='routing':
             # References may have been deleted. Revalidate against live records on restore.
-            require(before.keys() <= {'dns','dnsRules','dnsCache','dnsFallback','hosts','ipStrategy',
-                    'outbounds','rules','balancers','probeInterval','split','autoBenchmark'})
+            require(before.keys() <= set(ROUTING_FIELDS.split()))
+            require(type(before.get('adaptiveDns', False)) is bool)
         elif scope=='prefs':
             require(before.keys() <= initial()['prefs'].keys())
             preferences(before)

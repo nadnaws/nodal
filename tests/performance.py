@@ -19,7 +19,7 @@ from time import perf_counter
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from engine import Core, Store
+from engine import Core, Invalid, Store
 from real_core import free
 
 HOST = '127.0.0.1'
@@ -256,11 +256,13 @@ def run(binary, folder, baseline, stack):
     def update(label, action, **params):
         nonlocal stream
         start = perf_counter()
-        change(action, id=row['id'], **params)
+        saved = change(action, **params)
         result[label + '_ms'] = round(1000 * (perf_counter() - start), 2)
         assert server.running() and first.running()
         pids.append(server.child.pid)
         assert (pids[-1] != pids[-2]) == baseline, f'Unexpected PID change during {label}: {pids}'
+        if not baseline:
+            assert saved.get('activation') == 'live', f'Missing live activation during {label}'
         try:
             exchange(stream, label.encode())
             result[label + '_continuous'] = True
@@ -271,15 +273,16 @@ def run(binary, folder, baseline, stack):
             for sock in stream:
                 sock.close()
             stream = connect(local)
+        return saved
 
-    update('add', 'new-client', name='Temporary', enabled=True, expiry=0, limit=0)
+    update('add', 'new-client', id=row['id'], name='Temporary', enabled=True, expiry=0, limit=0)
     guest = store.data['items'][0]['clients'][-1]
     second, other = client(guest)
     guest_stream = connect(other)
     exchange(guest_stream, b'added')
     for sock in guest_stream:
         sock.close()
-    update('remove', 'delete-client', client=guest['id'])
+    update('remove', 'delete-client', id=row['id'], client=guest['id'])
 
     # The unchanged guest process must still accept local TCP while its stale
     # credentials fail to open a fresh connection to the destination.
@@ -296,14 +299,35 @@ def run(binary, folder, baseline, stack):
     exchange(stream, b'still active')
     result.update(baseline=baseline, server_pids=pids, added_client=True, revoked_client=True)
     if not baseline:
-        # Adding a separate listener can restart Xray. Do it only after the
-        # continuity and telemetry measurements on the original listener.
-        for sock in stream:
-            sock.close()
-        opt = change('quick-create', name='Resumption', clientName='Opt-in', port=port(),
+        # A busy port must leave the running listener and saved configuration alone.
+        new_port = port()
+        with socket.socket() as busy:
+            busy.bind((HOST, new_port))
+            busy.listen()
+            revision = store.data['revision']
+            runtime = server.file.read_bytes()
+            try:
+                change('quick-create', name='Busy', port=new_port)
+                raise AssertionError('Accepted an occupied port')
+            except Invalid as error:
+                assert error.code == 503
+            assert store.data['revision'] == revision and len(store.data['items']) == 1
+            assert json.loads(store.path.read_bytes())['revision'] == revision
+            assert server.file.read_bytes() == runtime and len(server.applied['inbounds']) == 1
+            assert server.running() and server.child.pid == pids[-1]
+            exchange(stream, b'busy port rejected')
+            result['busy_port_continuous'] = True
+
+        opt = update('listener', 'quick-create', name='Resumption', clientName='Opt-in', port=new_port,
                      protocol='vless', network='tcp', sessionResumption=True)
+        assert json.loads(server.file.read_bytes()) == server.applied
         enabled_row = next(item for item in store.data['items'] if item['id'] == opt['id'])
         enabled_core, enabled_port = client(enabled_row['clients'][0], resumption=True)
+        with ExitStack() as sockets:
+            exchange(connect(enabled_port, sockets), b'new listener')
+            exchange(stream, b'original listener')
+        for sock in stream:
+            sock.close()
         result['tls_probe_version'] = 'TLSv1.2'
         for name, listener, expected in [('default', row, False), ('opt_in', opt, True)]:
             inbound = next(item for item in server.applied['inbounds'] if item['tag'] == listener['id'])

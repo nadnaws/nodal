@@ -828,13 +828,61 @@ function clientRows(r,q=''){
  ${isOnline(c)?'<span class="online">Online</span>':''}${icon('chevron')}</button>`).join('')||
  hint(r.clients.length?'No matching clients.':'Add a client to start listening on this port.');
 }
+function tcpTime(n){
+ return !Number.isFinite(n)?'—':n<1?'<1 ms':Math.round(n)+' ms';
+}
+function tcpSummary(row){
+ const sample=inventory.quality?.items?.[row.id];
+ if(sample?.status!=='ok'||!Number.isFinite(sample.rttMs))return '';
+ return ' · '+esc(tcpTime(sample.rttMs))+' RTT';
+}
+function tcpMetrics(q){
+ return [['Connections',q.connections],['Mean RTT',tcpTime(q.rttMs)],['Retransmits',q.retransmissions],
+  ['In recovery',q.congested],['Window',q.cwnd==null?'—':q.cwnd+' seg']];
+}
+const tcpStates={inactive:'Inactive',idle:'No open connections',unsupported:'UDP transport',unavailable:'No kernel readings'};
+function tcpDetail(row){
+ const snapshot=inventory.quality,q=snapshot?.items[row.id];
+ if(!q)return '';
+ return '<h3>TCP quality</h3>'+(q.status==='ok'?
+  '<div class="stat-list">'+tcpMetrics(q).map(([name,n])=>stat(name,esc(n??'—'))).join('')+'</div>'+
+  hint('Snapshot at '+dateTime(snapshot.sampled)+'. Retransmits are cumulative for open connections. See Network health for live readings.'):
+  hint(tcpStates[q.status]));
+}
+function tcpHealth(snapshot){
+ if(!snapshot||!inventory.items?.length)return '';
+ const rows=inventory.items.map(row=>[row,snapshot.items[row.id]]).filter(([,q])=>q&&q.status!=='unsupported'&&q.status!=='inactive');
+ const active=rows.filter(([,q])=>q.status==='ok');
+ const unavailable=rows.some(([,q])=>q.status==='unavailable');
+ const details=active.map(([r,q])=>`<li class="tcp-row"><div><strong>${esc(r.name)}</strong>
+  <small>TCP ${esc(r.port)}</small></div>${tcpMetrics(q).map(([label,v])=>`<div><strong class="${label==='In recovery'&&v?'warn':''}">${esc(v??'—')}</strong><small>${label}</small></div>`).join('')}</li>`).join('');
+ return `<section class="card live-card"><div class="card-head"><h3>Inbound TCP quality</h3>
+ <small>${esc(dateTime(snapshot.sampled))}</small></div>
+ ${details?'<ul class="tcp-list">'+details+'</ul>'+hint('RTT measures the link to the connecting peer, which can be a relay. Retransmits count retries over the life of open connections. Recovery counts sockets showing loss or congestion. Window is the mean congestion window in segments.'):''}
+ ${unavailable?hint('Linux socket readings are unavailable for some inbounds.'):!details?hint(rows.length?'Waiting for a TCP connection. Start traffic through a client to see readings.':'No active TCP inbounds.'):''}</section>`;
+}
+function canRank(data,advice){
+ return data.adaptiveDns&&data.dnsFallback&&inventory.routing?.dnsFallback!==false&&inventory.routing?.adaptiveDns&&advice&&
+  JSON.stringify(advice.current)===JSON.stringify(data.dns)&&
+  JSON.stringify(advice.current)!==JSON.stringify(advice.order)&&
+  JSON.stringify([...advice.order].sort())===JSON.stringify([...data.dns].sort());
+}
+function dnsRank(advice){
+ if(!advice)return '';
+ const data=routes(),ready=canRank(data,advice);
+ const changed=JSON.stringify(data.dns)!==JSON.stringify(advice.current)||!data.adaptiveDns||data.dnsFallback!==(inventory.routing?.dnsFallback??true);
+ return `<section class="card live-card"><div class="card-head"><h3>Adaptive DNS</h3>
+ ${ready?btn('Use suggested order','route:rank','small primary'):btn('Edit DNS','route:dns','small')}</div>
+ ${hint(changed?'The DNS draft differs from your saved settings. Review it before checking again.':advice.reason)}
+ ${ready?'<ol class="dns-rank">'+advice.order.map(s=>'<li>'+esc(s)+'</li>').join('')+'</ol>'+hint('Adds the order to your draft. Review and apply it to change routing.'):''}</section>`;
+}
 function inboundDetails(r){
  const available=r.clients.length<500;
  dialog(r.name,`<div class="native-detail">
  ${hint(`${describe(r)} · TLS · Port ${r.port}`)}
  <div class="actions">${actionBtn('Edit inbound','inbound',r)}${actionBtn('More actions','tools',r)}</div>
  <div class="stat-list">${stat('State',statusBadge(r))}${stat('Traffic',usage(r))}${stat('Expires',r.expiry?dateTime(r.expiry):'Never')}</div>
- ${stamp(r)}
+ ${stamp(r)}${tcpDetail(r)}
  <div class="section-title"><h3>Clients · ${r.clients.length}</h3>${available?actionBtn('Add client','add',r,null,'primary'):''}</div>
  ${available?`<div class="actions">${actionBtn('Add in bulk','bulk',r)}${actionBtn('Copy from another','copy',r)}</div>`:''}
  ${r.clients.length?'<input id="clientSearch" type="search" placeholder="Find by client name or comment" aria-label="Search clients">':''}
@@ -976,7 +1024,7 @@ async function manage(payload,form){
   await refresh(true,true);
   if(action==='rollback'&&token===key&&page==='activity')await loadActivity();
   if(token!==key||layer.open||afterSave!==sheetCounter)return;
-  const notice=result.activation==='live'?'Client access updated without restarting Xray.':
+  const notice=result.activation==='live'?'Applied without restarting Xray.':
    result.activation==='restart'?'Xray restarted to apply changes.':action==='rollback'?'Previous settings restored.':'';
   if(showProfile){
    if(error)return dialog('Profile saved',hint('Refresh Inbounds to open the new profile.')+btn('Refresh','refresh'));
@@ -1034,7 +1082,7 @@ function inboundSummary(){
  ${metric('All time',bytes(all),'Includes past resets')}</div>`;
 }
 // Keep the first edit's revision so refreshing inventory cannot overwrite another admin's changes.
-const routeDefaults=()=>({dns:[],dnsRules:[],dnsCache:true,dnsFallback:true,ipStrategy:'UseIP',hosts:{},
+const routeDefaults=()=>({dns:[],dnsRules:[],dnsCache:true,dnsFallback:true,adaptiveDns:false,ipStrategy:'UseIP',hosts:{},
  outbounds:[],rules:[],balancers:[],probeInterval:60,autoBenchmark:false,split:{domains:[],ip:[]}});
 const routes=()=>({...routeDefaults(),...(routingDraft?.value||inventory.routing)});
 const routeLabel={outbounds:'Outbound',rules:'Rule',balancers:'Balancer',dnsRules:'DNS rule'};
@@ -1200,6 +1248,8 @@ function routeDNS(data){
  ${hint(data.dns.length?'Default resolvers are listed in priority order.':'Default lookups use system DNS.')}
  <ol class="route-list">${resolvers(data).map((s,i)=>`<li><div class="route-item"><strong>${esc(s)}</strong><small>${s.startsWith('https://')?'DNS over HTTPS':'UDP'} · ${data.dns.includes(s)?'Default':'Domain rule only'}</small></div>${routeTest('dns',i,saved.includes(s))}</li>`).join('')}</ol>
  ${stat('Cache answers',data.dnsCache?'On':'Off')}${stat('Resolver fallback',data.dnsFallback?'On':'Off')}
+ ${stat('Adaptive DNS',data.adaptiveDns?'Recommendations on':'Off')}
+ ${data.adaptiveDns?btn('View recommendations','route:tab:health','small'):''}
  ${stat('Host overrides',Object.keys(data.hosts).length)}</section>
  ${routingCard('dnsRules','Domain routing','Send matching domains to a specific resolver. Other lookups use your defaults.')}</div>`;
 }
@@ -1254,7 +1304,7 @@ function healthReadings(){
  const section=(title,rows,empty)=>`<section class="card live-card"><div class="card-head"><h3>${title}</h3>
  <small>${rows.filter(r=>r.alive&&!r.unhealthy).length} of ${rows.length} available</small></div>
  ${rows.length?`<ul class="health-list">${rows.map(healthRow).join('')}</ul>`:hint(empty)}</section>`;
- return section('Direct HTTPS',healthData.paths,'Check now to compare IPv4 and IPv6.')+
+ return tcpHealth(healthData.quality)+dnsRank(healthData.adaptiveDns)+section('Direct HTTPS',healthData.paths,'Check now to compare IPv4 and IPv6.')+
   section('DNS resolvers',healthData.dns,'No DNS readings yet. Checks use saved public resolvers.')+
   section('Outbounds',healthData.outbounds,'Test a saved outbound from the Outbounds tab.');
 }
@@ -1419,6 +1469,7 @@ function validateRouteShape(value){
  if(!value.outbounds.every(o=>typeof o.protocol==='string'&&Object.hasOwn(outboundProtocols,o.protocol)&&typeof o.tag==='string'
   &&(!('strategy' in o)||typeof o.strategy==='string')&&(!('address' in o)||typeof o.address==='string')&&(!('port' in o)||Number.isInteger(o.port))))throw new Error('Check outbound protocols and tags.');
  if(!value.balancers.every(b=>stringList(b.selector)&&typeof b.tag==='string'&&(!('strategy' in b)||typeof b.strategy==='string')&&(!('fallbackTag' in b)||typeof b.fallbackTag==='string')))throw new Error('Check balancer selectors and tags.');
+ if(typeof value.adaptiveDns!=='boolean')throw new Error('Use true or false for adaptiveDns.');
  if(typeof value.autoBenchmark!=='boolean')throw new Error('Use true or false for autoBenchmark.');
  for(const b of value.balancers){
   if(b.strategy!=='sticky'&&('cooldown' in b||'marginMs' in b))throw new Error('Only sticky balancers use cooldown and margin.');
@@ -1561,6 +1612,13 @@ function routeAction(code){
  if(key==='lint')return diagnoseRoute();
  const data=JSON.parse(JSON.stringify(routes())),revision=routingDraft?.revision??inventory.revision;
  const stage=()=>stageRoutes(data,revision);
+ if(key==='rank'){
+  const advice=healthData?.adaptiveDns;
+  if(!canRank(data,advice))return announce('Refresh Network health to get the latest suggestion.');
+  data.dns=[...advice.order];
+  routeTab='dns';
+  return stage();
+ }
  if(key==='test'){
   const saved=inventory.routing;
   if(index==='dns'){
@@ -1617,10 +1675,12 @@ function routeAction(code){
    hint('Use up to 16 resolvers, one per line. An empty list uses system DNS.')+dnsOptions()+
    check('dnsCache','Cache DNS answers',data.dnsCache)+check('dnsFallback','Try other resolvers if a lookup fails',data.dnsFallback)+
    hint('With fallback off, only the first applicable resolver is used.')+
+   check('adaptiveDns','Adaptive DNS recommendations',data.adaptiveDns)+
+   hint('Network health compares three recent checks. You review each change before applying it. Enable fallback to compare resolvers.')+
    area('hosts','Host overrides',hosts,'rows="5" placeholder="example.org 192.0.2.1"')+
    hint('Enter one domain and IP address per line, separated by a space.'),'Save draft',d=>{
    data.dns=splitList(d.get('dns'));data.hosts=parseHosts(d.get('hosts'));
-   data.dnsCache=d.has('dnsCache');data.dnsFallback=d.has('dnsFallback');stage();
+   data.dnsCache=d.has('dnsCache');data.dnsFallback=d.has('dnsFallback');data.adaptiveDns=d.has('adaptiveDns');stage();
   });
  }
  if(key==='remove'&&Object.hasOwn(routeLabel,index)){
@@ -2003,7 +2063,7 @@ function catalogEntry({row,client,online,matches}){
    <button type="button" data-action="${esc(detail)}" class="lc-person" title="${esc(item.name)}">
     <span class="lc-badge" data-protocol="${esc(row.protocol)}">${icon(glyph)}</span>
     <span class="lc-description"><span class="lc-name">${esc(item.name)}</span>
-     <span class="lc-sub">${esc(client?row.name:describe(row))}<span> · ${esc(row.port)}</span></span>
+     <span class="lc-sub">${esc(client?row.name:describe(row))}<span> · ${esc(row.port)}</span>${client?'':tcpSummary(row)}</span>
     </span>
    </button>
   </div>
@@ -2560,13 +2620,51 @@ async function request(path,body,key=token,timeoutMs=20000){
   return await response.json();
  }finally{clearTimeout(timeout)}
 }
-async function refresh(manual=false,includeInbounds=true){
+// Indexes refer to the immutable ordering of one configuration revision.
+// Only counters and computed status can change between revisions.
+const readingKeys=['up','down','totalUp','totalDown','lastOnline','firstUsed','expiry','nextReset','status','online'];
+function mergeReadings(data){
+ if(!data.updates)return data;
+ if(data.revision!==inventory.revision)throw new Error('Configuration changed.');
+ const targets=data.updates.map(([i,j,...values])=>{
+  const row=inventory.items[i],item=j===-1?row:row?.clients[j];
+  if(!item||values.length!==readingKeys.length)throw new Error('Refresh to reload the client list.');
+  return [item,values];
+ });
+ for(const [item,values] of targets)readingKeys.forEach((k,i)=>{item[k]=values[i]});
+ const {updates,...changes}=data;
+ return Object.assign(inventory,changes);
+}
+function mergeHistory(next,previous){
+ if(next?.since){
+  const earlier=previous?.history;
+  if(earlier?.at(-1)?.[0]!==next.since)throw new Error('Refresh to reload network history.');
+  next.history=earlier.concat(next.history).slice(-3601);
+  delete next.since;
+ }
+ return next;
+}
+let polling=false;
+async function pollDashboard(){
+ if(polling)return;
+ polling=true;
+ try{await refresh(false,true,true)}
+ finally{polling=false}
+}
+async function refresh(manual=false,includeInbounds=true,incremental=false){
  const id=++sequence;
  try{
-  const [status,data]=await Promise.all([request('status'),includeInbounds?request('inbounds'):null]);
+  let status,data;
+  if(incremental&&inventory.cursor){
+   const since=host?.history?.at(-1)?.[0]||0;
+   ({status,inventory:data}=await request('live/'+inventory.revision+'/'+inventory.cursor+'/'+since));
+  }else{
+   [status,data]=await Promise.all([request('status'),includeInbounds?request('inbounds'):null]);
+  }
   if(id!==sequence||consoleLocked)return;
-  host=status.host;statusInfo=status;
-  if(data)inventory=data;
+  const next=mergeHistory(status.host,host);
+  if(data)inventory=mergeReadings(data);
+  host=next;statusInfo=status;
   lastPoll=Date.now();error='';challengePaused=false;
  }catch(e){
   if(id!==sequence||consoleLocked)return;
@@ -2598,7 +2696,7 @@ function startSession(session){
   if(challengePaused||document.hidden||busy||saving||layer.open||unlockSweepActive)return;
   if(page==='routing'&&routeTab==='health')loadHealth();
   if(page==='routing'&&['overview','outbounds'].includes(routeTab))loadRouting();
-  if(['overview','xray'].includes(page)||(['inbounds','clients'].includes(page)&&autoInbounds&&Date.now()-lastPoll>=autoInbounds*1000-500))refresh(false,true);
+  if(['overview','xray'].includes(page)||(['inbounds','clients'].includes(page)&&autoInbounds&&Date.now()-lastPoll>=autoInbounds*1000-500))pollDashboard();
  },5000);
  screenEl.innerHTML='<p role="status">Reading host counters…</p>';
  if(!startUnlockSweep(origin))applyGate();
