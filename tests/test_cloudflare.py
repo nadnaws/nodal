@@ -94,12 +94,13 @@ class CloudflareCheck(unittest.TestCase):
         self.assertEqual(self.conn.recv.call_count, 9)
 
     def test_last_option_in_both_menus(self):
-        for ui, number in ((None, 9), (Mock(), 10)):
+        for ui, number in ((None, 10), (Mock(), 11)):
             with patch.object(cli, 'describe'), patch.object(cli, 'submenu', return_value='cloudflare-check') as choose, \
                     patch.object(cli, 'confirm', side_effect=AssertionError), patch.object(cli, 'run') as run:
                 cli.menu_action(self.parser, *cli.MENU[10], ui=ui)
                 items = choose.call_args.args[1]
                 self.assertEqual(len(items), number)
-                self.assertEqual(items[-1][1], 'cloudflare-check')
+                self.assertEqual(items[-2][1], 'cloudflare-check')
+                self.assertEqual(items[-1][1], 'warp')
                 self.assertEqual(items[7][1], 'restore')
                 self.assertEqual(run.call_args.args[0].command, 'cloudflare-check')

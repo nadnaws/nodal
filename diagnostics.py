@@ -306,7 +306,10 @@ def _outbound_check(row, strategy):
     # Fixed numerical destinations avoid any resolver fallback or arbitrary URL fetch.
     from routing import address
     proxy = ''
-    if row['protocol'] in ('socks', 'http'):
+    if row['protocol']=='warp':
+        from warp import PROXY
+        proxy=PROXY
+    elif row['protocol'] in ('socks', 'http'):
         address(row['address'], public=True)
         addr = row['address']
         host = '['+addr+']' if ':' in addr else addr
@@ -344,6 +347,7 @@ class RouteMonitor:
         self.exits = {}
         self.last = time.monotonic()
         self.busy = threading.BoundedSemaphore(1)
+        self.warp_after = 0
 
     def _sync(self, cfg):
         exits = {row['tag']:row for row in _exits(cfg)}
@@ -482,6 +486,15 @@ class RouteMonitor:
         if not self.busy.acquire(blocking=False):
             raise Invalid('A routing check is already running.', 429)
         try:
+            if path == '/api/warp':
+                import warp
+                require(not data,'WARP comparison takes no parameters.')
+                now=time.monotonic()
+                if now<self.warp_after:
+                    raise Invalid('Wait five seconds between exit comparisons.',429)
+                self.warp_after=now+5
+                # IPs stay in the authenticated response only. No history or report.
+                return warp.compare()
             if path == '/api/diagnose':
                 return diagnose(store, data)
             require(set(data) in ({'tag'}, {'dns'}), 'Choose one saved outbound or resolver.')

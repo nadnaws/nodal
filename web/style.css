@@ -944,6 +944,13 @@ html[data-theme=dark] .live-catalog .lc-badge[data-protocol=shadowsocks] {--lc-c
 .routing button.route-item:hover{background:var(--fill)}
 .routing button.route-item small{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .routing .draft-bar .actions{margin-top:0}
+.warp-panel .card-head{flex-wrap:wrap;gap:6px}
+.warp-panel .fold{margin-top:14px;font-size:14px}
+.warp-panel .fold p{margin:0}
+.warp-panel code{font:13px/1.5 var(--ui-mono);user-select:all}
+.warp-panel .actions+.hint{font-size:13px;margin-top:10px}
+#warpOptions{padding:14px;gap:12px;border-radius:14px;background:var(--well)}
+#warpResult small{margin-top:4px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .route-grab{display:grid;place-items:center;align-self:stretch;min-height:38px;width:29px;cursor:grab;color:var(--muted);touch-action:none;user-select:none;-webkit-user-select:none}
 .route-grab svg{pointer-events:none}
 .route-list .moving{opacity:.56;cursor:grabbing}

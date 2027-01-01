@@ -250,7 +250,7 @@ class Handler(BaseHTTPRequestHandler):
         path=self.panel_route()
         if path is None:
             return
-        diagnostic=path in ('/api/diagnose','/api/probe','/api/health','/api/client-history')
+        diagnostic=path in ('/api/diagnose','/api/warp','/api/probe','/api/health','/api/client-history')
         manage=path=='/api/manage' or diagnostic
         if manage and not self.server.auth.check(self.token()):
             return self.send(401)

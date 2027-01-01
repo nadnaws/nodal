@@ -74,6 +74,7 @@ class Tests(unittest.TestCase):
             self.assertNotIn(b'064928',content)
         req('/api/status',401)
         req('/api/live/1/1/0',401)
+        req('/api/warp',401,{})
         req('/api/ping',401)
         for url in ('/api/health','/api/report','/api/changes','/api/routing'):
             req(url,401)
@@ -106,6 +107,16 @@ class Tests(unittest.TestCase):
         self.assertEqual(json.loads(req('/api/routing',token=t))['outbounds'][0]['tag'],'internet')
         self.assertEqual(json.loads(req('/api/diagnose',payload={'routing':{}},token=t))['warnings'],[])
         req('/api/health',400,{'server':'example.org'},token=t)
+        with patch('warp.compare',return_value={'warp':{'ip':'192.0.2.98'}}) as test:
+            req('/api/warp',404,token=t)
+            req('/api/warp',400,{'port':443},token=t)
+            req('/api/warp',400,{'url':'https://example.test'},token=t)
+            reply=json.loads(req('/api/warp',payload={},token=t))
+            self.assertEqual(reply['warp']['ip'],'192.0.2.98')
+            req('/api/warp',429,{},token=t)
+            test.assert_called_once_with()
+            for endpoint in ('events','report','health','routing','inbounds'):
+                self.assertNotIn(b'192.0.2.98',req('/api/'+endpoint,token=t))
         req('/api/client-history',400,{},token=t)
         self.assertFalse(json.loads(req('/api/health',token=t))['checkedAt'])
         self.assertFalse(json.loads(req('/api/changes',token=t))['changes'])

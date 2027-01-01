@@ -273,6 +273,76 @@ async function dragRule(width){
  }
  await until("document.querySelector('[data-rule=\"0\"] strong')?.innerText.includes('deny')",'drag reorder');
 }
+async function warpRouting(width,route,tab,submit){
+ const preview=async()=>{
+  await route('apply');
+  const draft=await page("JSON.parse(document.querySelector('#record [name=preview]').value)");
+  assert(await page("!!document.querySelector('#record [name=confirmed]:required:not(:checked)')"));
+  await dismiss();
+  return draft;
+ };
+ await tab('outbounds');
+ assert.equal(await page('window.warpCalls.length'),width===1440?0:1);
+ await click('.warp-panel summary');
+ assert.match(await page("document.querySelector('.warp-panel').innerText"),/sudo nodal warp setup.*127\.0\.0\.1:40000.*sudo nodal warp check/s);
+ await route('compare');
+ await until("document.querySelector('#warpResult')?.innerText.includes('WARP on')",'WARP trace');
+ assert.equal(await page('window.warpCalls.length'),width===1440?1:2);
+ assert.deepEqual(await page('window.warpCalls.at(-1)'),['POST','{}',true,'no-store']);
+ assert(await page(`(()=>{
+  const layer=document.querySelector('#layer');
+  return layer.scrollWidth<=layer.clientWidth+1&&layer.innerText.includes('192.0.2.34')&&layer.innerText.includes('2001:db8:1234:5678');
+ })()`),'exit comparison at '+width);
+ await dismiss();
+ assert(!await page("document.body.innerText.includes('192.0.2.34')"));
+ await route('warp');
+ assert(await page("!!document.querySelector('#warpOptions[hidden]')&&!document.querySelector('[name=routeTCP]').checked"));
+ await submit();
+ const base=await preview(),index=base.outbounds.length-1;
+ assert.deepEqual(base.outbounds[index],{protocol:'warp',tag:'warp'});
+ assert.equal(base.rules.length,2);
+ assert.equal(base.balancers.length,1);
+ assert(!JSON.stringify(base).includes('192.0.2.34'));
+ assert(await page(`!!document.querySelector('[data-action="route:test:tag:${index}"]:disabled')`));
+ await route('remove:outbounds:'+index);
+ assert(!(await preview()).outbounds.some(o=>o.protocol==='warp'));
+ await route('warp');
+ if(width===1440){
+  await click('#record [name=routeTCP]');
+  for(const name of ['blockUDP','directFailover']){
+   assert(!await page("document.querySelector('#record [name="+name+"]').checked"));
+   await click('#record [name='+name+']');
+  }
+  await submit();
+  const draft=await preview();
+  assert.deepEqual(draft.rules.slice(-2),[{network:'udp',outboundTag:'deny'},{network:'tcp',balancerTag:'warp-failover'}]);
+  assert.deepEqual(draft.balancers.at(-1),{tag:'warp-failover',strategy:'roundRobin',selector:['warp'],fallbackTag:'internet'});
+  assert(!await page(`document.querySelector('.warp-panel [data-action="route:warp"]')`));
+ }else{
+  await submit();
+  await tab('rules');
+  await route('rules');
+  await input('#record [name=target]','outboundTag:warp','change');
+  assert.equal(await page("document.querySelector('#record [name=network]').value"),'tcp');
+  await input('#record [name=domain]','example.org');
+  await input('#record [name=network]','udp','change');
+  await submit();
+  await until("document.querySelector('#editError')?.innerText.includes('TCP')",'reject WARP UDP rule');
+  await input('#record [name=network]','tcp','change');
+  await submit();
+  const draft=await preview();
+  assert.deepEqual(draft.rules,[...base.rules,{network:'tcp',outboundTag:'warp',domain:['domain:example.org']}]);
+  await tab('outbounds');
+  await route('warp');
+  await submit();
+  assert.deepEqual((await preview()).rules,[...draft.rules,{network:'tcp',outboundTag:'warp'}]);
+ }
+ await route('remove:outbounds:'+index);
+ assert.match(await page("document.querySelector('#dialog-title').innerText"),/WARP is in use/);
+ await dismiss();
+ await route('discard');
+ await submit();
+}
 async function routing(width){
  const route=key=>click('#screen [data-action="route:'+key+'"]');
  const submit=()=>click('#record [type=submit]');
@@ -384,6 +454,7 @@ async function routing(width){
  await dismiss();
  await route('discard');
  await submit();
+ await warpRouting(width,route,tab,submit);
  await tab('overview');
  assert(!await page("!!document.querySelector('.draft-bar')"));
 }
@@ -405,6 +476,19 @@ async function main(){
  const {targetId}=await command('Target.createTarget',{url:'about:blank'});
  sessionId=(await command('Target.attachToTarget',{targetId,flatten:true})).sessionId;
  await command('Runtime.enable');
+ // Intercept comparisons before any dashboard code runs, even on first load.
+ await command('Page.addScriptToEvaluateOnNewDocument',{source:`{
+  const original=window.fetch;
+  window.warpCalls=[];
+  window.fetch=(url,options={})=>{
+   if(!new URL(url,location.href).pathname.endsWith('/api/warp'))return original(url,options);
+   window.warpCalls.push([options.method,options.body,!!options.headers?.Authorization,options.cache]);
+   return Promise.resolve(Response.json({
+    direct:{ok:true,warp:false,ip:'192.0.2.34',country:'DE',ms:20},
+    warp:{ok:true,warp:true,ip:'2001:db8:1234:5678:9abc:def0:1234:5678',country:'NL',ms:37}
+   }));
+  };
+ }`});
  await command('Page.navigate',{url:process.argv[2]});
  await until("typeof document.querySelector('#authForm')?.onsubmit==='function'",'form');
  assert(await page("document.querySelector('#consoleApp').hidden && document.querySelector('#authSecret').type==='password'"));

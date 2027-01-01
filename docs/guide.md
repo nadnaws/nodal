@@ -26,10 +26,10 @@ Use `sudo nodal menu --plain` for the classic list. The list also appears automa
 Use an interactive shell on Ubuntu Server 22.04 or 24.04 with systemd 249+, tar, gzip, Bash and coreutils. The installer prepares Python 3, OpenSSL, CA certificates and Certbot before PIN setup. If packages are missing it needs access to Ubuntu mirrors. It enables Universe if APT cannot find Certbot. The Ubuntu Certbot timer is enabled for automatic renewal. An existing Certbot installation is reused. The installer contains Linux AMD64 and ARM64 builds. Check the SHA-256 digest against a trusted copy before running with administrator privileges.
 
 ```bash
-sudo bash nodal-install-0.8.0.sh
+sudo bash nodal-install-0.8.1.sh
 ```
 
-From an extracted source archive, use `sudo bash install.sh` instead. To check a self-contained package without installing it, use `bash nodal-install-0.8.0.sh --verify-only`. This tests integrity, not publisher identity. The first installation prompts twice for a six-digit PIN. An upgrade of a marked standalone installation reuses the verifier, settings, client credentials and usage records. Back up before upgrading. A fresh installation starts the service and enables autostart.
+From an extracted source archive, use `sudo bash install.sh` instead. To check a self-contained package without installing it, use `bash nodal-install-0.8.1.sh --verify-only`. This tests integrity, not publisher identity. The first installation prompts twice for a six-digit PIN. An upgrade of a marked standalone installation reuses the verifier, settings, client credentials and usage records. Back up before upgrading. A fresh installation starts the service and enables autostart.
 
 After the startup check, the installer offers setup for missing HTTPS and client TLS identities. Rerun `sudo nodal setup` at any time. The panel has its own IP access policy and PIN. Clients use their own ports, even when both services share a certificate. Declining client TLS leaves clients disabled until setup is complete.
 
@@ -132,6 +132,28 @@ Open **Routing** to edit a draft. **Review** shows what will change before you a
 | Privacy | Uses DNS over HTTPS, disables resolver fallback and sends failed pools to the blocking outbound. Check the review for changes to resolver overrides and client bypasses. Existing server-side direct rules still apply. |
 | Custom | Choose address family and probe interval. Edit the remaining settings in their tabs. |
 
+### Cloudflare WARP
+
+WARP is optional. A standard install or update does not install the Cloudflare client, change host routes or switch your existing clients. Adding the outbound alone also leaves the default direct. Your VLESS address, port, Vision flow, certificate, panel address, SSH and client subscription stay the same. A server routing change can briefly restart Xray.
+
+#### Set up the local proxy on Ubuntu
+
+1. If Cloudflare One is already installed, keep your existing enrollment. Set the server's [device profile](https://developers.cloudflare.com/cloudflare-one/team-and-resources/devices/cloudflare-one-client/configure/modes/) to **Local proxy** with **MASQUE** and port **40000**. Avoid device-wide tunnel mode on a remote server. Skip to step 4.
+2. For a fresh Ubuntu 22.04 or 24.04 server, follow the [headless enrollment guide](https://developers.cloudflare.com/cloudflare-one/tutorials/deploy-client-headless-linux/). Create a dedicated Cloudflare Zero Trust service token. In **Team & Resources → Devices → Management → Device enrollment permissions**, attach a **Service Auth** policy that includes only that service token. Keep outbound UDP available for MASQUE. Leave TCP 40000 closed to the public.
+3. In an interactive SSH session run `sudo nodal warp setup`, or select **10 → WARP outbound → Set up local proxy**. Confirm installation and enter the team name, service token Client ID and Client Secret at the terminal. Use the team name without the Cloudflare hostname. The two token prompts are hidden. Never paste these values into chat, URLs, panel forms or shell commands. This installs the signed headless Cloudflare package and starts the client in Local proxy mode on `127.0.0.1:40000`. It leaves existing Cloudflare installations and data alone.
+4. Run `sudo nodal warp check` or choose **Routing → Outbounds → Compare exits**. Each comparison sends two HTTPS requests to Cloudflare trace. Expect WARP off for the host, WARP on for the local proxy and different public addresses. The countries are IP geolocation estimates. The timing covers one HTTPS request per path. The panel does not retain comparison addresses in history, reports or backups.
+5. If verification fails, keep routing direct. Check `warp-cli status`, `warp-cli settings` and `sudo systemctl status warp-svc`. Enrollment can take time. Confirm the team, enrollment policy and token expiration, port availability and outbound UDP. Repeat the check after correcting the cause. Never share enrollment credentials or unredacted logs.
+
+#### Choose which traffic uses WARP
+
+- **Selected TCP traffic** — choose **Routing → Outbounds → Add WARP**, leave **Route remaining TCP** unchecked and save the draft. In **Rules**, add a TCP match by client, inbound or domain with target `warp`. Domain rules require a hostname from the client or inbound sniffing.
+- **All remaining TCP** — enable **Route remaining TCP** in the WARP form. Earlier matching rules still win. UDP, including QUIC, can go direct. To prevent unmatched UDP using the direct exit, select **Block remaining UDP**. This may break UDP-dependent apps. DNS and any traffic bypassing Nodal remain separate.
+- **Outage behavior** — matching TCP connections fail if the proxy refuses the connection. Optional **Allow direct failover** creates a monitored pool. It can expose the VPS IP during outages and startup. Leave it off when exit privacy matters. A reachable local proxy does not prove every destination uses WARP. Cloudflare policies, split tunnels and exclusions also apply.
+
+Check the draft in **Diagnostics**. Review and apply it. Verify the selected and unselected paths from your own client, for example by visiting [Cloudflare trace](https://www.cloudflare.com/cdn-cgi/trace) through each matching configuration. A comparison run on the server tests the two exits independently of client rules. Cloudflare documents a [10-second request timeout](https://developers.cloudflare.com/cloudflare-one/team-and-resources/devices/cloudflare-one-client/configure/modes/) in Local proxy mode. Test long transfers. A particular country, lower latency and fewer challenges are not guaranteed.
+
+To revert, remove the WARP rules and any UDP block or failover group you added, remove the WARP outbound, then review and apply. Check the direct exit before stopping the proxy. Cloudflare is a separate system service. Its root-only enrollment file at `/var/lib/cloudflare-warp/mdm.xml`, packages and APT source are outside Nodal backups and survive Nodal removal. Revoke unused service tokens in Cloudflare and manage the client separately. On a new host provision the proxy before restoring WARP rules.
+
 ### Routes and failover
 
 1. In **Outbounds**, add an independent HTTP or SOCKS5 exit you control, or a direct exit with a different IP preference. Adding two identical direct exits does not provide independent paths.
@@ -214,7 +236,7 @@ The SNI suggestions come from the installed client certificate. Keep SNI blank t
 | Configure subscriptions | `sudo nodal subscriptions 9443` or `sudo nodal subscriptions 0` |
 | Back up and restore | `sudo nodal backup`, `sudo nodal backups`, `sudo nodal restore /absolute/backup.json --yes` (replace the path) |
 | Manage optional routing data | `sudo nodal geo status`, `sudo nodal geo install geoip /absolute/geoip.dat --sha256 HEX --yes`. Use `geosite` for domain data. |
-| Apply a trusted local upgrade | `sudo nodal update /absolute/nodal-install-0.8.0.sh --sha256 HEX --yes`. Replace `HEX` with the trusted installer digest. |
+| Apply a trusted local upgrade | `sudo nodal update /absolute/nodal-install-0.8.1.sh --sha256 HEX --yes`. Replace `HEX` with the trusted installer digest. |
 | Remove the program and service | `sudo nodal uninstall --yes` retains data, settings, account, optional databases and backups for reinstallation. Review Certbot hooks separately. |
 
 Backups contain the PIN verifier, client secrets, state, settings and TLS private keys in recoverable form. Keep them root-owned, mode 0600, and encrypt off-host copies. Restore replaces the current data and saves a pre-restore backup. Keep the original Geo files and any Certbot account and renewal data separately. Avoid sharing logs or exported links publicly.

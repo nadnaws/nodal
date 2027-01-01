@@ -845,6 +845,11 @@ class Store:
                               domainsExcluded=['domain:'+d for d in row['sniffExcludedDomains']])))
         from routing import configure
         configure(result,state)
+        if any(o['protocol']=='warp' for o in state.get('routing',{}).get('outbounds',[])):
+            import warp
+            require(warp.PORT not in (self.panel_port,self.sub_port,self.core.port)
+                    and all(row['port']!=warp.PORT for row in state['items']),
+                    'Cloudflare WARP needs local port 40000. Move the conflicting Nodal listener first.')
         split_targets(state.get('routing',{}))
         return result
 
@@ -1153,6 +1158,9 @@ class Store:
         # Include inactive listeners and ports held by Nodal outside Xray.
         reserved={8765,18765,self.core.port,self.sub_port,self.panel_port}
         reserved.update(r['port'] for r in rows)
+        if any(o['protocol']=='warp' for o in self.data.get('routing',{}).get('outbounds',[])):
+            import warp
+            reserved.add(warp.PORT)
         kind=socket.SOCK_DGRAM if network in ('kcp','hysteria') else socket.SOCK_STREAM
         try:
             for _ in range(16):

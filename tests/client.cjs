@@ -11,6 +11,7 @@ let requests=[],activation='';
 async function request(path,options){
  const url=new URL(path,base+'/');
  requests.push(url.pathname);
+ if(url.pathname==='/api/warp')throw Error('Unmocked WARP comparison');
  if(activation&&url.pathname==='/api/manage'){
   // The fixture core does not run Xray. Supply its activation report once.
   const mode=activation;
@@ -20,6 +21,87 @@ async function request(path,options){
   return {ok:true,json:async()=>({...await response.json(),activation:mode})};
  }
  return fetch(url,options);
+}
+async function testWarp(){
+ const read=expr=>JSON.parse(run('JSON.stringify('+expr+')'));
+ const original=read('routes()'),draft=read('withWarp(routes(),false,true,true)');
+ const outbound={protocol:'warp',tag:'warp'};
+ assert.deepEqual(draft,{...original,outbounds:[...original.outbounds,outbound]});
+ assert.deepEqual(read('routes()'),original);
+ assert(!requests.includes('/api/warp'));
+ assert.match(run('warpPanel(routes())'),/Local proxy mode.*MASQUE.*127\.0\.0\.1:40000.*sudo nodal warp check/s);
+ const validate=value=>run('validateRouteShape('+JSON.stringify(value)+')');
+ validate(draft);
+ for(const invalid of [{...outbound,tag:'other'},{...outbound,port:40000},{...outbound,address:'127.0.0.1'}]){
+  assert.throws(()=>validate({...original,outbounds:[invalid]}));
+ }
+ assert.throws(()=>validate({...draft,outbounds:[outbound,outbound]}));
+ const legacy={...original,outbounds:[{protocol:'freedom',tag:'warp'}],balancers:[],rules:[{network:'udp',outboundTag:'warp'}]};
+ validate(legacy);
+ assert.throws(()=>run('withWarp('+JSON.stringify(legacy)+',false)'),/in use/);
+ assert.doesNotMatch(run('warpPanel('+JSON.stringify(legacy)+')'),/Add WARP/);
+ assert.throws(()=>run("withWarp({...routes(),balancers:[{tag:'warp',selector:['internet']}]},true)"),/in use/);
+ assert.throws(()=>run("withWarp({...routes(),balancers:[{tag:'pool',selector:['wa']}]},true)"),/prefix/);
+ assert.throws(()=>run("withWarp({...routes(),outbounds:[{tag:'warp-eu',protocol:'freedom'}]},true,false,true)"),/Rename/);
+ const closed=read('withWarp(routes(),true,false,false)');
+ assert.deepEqual(closed.rules,[...original.rules,{network:'tcp',outboundTag:'warp'}]);
+ assert.deepEqual(closed.balancers,original.balancers);
+ validate(closed);
+ assert.throws(()=>run('withWarp('+JSON.stringify(closed)+',true)'),/existing rule/);
+ const open=read('withWarp(routes(),true,true,true)');
+ const pool=open.balancers.at(-1);
+ assert.deepEqual(pool,{tag:'warp-failover',strategy:'roundRobin',selector:['warp'],fallbackTag:'internet'});
+ assert.deepEqual(open.rules,[...original.rules,{network:'udp',outboundTag:'deny'},{network:'tcp',balancerTag:pool.tag}]);
+ validate(open);
+ for(const network of [undefined,'udp','tcp,udp']){
+  for(const target of [{outboundTag:'warp'},{balancerTag:pool.tag}]){
+   const rules=[{...target,port:'443',network,enabled:false}];
+   assert.throws(()=>validate({...open,rules}),/TCP/);
+   assert.throws(()=>validate({...open,rules,balancers:[{...pool,selector:['internet'],fallbackTag:'warp'}]}),/TCP/);
+  }
+ }
+ const trace={ok:true,ms:0,ip:'192.0.2.34',country:'DE',warp:false};
+ const results=(direct,warp)=>run('warpResults('+JSON.stringify({direct,warp})+')');
+ const offline={ok:false,ms:null,ip:'',country:'',warp:false};
+ assert.match(results(trace,trace),/WARP off.*same public IP/s);
+ assert.match(results({...trace,warp:true},offline),/Unreachable.*already uses WARP/s);
+ assert.doesNotMatch(results(offline,{...offline,warp:true}),/WARP on|same public IP/);
+ assert.doesNotMatch(results(trace,{...trace,country:'<img>'}),/<img>/);
+ assert.match(results(trace,{...trace,warp:true}),/0 ms/);
+ const result=nodes['#warpResult']={...element(),isConnected:true};
+ const calls=[];
+ ctx.fetch=async(path,options)=>{
+  calls.push([path,options.method,options.body,options.cache,options.headers.Authorization===run("'Bearer '+token")]);
+  return {ok:true,json:async()=>({direct:trace,warp:{...trace,warp:true,ip:'192.0.2.35'}})};
+ };
+ try{
+  await run("routeAction('route:compare')");
+  assert.deepEqual(calls,[['api/warp','POST','{}','no-store',true]]);
+  assert.match(result.innerHTML,/192\.0\.2\.34.*WARP on.*192\.0\.2\.35/s);
+  assert.doesNotMatch(run('JSON.stringify([routes(),routeStatus,healthData,inventory.routing])'),/192\.0\.2\.3[45]/);
+  result.innerHTML='';result.isConnected=false;
+  await run("routeAction('route:compare')");
+  assert.equal(result.innerHTML,'');
+  // Only an applied WARP row can use the ordinary saved outbound probe.
+  nodes['#routeTestResult']=result;
+  await run(`(async()=>{
+   const saved=inventory.routing,prior=routingDraft;
+   try{
+    const value=withWarp(routes(),false);
+    routingDraft={value,revision:inventory.revision};
+    const probe='route:test:tag:'+(value.outbounds.length-1);
+    await routeAction(probe);
+    inventory.routing=value;
+    await routeAction(probe);
+   }finally{inventory.routing=saved;routingDraft=prior}
+  })()`);
+  assert.deepEqual(calls.slice(2),[['api/probe','POST','{"tag":"warp"}','no-store',true]]);
+ }finally{
+  run('closeSheet()');
+  delete nodes['#routeTestResult'];
+  delete nodes['#warpResult'];
+  ctx.fetch=request;
+ }
 }
 const ctx=vm.createContext({document,window,localStorage:{getItem(){},setItem(){}},console,performance,fetch:request,URL,URLSearchParams,AbortController,setTimeout,clearTimeout,setInterval,clearInterval});
 const run=s=>vm.runInContext(s,ctx);
@@ -375,6 +457,7 @@ async function test(){
   assert.match(markup,new RegExp('route:tab:'+tab+'" aria-current="page"'));
   assert.doesNotMatch(markup,/<script>/);
  }
+ await testWarp();
  const newRule=query=>run("routeRecord('rules',new URLSearchParams('target=outboundTag:deny&"+query+"'))");
  assert.equal(newRule('domain=Example.org').domain[0],'domain:example.org');
  assert.equal(newRule('domain=Example.org&match=full').domain[0],'full:example.org');

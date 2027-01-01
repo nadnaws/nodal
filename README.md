@@ -32,6 +32,10 @@ For VLESS on **443**, enter `443` at the first client prompt or edit **Inbounds 
 
 Open **Routing → Network health** to see [TCP latency and retransmissions](docs/guide.md#inbound-tcp-quality) alongside DNS and server checks. To compare your default resolvers, enable [Adaptive DNS recommendations](docs/guide.md#adaptive-dns) in **Routing → DNS → Edit DNS**. You review each suggested change before applying it.
 
+## Optional Cloudflare WARP
+
+Direct remains the default. To try a different exit for selected TCP connections, follow the [Cloudflare WARP setup guide](docs/guide.md#cloudflare-warp). You need a Cloudflare One enrollment or an existing Local proxy. **Routing → Outbounds → Compare exits** checks the host and the local proxy before you apply rules.
+
 ## Update
 
 This backs up your data, installs the latest `main` and restarts the service. Your PIN, clients, usage, certificates and access settings stay in place.

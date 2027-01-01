@@ -1194,6 +1194,7 @@ function routeLatency(tag){
  return row?.latencyMs!=null?row.latencyMs+' ms':'Unchecked';
 }
 function routeSummary(item,key,clientNames){
+ if(key==='outbounds'&&item.protocol==='warp')return 'Cloudflare WARP · SOCKS5 · TCP only';
  if(key==='outbounds')return item.address?`${outboundProtocols[item.protocol]} · ${item.address} · ${item.port}`:item.protocol==='blackhole'?'Block':`Direct · ${strategies[item.strategy||'UseIP']}`;
  if(key==='balancers')return `${balanceMethods[item.strategy||'random']} · ${item.selector.join(', ')}`+
   (item.strategy==='sticky'?` · ${item.cooldown??120} s / ${item.marginMs??25} ms`:'')+(item.fallbackTag?' → '+item.fallbackTag:'');
@@ -1212,7 +1213,8 @@ function routingCard(key,label,description){
   const fixed=i<0,enabled=item.enabled!==false;
   const name=rules?`${i+1} → ${item.outboundTag||item.balancerTag}`:item.tag||item.server;
   const saved=fixed||inventory.routing?.outbounds?.some(o=>pretty(o)===pretty(item));
-  const tag=fixed?'div':'button',action=fixed?'':`data-action="route:${key}:${i}"`;
+  const editable=!fixed&&!(outbounds&&item.protocol==='warp');
+  const tag=editable?'button':'div',action=editable?`data-action="route:${key}:${i}"`:'';
   const handle=rules?`<span class="route-grab" title="Drag to reorder" aria-hidden="true">${icon('grip')}</span>`:'';
   const move=rules?['up','down'].map((dir,j)=>`<button class="btn small icon-btn" aria-label="Move rule ${i+1} ${dir}" data-action="route:${dir}:${i}" ${i===(j?items.length-1:0)?'disabled':''}>${icon(dir)}</button>`).join(''):'';
   const toggle=rules?`<button class="route-switch" role="switch" aria-label="Enable rule ${i+1}" aria-checked="${enabled}" data-action="route:toggle:${i}"><i></i></button>`:'';
@@ -1234,12 +1236,116 @@ function routeRules(data){
  ${stat('Domains',esc(domains.join(', ')||'None'))}${stat('IP networks',esc(ip.join(', ')||'None'))}</section>`;
 }
 function routeOutbounds(data){
- return `<div class="panel-grid">${routingCard('outbounds','Outbounds','Test saved connections with a TLS request to 1.1.1.1 or its IPv6 equivalent.')}
+ return `<div class="panel-grid"><div>${routingCard('outbounds','Outbounds','Test sends a TLS request to 1.1.1.1 or its IPv6 equivalent to check reachability.')}
+ ${warpPanel(data)}</div>
  <div>${routingCard('balancers','Balancers','Choose a strategy, then choose where to send traffic if all selected outbounds fail.')}
  <section class="card live-card"><div class="card-head"><h3>Automatic checks</h3>${btn('Configure','route:preset:custom','small')}</div>
  ${stat('Probe interval',duration(data.probeInterval))}${stat('Default address strategy',esc(ipStrategies[data.ipStrategy]))}
  <div id="stickySelections">${stickySelections()}</div>
  ${hint('Lowest latency, sticky latency and failover enable automatic checks against https://www.google.com/generate_204.')}</section></div></div>`;
+}
+const hasWarp=data=>data.outbounds.some(o=>o.protocol==='warp');
+const usesWarp=pool=>pool.selector.includes('warp')||pool.fallbackTag==='warp';
+const warpRule=(data,rule)=>rule.outboundTag==='warp'||data.balancers.some(b=>b.tag===rule.balancerTag&&usesWarp(b));
+function warpConflict(data){
+ if([...data.outbounds,...data.balancers].some(item=>item.tag==='warp'))return 'The tag “warp” is in use. Rename that outbound or balancer before adding WARP.';
+ // Xray treats balancer selectors as prefixes. Never opt an existing pool into WARP.
+ const pool=data.balancers.find(b=>b.selector.some(s=>'warp'.startsWith(s)));
+ return pool?'Change the matching tag prefix in balancer “'+pool.tag+'” before adding WARP.':'';
+}
+function catchAll(data,network){
+ return data.rules.findIndex(r=>r.enabled!==false&&[network,'tcp,udp'].includes(r.network)&&
+  !['domain','ip','port','protocol','inboundTag','clients'].some(k=>k in r));
+}
+function warpPanel(data){
+ const added=hasWarp(data),problem=added?'':warpConflict(data),all=catchAll(data,'tcp');
+ const count=added?data.rules.filter(r=>r.enabled!==false&&warpRule(data,r)).length:0;
+ const state=added?(count?count+' enabled rule'+(count===1?'':'s'):'No enabled rules'):'Optional';
+ return `<section class="card live-card warp-panel"><div class="card-head"><h3>Cloudflare WARP</h3><span class="muted">${state}</span></div>
+ ${hint(added?'In Rules, choose the warp outbound and TCP. Limit the rule to domains, clients or a dedicated inbound for an app.':'Send selected TCP traffic through a local SOCKS5 proxy. Direct remains the default until a rule matches.')}
+ ${problem?hint(problem):''}
+ ${added&&all>=0?hint('Rule '+(all+1)+' matches all remaining TCP. Place more specific rules above it.'):''}
+ <details class="fold"><summary>Server setup and limits</summary><div>
+ ${hint('Set up the official Cloudflare One Client over SSH. A new install needs a Zero Trust team and a service token authorized for enrollment.')}
+ <code>sudo nodal warp setup</code>
+ ${hint('Choose Local proxy mode with MASQUE over HTTP/3. Allow outbound UDP for MASQUE and keep SOCKS5 on 127.0.0.1:40000. Verify with')}
+ <code>sudo nodal warp check</code>
+ ${hint('The proxy drops requests after 10 seconds. UDP and DNS may still go direct. WARP connections fail during a proxy outage unless you configure failover.')}
+ </div></details>
+ <div class="actions">
+ ${problem||added&&all>=0?'':btn(added?'Route remaining TCP':'Add WARP','route:warp','small primary')}
+ ${added?btn('View rules','route:tab:rules','small'):''}
+ ${btn('Compare exits','route:compare','small')}</div>
+ ${hint('Compare exits contacts Cloudflare and shows both public IPs only in the dialog.')}</section>`;
+}
+function withWarp(data,tcp,blockUDP,failover){
+ const next={...data,outbounds:[...data.outbounds],rules:[...data.rules],balancers:[...data.balancers]};
+ if(!hasWarp(data)){
+  const problem=warpConflict(data);
+  if(problem)throw new Error(problem);
+  next.outbounds.push({protocol:'warp',tag:'warp'});
+ }
+ if(!tcp)return next;
+ if(catchAll(data,'tcp')>=0)throw new Error('Edit the existing rule for all TCP in Rules.');
+ if(blockUDP){
+  if(catchAll(data,'udp')>=0)throw new Error('Edit the existing rule for all UDP in Rules.');
+  next.rules.push({network:'udp',outboundTag:'deny'});
+ }
+ if(failover){
+  if(data.outbounds.some(o=>o.tag!=='warp'&&o.tag.startsWith('warp')))throw new Error('Rename other outbounds starting with “warp” before enabling direct failover.');
+  const tags=[...data.outbounds,...data.balancers].map(item=>item.tag);
+  let tag='warp-failover';
+  for(let n=2;tags.includes(tag);n++)tag='warp-failover-'+n;
+  next.balancers.push({tag,strategy:'roundRobin',selector:['warp'],fallbackTag:'internet'});
+  next.rules.push({network:'tcp',balancerTag:tag});
+ }else next.rules.push({network:'tcp',outboundTag:'warp'});
+ return next;
+}
+function warpForm(data,revision){
+ const added=hasWarp(data),tcp=catchAll(data,'tcp'),udp=catchAll(data,'udp');
+ if(added&&tcp>=0)return routeAction('route:tab:rules');
+ const form=editForm(added?'Route remaining TCP':'Add Cloudflare WARP',
+  hint('Use the Cloudflare One Client in Local proxy mode with MASQUE at 127.0.0.1:40000. Requests time out after 10 seconds.')+
+  (added?'':hint('Adding the outbound alone leaves routing unchanged. For selected traffic, add TCP rules in Rules.'))+
+  (tcp>=0?hint('Rule '+(tcp+1)+' already matches all remaining TCP. Edit it in Rules.'):
+   (added?'':check('routeTCP','Route remaining TCP through WARP'))+
+   '<div id="warpOptions" class="native-detail">'+
+   hint('Earlier rules take priority. A final TCP rule sends all other TCP through WARP. If the proxy goes down, those connections fail.')+
+   (udp>=0?hint('Rule '+(udp+1)+' already handles remaining UDP. Edit it in Rules.'):check('blockUDP','Block remaining UDP, including QUIC'))+
+   check('directFailover','Allow direct failover if WARP is unavailable')+
+   hint('Failover enables automatic checks and can expose the server IP, including before the first successful check.')+'</div>')+
+  hint('Unmatched UDP goes direct. DNS settings stay separate and lookups may go direct.'),
+  'Save draft',d=>stageRoutes(withWarp(data,added||d.has('routeTCP'),d.has('blockUDP'),d.has('directFailover')),revision));
+ const toggle=form.elements.routeTCP;
+ if(toggle){
+  toggle.onchange=()=>{$('#warpOptions').hidden=!toggle.checked};
+  toggle.onchange();
+ }
+}
+function warpResults({direct,warp}){
+ const row=(name,result,proxy=false)=>stat(name,!result.ok?'<span class="state-label warn">Unreachable</span>':
+  `<span class="state-label ${result.warp!==proxy?'warn':proxy?'ok':''}">WARP ${result.warp?'on':'off'}</span>
+  <small>${esc([result.ip,result.country,result.ms==null?'':result.ms+' ms'].filter(Boolean).join(' · '))}</small>`);
+ return '<div>'+row('Direct',direct)+row('Local proxy',warp,true)+'</div>'+
+  (!warp.ok?hint('Check the local proxy with sudo nodal warp check.'):!warp.warp?hint('Cloudflare reports WARP off for the proxy. Check the client before routing traffic.'):'')+
+  (!direct.ok?hint('The direct path is unavailable. Check server routing before comparing addresses.'):'')+
+  (direct.ok&&direct.warp?hint('The direct path already uses WARP. Check the server’s network settings.'):'')+
+  (direct.ok&&warp.ok&&direct.ip===warp.ip?hint('Both paths show the same public IP. The proxy did not change the visible address.'):'')+
+  hint('These are server paths to Cloudflare. This check does not test your routing rules.');
+}
+async function compareExits(){
+ if(!token)return;
+ const key=token;
+ dialog('Compare exits','<div id="warpResult" class="native-detail" role="status">Checking direct and local proxy paths…</div>');
+ const output=$('#warpResult');
+ try{
+  const result=await request('warp',{});
+  if(key===token&&output.isConnected)output.innerHTML=warpResults(result);
+ }catch(e){
+  if(key!==token)return;
+  if(e.status===401)return lockConsole();
+  output.textContent=e.message||'Comparison failed. Check the local proxy and try again.';
+ }
 }
 const resolvers=data=>[...new Set([...(data?.dns||[]),...(data?.dnsRules||[]).map(r=>r.server)])];
 function routeDNS(data){
@@ -1466,9 +1572,12 @@ function validateRouteShape(value){
  for(const key of Object.keys(routeLabel)){
   if(!Array.isArray(value[key])||!value[key].every(x=>x&&typeof x==='object'&&!Array.isArray(x)))throw new Error(key+' must be an array of objects.');
  }
- if(!value.outbounds.every(o=>typeof o.protocol==='string'&&Object.hasOwn(outboundProtocols,o.protocol)&&typeof o.tag==='string'
+ if(!value.outbounds.every(o=>o.protocol==='warp'?o.tag==='warp'&&Object.keys(o).length===2:
+  typeof o.protocol==='string'&&Object.hasOwn(outboundProtocols,o.protocol)&&typeof o.tag==='string'
   &&(!('strategy' in o)||typeof o.strategy==='string')&&(!('address' in o)||typeof o.address==='string')&&(!('port' in o)||Number.isInteger(o.port))))throw new Error('Check outbound protocols and tags.');
  if(!value.balancers.every(b=>stringList(b.selector)&&typeof b.tag==='string'&&(!('strategy' in b)||typeof b.strategy==='string')&&(!('fallbackTag' in b)||typeof b.fallbackTag==='string')))throw new Error('Check balancer selectors and tags.');
+ const warp=hasWarp(value);
+ if(warp&&[...value.outbounds,...value.balancers].filter(item=>item.tag==='warp').length!==1)throw new Error('Use a single outbound with the tag “warp”.');
  if(typeof value.adaptiveDns!=='boolean')throw new Error('Use true or false for adaptiveDns.');
  if(typeof value.autoBenchmark!=='boolean')throw new Error('Use true or false for autoBenchmark.');
  for(const b of value.balancers){
@@ -1485,6 +1594,7 @@ function validateRouteShape(value){
   for(const key of ['outboundTag','balancerTag','port','network'])if(key in r&&typeof r[key]!=='string')throw new Error(`Use a string for ${key}.`);
   for(const key of ['domain','ip','inboundTag','protocol','clients'])if(key in r&&!stringList(r[key]))throw new Error(`Use an array of strings for ${key}.`);
   if('enabled' in r&&typeof r.enabled!=='boolean')throw new Error('Use true or false for enabled.');
+  if(warp&&warpRule(value,r)&&r.network!=='tcp')throw new Error('Choose TCP for rule '+(value.rules.indexOf(r)+1)+'. WARP and its balancers only support TCP.');
  }
 }
 function stageRoutes(value,revision){
@@ -1552,10 +1662,13 @@ function routeFields(key,t,data){
   '<div><h3>Outbound selectors</h3>'+tagChecks('selector',tags.map(tag=>[tag,tag]),t.selector)+'</div>'+
   pick('fallbackTag','Failover destination',t.fallbackTag||'',Object.fromEntries([['','Default'],...tags.map(tag=>[tag,tag])]))+
   hint('Choose an outbound outside the selection. Lowest latency and sticky latency default to deny until an outbound is available. Other strategies skip checks unless you set a failover destination.');
- const targets=Object.fromEntries([...tags.map(tag=>['outboundTag:'+tag,`Outbound · ${tag}`]),...data.balancers.map(b=>['balancerTag:'+b.tag,`Balancer · ${b.tag}`])]);
+ const warp=hasWarp(data);
+ const targets=Object.fromEntries([...tags.map(tag=>['outboundTag:'+tag,`Outbound · ${tag}`+(warp&&tag==='warp'?' · TCP only':'')]),
+  ...data.balancers.map(b=>['balancerTag:'+b.tag,`Balancer · ${b.tag}`+(warp&&usesWarp(b)?' · TCP only':'')])]);
  const target=t.balancerTag?'balancerTag:'+t.balancerTag:'outboundTag:'+(t.outboundTag||'internet');
  const choices=inventory.items.map(r=>[r.id,r.name]),clients=routeClients();
  return pick('target','Send matching traffic to',target,targets)+
+  (warp?'<p class="hint" id="warpRuleHint" hidden>WARP needs TCP. UDP and DNS may go direct. Without failover, a proxy outage stops matching connections.</p>':'')+
   domainFields(t.domain)+area('ip','Destination IPs or networks',(t.ip||[]).join('\n'),'rows="2" placeholder="192.0.2.0/24"')+
   hint('With local Geo data, use geosite:NAME for domains and geoip:CODE for addresses.')+
   pair(field('port','Destination ports',t.port,'text','placeholder="80,443"'),pick('network','Network',t.network||'',{'':'Any',tcp:'TCP',udp:'UDP','tcp,udp':'TCP and UDP'}))+
@@ -1610,8 +1723,10 @@ function routeAction(code){
  if(key==='check')return loadHealth(true);
  if(key==='report')return downloadReport();
  if(key==='lint')return diagnoseRoute();
+ if(key==='compare')return compareExits();
  const data=JSON.parse(JSON.stringify(routes())),revision=routingDraft?.revision??inventory.revision;
  const stage=()=>stageRoutes(data,revision);
+ if(key==='warp')return warpForm(data,revision);
  if(key==='rank'){
   const advice=healthData?.adaptiveDns;
   if(!canRank(data,advice))return announce('Refresh Network health to get the latest suggestion.');
@@ -1688,6 +1803,7 @@ function routeAction(code){
   if(!record)return;
   if((index==='outbounds'&&data.balancers.some(b=>b.selector.includes(record.tag)||b.fallbackTag===record.tag))||
     (record.tag&&data.rules.some(r=>(r.outboundTag||r.balancerTag)===record.tag))){
+   if(record.protocol==='warp')return dialog('WARP is in use',hint('Change or remove rules that use WARP, then remove it from balancers. Check for separate UDP blocking rules before applying.')+btn('View rules','route:tab:rules'));
    return dialog('Tag in use',hint('Remove this tag from routing rules and balancers before deleting it.'));
   }
   data[index].splice(Number(pos),1);return stage();
@@ -1704,24 +1820,38 @@ function routeAction(code){
  }
  if(!Object.hasOwn(routeLabel,key))return;
  const existing=data[key][i],name=key==='dnsRules'?'DNS rule':routeLabel[key].toLowerCase();
+ if(key==='outbounds'&&existing?.protocol==='warp')return;
  const form=editForm((existing?'Edit ':'New ')+name,routeFields(key,existing||{},data),'Save draft',d=>{
   const t=routeRecord(key,d,existing);
+  // Failed validation must leave the form's source unchanged for another attempt.
+  const draft=JSON.parse(JSON.stringify(data));
   if(t.tag&&existing?.tag!==t.tag){
    if(['internet','deny','metrics',...data.outbounds.map(o=>o.tag),...data.balancers.map(b=>b.tag)].includes(t.tag)){
     throw new Error('Choose a unique outbound or balancer tag.');
    }
    if(existing){
     const field=key==='outbounds'?'outboundTag':'balancerTag';
-    for(const rule of data.rules)if(rule[field]===existing.tag)rule[field]=t.tag;
-    if(key==='outbounds')for(const pool of data.balancers){
+    for(const rule of draft.rules)if(rule[field]===existing.tag)rule[field]=t.tag;
+    if(key==='outbounds')for(const pool of draft.balancers){
      pool.selector=pool.selector.map(s=>s===existing.tag?t.tag:s);
      if(pool.fallbackTag===existing.tag)pool.fallbackTag=t.tag;
     }
    }
   }
-  if(existing)data[key][i]=t;else data[key].push(t);stage();
+  if(existing)draft[key][i]=t;else draft[key].push(t);
+  stageRoutes(draft,revision);
  });
  if(key==='outbounds')setOutboundMode(form);
+ if(key==='rules'&&hasWarp(data)){
+  const {target,network}=form.elements;
+  target.onchange=()=>{
+   const [field,tag]=target.value.split(':');
+   const warp=warpRule(data,{[field]:tag});
+   $('#warpRuleHint').hidden=!warp;
+   if(warp&&!existing&&!network.value)network.value='tcp';
+  };
+  target.onchange();
+ }
  if(key==='balancers'){
   const {strategy,cooldown,marginMs}=form.elements;
   strategy.onchange=()=>{$('#stickyOptions').hidden=cooldown.disabled=marginMs.disabled=strategy.value!=='sticky'};

@@ -42,7 +42,7 @@ LIVE = Path('/etc/letsencrypt/live')
 UNIT = 'nodal.service'
 UNIT_PATH = Path('/etc/systemd/system') / UNIT
 COMMAND = Path('/usr/local/bin/nodal')
-PROGRAM = ('access.py', 'routing.py', 'diagnostics.py', 'health.py', 'dashboard.py', 'quality.py', 'sticky.py', 'compatibility.py', 'revisions.py', 'geo_updates.py', 'cli.py', 'purge.py',
+PROGRAM = ('access.py', 'routing.py', 'diagnostics.py', 'health.py', 'dashboard.py', 'quality.py', 'warp.py', 'warp_setup.py', 'sticky.py', 'compatibility.py', 'revisions.py', 'geo_updates.py', 'cli.py', 'purge.py',
            'hostmenu.py', 'terminal_ui.py', 'hotcore.py', 'telemetry.py', 'control.py', 'server.py',
            'engine.py', 'metrics.py',
            'qrcodegen.py', 'configure-tls.sh', 'prerequisites.sh', 'xray', 'LICENSE-Xray',
@@ -691,6 +691,8 @@ Nodal {VERSION} · Host administration
   required on both consoles. Nodal leaves the host firewall unchanged.
     sudo nodal panel --help
     sudo nodal cloudflare-check
+    sudo nodal warp setup
+    sudo nodal warp check
     sudo nodal certbot panel --help
     sudo nodal allow any
     sudo nodal panel-off
@@ -896,6 +898,20 @@ def run(args):
         status()
     elif command == 'doctor':
         doctor()
+    elif command == 'warp':
+        import warp_setup
+        if args.action == 'setup':
+            with exclusive():
+                import warp
+                settings=current()
+                used={int(settings['PANEL_PORT']),int(settings['SUB_PORT'])}
+                used.update(row['port'] for row in json.loads(read_file(STATE,MAX_STATE))['items'])
+                check(warp.PORT not in used, 'Move the Nodal listener using port 40000 before enabling WARP.')
+                if not shutil.which('warp-cli') and not warp_setup.ROOT.exists():
+                    available(warp.PORT,False)
+                warp_setup.setup(confirm)
+        else:
+            warp_setup.check()
     elif command == 'cloudflare-check':
         cloudflare_check()
     elif command == 'certs':
@@ -981,6 +997,8 @@ def parser():
         if name == 'setup':
             command.add_argument('--any-ip', action='store_true',
                                  help='Allow any IPv4 source on the PIN-protected HTTPS panel')
+    commands.add_parser('warp', help='Set up the optional local WARP proxy or compare HTTPS exits').add_argument(
+        'action',choices=('check','setup'),nargs='?',default='check')
     commands.add_parser('base-path', help='Change the HTTPS web base path or reset with /').add_argument('slug')
     logs = commands.add_parser('logs', help='Read the service journal')
     logs.add_argument('-n', '--lines', type=int, default=60)
@@ -1575,13 +1593,18 @@ def menu_action(p, title, command, ui=None):
                 items += (('View current settings', 'show-settings'),)
             else:
                 describe(current())
-            items += (('Cloudflare check', 'cloudflare-check'),)
+            items += (('Cloudflare check', 'cloudflare-check'), ('WARP outbound', 'warp'))
         command = submenu(title, items, ui)
         if command == 'show-settings':
             describe(current())
             return
         if not command:
             return
+    if command == 'warp':
+        action=submenu('WARP outbound', (('Compare exits','check'), ('Set up local proxy','setup')), ui)
+        if action:
+            run(p.parse_args(['warp',action]))
+        return
     if command in ('firewall', 'ssh', 'bbr', 'speedtest'):
         hostmenu.run(command, ui)
         return

@@ -126,6 +126,16 @@ def configure_outbounds(result,cfg):
             outbound=copy.deepcopy(direct)
             outbound['tag']=tag
             outbound['streamSettings']['sockopt']['domainStrategy']=effective(choice)
+        elif protocol=='warp':
+            # The one loopback exception cannot be repointed by an imported
+            # draft, a user-defined proxy or an untrusted backup.
+            import warp
+            keys(item,'tag protocol')
+            require(tag=='warp','Use the fixed tag warp for Cloudflare WARP.')
+            outbound=dict(tag=tag,protocol='socks',settings=dict(servers=[
+                dict(address=warp.HOST,port=warp.PORT)]))
+            if strategy!='UseIP' or not fallback:
+                outbound['targetStrategy']=effective(strategy)
         elif protocol=='blackhole':
             keys(item,'tag protocol')
             outbound=dict(tag=tag,protocol=protocol)
@@ -196,6 +206,11 @@ def configure(result,state):
     keys(cfg,ROUTING_FIELDS)
     destinations=configure_outbounds(result,cfg)
     pools=configure_balancers(result,cfg,destinations)
+    tcp_only=set()
+    if any(row['protocol']=='warp' for row in cfg.get('outbounds',[])):
+        tcp_only.add('warp')
+        tcp_only.update(pool['tag'] for pool in cfg.get('balancers',[])
+                        if 'warp' in pool['selector'] or pool.get('fallbackTag')=='warp')
     rules=array(cfg.get('rules',[]),256)
     if not rules:
         return
@@ -210,6 +225,8 @@ def configure(result,state):
                 (('outboundTag' in rule) != ('balancerTag' in rule)) and
                 dest in (destinations if 'outboundTag' in rule else pools),
                 'A rule needs a match and exactly one valid destination.')
+        if dest in tcp_only:
+            require(rule.get('network')=='tcp','Choose TCP for WARP rules and groups that include WARP.')
         if 'domain' in rule:
             for name in array(rule['domain'],256,1):
                 if not (isinstance(name,str) and re.fullmatch(r'geosite:[a-zA-Z0-9_@.-]{1,96}',name)):
