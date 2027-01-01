@@ -120,5 +120,8 @@ jobs:
           warp-cli registration license --help | grep -F '<KEY>'
           warp-cli mode --help | grep -F 'proxy:'
           warp-cli tunnel protocol set --help | grep -F MASQUE
-          warp-svc --version
+          # warp-svc ignores --version and starts the daemon. Inspect its dependencies offline.
+          ldd "$(command -v warp-svc)" > /tmp/warp-libs
+          if grep -F 'not found' /tmp/warp-libs; then exit 1; fi
+          test ! -e /var/lib/cloudflare-warp/mdm.xml
           BASH
