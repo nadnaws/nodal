@@ -1335,9 +1335,19 @@ function warpDraft(data,d){
  if(mode==='domain'){
   match.domain=[...new Set(domainEntries(d))];
   if(!match.domain.length)throw new Error('Enter at least one domain.');
+  if(match.domain.length>256)throw new Error('Use up to 256 domains per rule.');
+  for(const entry of match.domain){
+   if(/^geosite:[a-zA-Z0-9_@.-]{1,96}$/.test(entry))continue;
+   const name=entry.replace(/^(domain|full):/,''),parts=name.split('.');
+   if(name.length>253||parts.length<2||/^\d+$/.test(parts.at(-1))||
+    parts.some(part=>!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(part)))
+    throw new Error('Enter domain names without URLs or ports, for example example.org.');
+  }
  }else if(mode==='clients'){
   match.clients=d.getAll('clients');
   if(!match.clients.length)throw new Error('Select at least one client.');
+  const clients=new Set(routeClients().map(([id])=>id));
+  if(match.clients.some(id=>!clients.has(id)))throw new Error('A selected client is missing. Refresh and review the rule.');
  }else if(!['keep','all'].includes(mode))throw new Error('Choose which traffic to route.');
  const next=withWarp(data,mode!=='keep',d.has('blockUDP'),!privacy&&d.has('directFailover'),match);
  next.warpSettings={limit:Number(d.get('limit')),recovery:d.has('recovery'),privacy};

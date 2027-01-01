@@ -171,7 +171,7 @@ class Setup(unittest.TestCase):
         self.assertIn('StreamLimitHit)  2', output)
         self.assertIn('Upstream connection timeouts  1', output)
         self.assertIn('InternalTunnelError)  1', output)
-        self.assertIn('Reduce concurrent connections', output)
+        self.assertIn('lower Concurrent WARP streams', output)
         for value in ('sensitive', '48001', 'Fatal(Other)', 'caused by'):
             self.assertNotIn(value, output)
 

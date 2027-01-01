@@ -111,6 +111,9 @@ jobs:
           cat /etc/os-release
           apt-get update
           apt-get install --no-install-recommends -y python3 curl ca-certificates gpg
+          # Exercise the data path on the VPS release before installing the vendor client.
+          python3 -B -m unittest discover -s tests -p test_warp_guard.py -v
+          python3 -Bu tests/warp_core.py ./dist/xray-amd64
           sha256sum /etc/apt/sources.list.d/ubuntu.sources > /tmp/sources.sha
           python3 -B -c 'import warp_setup as w; suite=w._suite(lambda _:True); assert suite=="resolute"; w._install(suite)'
           sha256sum --check /tmp/sources.sha

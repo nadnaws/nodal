@@ -219,8 +219,8 @@ def health():
         print(f'  Upstream connection timeouts  {timeouts}')
         print(f'  Tunnel disconnect messages (InternalTunnelError)  {disconnects}')
         if limits:
-            print('WARP refused new streams. Reduce concurrent connections or narrow the WARP rules, '
-                  'then run sudo nodal warp check.')
+            print('WARP refused new streams. In Routing → Outbounds → Configure WARP, '
+                  'lower Concurrent WARP streams. Review and apply, then run sudo nodal warp check.')
         if timeouts or disconnects:
             print('Check outbound UDP and MASQUE connectivity from this host.')
     if listening == 'no' or status == 'Disconnected':

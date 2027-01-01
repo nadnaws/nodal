@@ -185,6 +185,10 @@ def live(binary, stack):
         rules=[dict(network='tcp', port=str(selected.server_port), outboundTag='warp')])
     apply(store.config(store.data))
     guard = core.warp_guard
+    from json import loads
+    live_endpoint=loads(core.file.read_bytes())['outbounds'][-1]['settings']['servers'][0]
+    assert live_endpoint == guard.endpoint() and live_endpoint['port']!=40000
+    assert store.routes.view(store)['warpGuard']['limit']==4
     selected.hits.clear()
     selected.release = threading.Event()
 

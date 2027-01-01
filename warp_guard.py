@@ -64,7 +64,8 @@ class WarpGuard:
         self.state = 'checking'
         self.reason = ''
         self.checked = self.latency = None
-        self.retry = self.raise_at = 0
+        self.retry = self.raise_at = self.next_check = 0
+        self.interrupted = []
         self._auth = secrets.token_hex(24)
         self._ready = threading.Event()
         self._reserved = set(reserved) | {warp.PORT}
@@ -79,7 +80,9 @@ class WarpGuard:
         try:
             asyncio.run(self._serve())
         except OSError:
-            pass
+            self.state = 'offline'
+            self.reason = 'Local stream guard failed'
+            self._publish()
         finally:
             self._ready.set()
 
@@ -142,6 +145,7 @@ class WarpGuard:
         self.failures += 1
         self.checked = int(time.time()*1000)
         self.latency = None
+        self.interrupted.clear()
         self.reason = reason
         self.state = 'recovering' if self.recovery else 'offline'
         self.retry = now + min(30,2**min(self.failures-1,5)) if self.recovery else 0
@@ -155,6 +159,7 @@ class WarpGuard:
         self.state = 'ready'
         self.checked = int(time.time()*1000)
         self.retry = self.failures = 0
+        self.next_check = time.monotonic()+15
         self.space.set()
         self._publish()
 
@@ -178,16 +183,18 @@ class WarpGuard:
                 self.raise_at = now + 30
                 self.space.set()
             if (self.state=='checking' or self.recovery and self.failures and now>=self.retry
-                    or self.recovery and self.state=='ready' and now>=getattr(self,'next_check',0)):
+                    or self.recovery and self.state=='ready' and now>=self.next_check):
                 self.next_check = now + 15
                 if self.active < self.effective:
+                    generation = self.disconnects
                     try:
                         _, writer = await asyncio.wait_for(self._open(),2)
                     except (OSError,EOFError,ValueError,asyncio.TimeoutError):
                         self._failed('Local WARP proxy unavailable')
                     else:
                         writer.close()
-                        self._healthy()
+                        if generation==self.disconnects:
+                            self._healthy()
             self._publish()
             await asyncio.sleep(.25 if self.failures else 1)
 
@@ -248,7 +255,7 @@ class WarpGuard:
         try:
             request = await asyncio.wait_for(self._request(reader,writer),_HANDSHAKE)
             admitted = await self._admit()
-            if not admitted or reader.at_eof():
+            if not admitted or reader.at_eof() or self.retry:
                 self.rejected += 1
                 writer.write(_FAILURE)
                 return
@@ -263,8 +270,14 @@ class WarpGuard:
                 reply = await asyncio.wait_for(self._reply(*remote,request),_HANDSHAKE)
             except (OSError,EOFError,ValueError,asyncio.TimeoutError):
                 # A single destination timeout does not prove the tunnel dropped.
-                self.reason = 'WARP upstream handshake interrupted'
-                self.next_check = 0
+                # Repeated dropped CONNECT replies can precede a listener restart.
+                now = time.monotonic()
+                self.interrupted = [t for t in self.interrupted if now-t<5][-2:] + [now]
+                if self.recovery and len(self.interrupted)>=3:
+                    self._failed('Repeated WARP upstream handshake interruptions')
+                elif not self.failures:
+                    self.reason = 'WARP upstream handshake interrupted'
+                    self.next_check = 0
                 writer.write(_FAILURE)
                 return
             writer.write(reply)
