@@ -257,6 +257,7 @@ class WarpGuard:
             admitted = await self._admit()
             if not admitted or reader.at_eof() or self.retry:
                 self.rejected += 1
+                self._publish()  # Make the rejection visible before replying to Xray.
                 writer.write(_FAILURE)
                 return
             start = time.monotonic()
