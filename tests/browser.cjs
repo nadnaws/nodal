@@ -476,8 +476,10 @@ async function main(){
  const {targetId}=await command('Target.createTarget',{url:'about:blank'});
  sessionId=(await command('Target.attachToTarget',{targetId,flatten:true})).sessionId;
  await command('Runtime.enable');
- // Intercept comparisons before any dashboard code runs, even on first load.
- await command('Page.addScriptToEvaluateOnNewDocument',{source:`{
+ await command('Page.navigate',{url:process.argv[2]});
+ await until("typeof document.querySelector('#authForm')?.onsubmit==='function'",'form');
+ // Set up the trace stub in the active document, before the first unlock.
+ await page(`(()=>{
   const original=window.fetch;
   window.warpCalls=[];
   window.fetch=(url,options={})=>{
@@ -488,9 +490,8 @@ async function main(){
     warp:{ok:true,warp:true,ip:'2001:db8:1234:5678:9abc:def0:1234:5678',country:'NL',ms:37}
    }));
   };
- }`});
- await command('Page.navigate',{url:process.argv[2]});
- await until("typeof document.querySelector('#authForm')?.onsubmit==='function'",'form');
+ })()`);
+ assert.equal(await page('window.warpCalls.length'),0);
  assert(await page("document.querySelector('#consoleApp').hidden && document.querySelector('#authSecret').type==='password'"));
  const wrongPin=String((Number(process.argv[3])+1)%1000000).padStart(6,'0');
  await input('#authSecret',wrongPin);

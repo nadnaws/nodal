@@ -26,7 +26,11 @@ jobs:
           for script in *.sh; do bash -n "$script"; done
           for script in web/*.js; do node --check "$script"; done
           /usr/bin/python3 -B -m unittest discover -s tests -v
+      - name: Verify browser and session behavior
+        if: success() || failure()
+        run: NODAL_CHROME=1 /usr/bin/python3 -B tests/integration.py
       - name: Verify installer and actual systemd service
+        if: success() || failure()
         run: |
           /usr/bin/python3 -B tools/build_installer.py /tmp/nodal-install.sh
           bash /tmp/nodal-install.sh --verify-only
@@ -53,10 +57,8 @@ jobs:
           cp tests/performance.py "$base/tests/"
           /usr/bin/python3 -Bu "$base/tests/performance.py" "$PWD/dist/xray-amd64" --baseline
           /usr/bin/python3 -Bu tests/performance.py ./dist/xray-amd64
-      - name: Verify browser and session behavior
-        if: success() || failure()
-        run: NODAL_CHROME=1 /usr/bin/python3 -B tests/integration.py
       - name: Verify optional signed Cloudflare client package without enrollment
+        if: success() || failure()
         timeout-minutes: 4
         run: |
           set -euo pipefail

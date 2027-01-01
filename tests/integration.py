@@ -4,7 +4,8 @@ from test_nodal import server, metrics, fixture, Path, json, time
 from unittest.mock import patch
 
 # Both clients use the real HTTP handlers, with no DNS or HTTPS probes leaving the fixture.
-with tempfile.TemporaryDirectory() as tmp, patch('health._measure',return_value=(25,12,8)):
+with tempfile.TemporaryDirectory() as tmp, patch('health._measure',return_value=(25,12,8)), \
+     patch('warp.compare',side_effect=AssertionError('Unexpected live WARP request')) as warp_check:
     directory=Path(tmp)
     store=Store(tmp,Fake(),'test.invalid',sub_port=9443)
     sample(store)
@@ -28,5 +29,6 @@ with tempfile.TemporaryDirectory() as tmp, patch('health._measure',return_value=
             import os
             if os.getenv('NODAL_CHROME')=='1':
                 subprocess.run(['node',str(Path(__file__).with_name('browser.cjs')),'http://127.0.0.1:'+str(srv.server_port),pin],check=True,timeout=90)
+            warp_check.assert_not_called()
         finally:
             srv.shutdown()
