@@ -60,14 +60,14 @@ async function testWarp(){
  assert.deepEqual(settings(),{...guarded,burstLimit:48});
  assert.deepEqual(settings(guarded),{...guarded,burstLimit:48});
  for(const limit of [4,16,64,128])assert.equal(settings({limit}).burstLimit,limit);
- for(const burstLimit of [32,48,128]){
+ for(const burstLimit of [32,48,128,129,1000]){
   validate({...draft,warpSettings:{burstLimit}});
   assert.equal(settings({burstLimit}).burstLimit,burstLimit);
  }
- for(const burstLimit of [31,129,48.5,'48',null,true,[]]){
+ for(const burstLimit of [31,1001,48.5,'48',null,true,[]]){
   assert.throws(()=>validate({...draft,warpSettings:{burstLimit}}),/adaptive maximum/);
  }
- assert.throws(()=>validate({...draft,warpSettings:{limit:64,burstLimit:48}}),/64 to 128/);
+ assert.throws(()=>validate({...draft,warpSettings:{limit:64,burstLimit:48}}),/64 to 1000/);
  const tuningOnly=(value,saved=draft)=>run('warpTuningOnly('+JSON.stringify(value)+','+JSON.stringify(saved)+')');
  const tuned={...draft,warpSettings:{limit:16,burstLimit:22,recovery:false}};
  assert(tuningOnly(tuned));

@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from test_engine import Fake, Store
-from control import SetupServer, provision
+from control import SetupServer, provision, set_warp_max
 
 
 class Onboarding(unittest.TestCase):
@@ -14,6 +14,26 @@ class Onboarding(unittest.TestCase):
             self.assertFalse(SetupServer.verify_request(None,None,None))
         with patch('control.peer_uid',return_value=0):
             self.assertTrue(SetupServer.verify_request(None,None,None))
+
+    def test_warp_max_only_updates_the_adaptive_limit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store=Store(tmp,Fake())
+            with self.assertRaises(ValueError):
+                set_warp_max(store,1000)
+            rules=[dict(network='tcp',outboundTag='warp')]
+            routing=dict(outbounds=[dict(tag='warp',protocol='warp')],rules=rules,
+                         warpSettings=dict(limit=32,privacy=True,recovery=False,burstLimit=48))
+            store.change(dict(action='routing',confirmed=True,revision=1,routing=routing))
+            for value in (True,31,1001):
+                with self.assertRaises(ValueError):
+                    set_warp_max(store,value)
+            self.assertEqual(set_warp_max(store,1000),dict(limit=32,burstLimit=1000))
+            updated=dict(routing,warpSettings=dict(routing['warpSettings'],burstLimit=1000))
+            self.assertEqual(store.data['routing'],updated)
+            self.assertEqual(store.core.applied['_nodalWarp'],updated['warpSettings'])
+            set_warp_max(store,1000)
+            self.assertEqual(store.data['revision'],3)
+            self.assertEqual(Store(tmp,Fake()).data['routing'],updated)
 
     def test_no_duplicates_or_unconfigured_clients(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -1,4 +1,4 @@
-"""Local, root-only onboarding and live WARP counters. No HTTP route or stored admin token."""
+"""Local, root-only onboarding and WARP controls. No HTTP route or stored admin token."""
 import json
 import os
 import pwd
@@ -10,6 +10,7 @@ from pathlib import Path
 
 from access import port_number
 from engine import Invalid
+from routing import WARP_MAX_STREAMS
 
 PATH = Path('/run/nodal/setup.sock')
 
@@ -33,12 +34,30 @@ def provision(store, port):
         return {'link': shared['link'], 'port': created['port']}
 
 
+def set_warp_max(store, maximum):
+    with store.lock:
+        routes = store.data.get('routing', {})
+        if not any(item['protocol']=='warp' for item in routes.get('outbounds', [])):
+            raise ValueError('Configure the WARP outbound in Routing first.')
+        settings = routes.get('warpSettings', {})
+        base = settings.get('limit', 32)
+        if type(maximum) is not int or not base <= maximum <= WARP_MAX_STREAMS:
+            raise ValueError(f'Choose a WARP maximum from {base} to {WARP_MAX_STREAMS}.')
+        if settings.get('burstLimit') != maximum:
+            updated = dict(routes, warpSettings=dict(settings, burstLimit=maximum))
+            store.change(dict(action='routing', confirmed=True, revision=store.data['revision'], routing=updated))
+        return dict(limit=base, burstLimit=maximum)
+
+
 class Handler(socketserver.StreamRequestHandler):
     timeout = 4
     def handle(self):
         try:
             request = self.rfile.readline(16)
-            if request == b'warp-stats\n':
+            if request.startswith(b'warp-max ') and request.endswith(b'\n') and request[9:-1].isdigit():
+                response = set_warp_max(self.server.store, int(request[9:-1]))
+                self.server.activity.record('warp-max')
+            elif request == b'warp-stats\n':
                 core = self.server.store.core
                 guard = core.warp_guard
                 response = {'warpGuard': guard.snapshot() if guard and core.running() else None}
@@ -84,6 +103,15 @@ def _request(message, timeout):
         if 'error' in result:
             raise ValueError(result['error'])
         return result
+
+
+def warp_max(maximum):
+    if type(maximum) is not int or not 4 <= maximum <= WARP_MAX_STREAMS:
+        raise ValueError(f'Use sudo nodal warp max NUMBER with a value from 4 to {WARP_MAX_STREAMS}.')
+    result = _request(f'warp-max {maximum}'.encode(), 25)
+    if result.get('burstLimit') != maximum or type(result.get('limit')) is not int:
+        raise ValueError('Check the WARP maximum in the panel.')
+    return result['limit']
 
 
 def warp_stats():

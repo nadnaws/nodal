@@ -1397,8 +1397,8 @@ function warpForm(data,revision){
   '<div id="warpFailover" class="native-detail">'+check('directFailover','Allow Direct failover for this new rule')+
   hint('Failover enables automatic checks and can expose the server IP, even before the first successful check.')+'</div>'+
   pair(field('limit','Regular stream limit',settings.limit,'number','min="4" max="128" step="1" required'),
-   field('burstLimit','Adaptive maximum',settings.burstLimit,'number','max="128" step="1" required'))+
-  hint('Use 4–128 streams. Nodal can raise the limit under load. Set both values equal for a fixed cap.')+
+   field('burstLimit','Adaptive maximum',settings.burstLimit,'number','max="1000" step="1" required'))+
+  hint('Start with 4–128 streams. Nodal can grow to 1,000 under load. High limits can cause WARP to disconnect.')+
   check('recovery','Automatic recovery',settings.recovery)+
   hint('After an outage, Nodal waits between proxy retries and gradually restores capacity. The Cloudflare client reconnects the tunnel.')+
   hint('WARP handles TCP only. UDP and DNS lookups may go direct. DNS settings stay separate.'),
@@ -1681,7 +1681,7 @@ function validateRouteShape(value){
    throw new Error('Use limit, burstLimit, privacy and recovery in warpSettings.');
   const {limit,burstLimit,privacy,recovery}=warpSettings(value);
   if(!Number.isInteger(limit)||limit<4||limit>128)throw new Error('Use a WARP stream limit from 4 to 128 in whole numbers.');
-  if(!Number.isInteger(burstLimit)||burstLimit<limit||burstLimit>128)throw new Error('Use a whole number from '+limit+' to 128 for the WARP adaptive maximum.');
+  if(!Number.isInteger(burstLimit)||burstLimit<limit||burstLimit>1000)throw new Error('Use a whole number from '+limit+' to 1000 for the WARP adaptive maximum.');
   if(typeof privacy!=='boolean'||typeof recovery!=='boolean')throw new Error('Use true or false for WARP privacy and recovery.');
   const conflict=value.balancers.find(unsafeWarpPool);
   if(privacy&&conflict)throw new Error('WARP privacy requires only warp as the selector and deny or no failover in “'+conflict.tag+'”.');

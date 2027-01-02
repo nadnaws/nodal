@@ -137,7 +137,8 @@ def install(first=True,any_ip=False,bootstrap=False):
     assert run('systemctl','is-enabled','nodal')=='enabled'
     assert run('stat','-c','%a:%U','/etc/nodal/pin')=='600:root'
     assert run('stat','-c','%a:%U','/etc/nodal/nodal.conf')=='600:root'
-    assert '0.8.6' in run(cli,'version')
+    assert '0.8.7' in run(cli,'version')
+    assert int(run('systemctl','show','nodal','-p','LimitNOFILESoft','--value'))>=8192
     assert 'setup' in run(cli,'warp','--help')
     assert 'guard is inactive' in run(cli,'warp','stats')
     assert 'Listening on 127.0.0.1:40000' in run(cli,'warp','health')
@@ -465,6 +466,13 @@ with tempfile.TemporaryDirectory() as tmp:
     api('/api/health',dict(server='127.0.0.1'),status=400)
     api('/api/report',status=404,port=9443,name=client)
     api(newpath,status=404,port=9443,name=client)
+    manage('routing',routing=dict(outbounds=[dict(tag='warp',protocol='warp')]))
+    assert 'base=32 max=1000' in run(cli,'warp','max','1000')
+    assert 'base=32 max=1000' in run(cli,'warp','stats')
+    assert api('/api/inbounds')['routing']['warpSettings']['burstLimit']==1000
+    run(cli,'warp','max','1001',ok=False)
+    assert 'base=32 max=1000' in run(cli,'warp','stats')
+    print('PASS: installed CLI, panel and running guard agree on the 1000-stream maximum')
     manage('routing',routing=dict(dns=['1.1.1.1'],hosts={'example.org':'192.0.2.1'},
         outbounds=[dict(tag='secondary',protocol='freedom',strategy='UseIPv4'),
                    dict(tag='via',protocol='http',address='8.8.8.8',port=8080),

@@ -11,6 +11,7 @@ IP_STRATEGIES = ('UseIP','UseIPv4v6','UseIPv6v4','ForceIPv4','ForceIPv6','ForceI
 PROBE_URL = 'https://www.google.com/generate_204'
 STICKY_COOLDOWN = 120
 STICKY_MARGIN_MS = 25
+WARP_MAX_STREAMS = 1000
 TAG = re.compile(r'[a-zA-Z0-9_-]{1,48}')
 ROUTING_FIELDS = ('dns dnsRules dnsCache dnsFallback adaptiveDns hosts ipStrategy outbounds '
                   'rules balancers probeInterval split autoBenchmark warpSettings')
@@ -225,7 +226,7 @@ def configure(result,state):
                     pool['fallbackTag']='deny'
         limit = integer(settings.get('limit',32),4,128)
         # Migrate the 0.8.5 stock setting. Preserve nonstandard fixed caps.
-        burst = integer(settings.get('burstLimit',48 if limit==32 else limit),limit,128)
+        burst = integer(settings.get('burstLimit',48 if limit==32 else limit),limit,WARP_MAX_STREAMS)
         result['_nodalWarp'] = dict(limit=limit,burstLimit=burst,
                                     recovery=boolean(settings.get('recovery',True)), privacy=private)
     else:

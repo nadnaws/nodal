@@ -17,6 +17,17 @@ def trace():
 
 
 class LiveStats(unittest.TestCase):
+    def test_cli_max(self):
+        with patch('control._request',return_value={'limit':32,'burstLimit':1000}) as exchange:
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                cli.run(cli.parser().parse_args(['warp','max','1000']))
+            self.assertIn('base=32 max=1000',output.getvalue())
+            exchange.assert_called_once_with(b'warp-max 1000',25)
+            for args in (['max'], ['max','1001'], ['max','-1'], ['setup','1000'], ['max','1000','--watch']):
+                with self.assertRaises(ValueError):
+                    cli.run(cli.parser().parse_args(['warp',*args]))
+            self.assertEqual(exchange.call_count,1)
+
     def test_cli_live_stats(self):
         row=dict(state='busy',active=48,effectiveLimit=48,limit=32,burstLimit=48,queued=2,
                  peak=48,rejected=12,rejectedLastMinute=0,retries=1,rescued=4,disconnects=1,

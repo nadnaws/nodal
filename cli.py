@@ -905,7 +905,14 @@ def run(args):
         import warp_setup
         if args.watch and args.action != 'stats':
             raise ValueError('Use sudo nodal warp stats --watch.')
-        if args.action == 'stats':
+        if args.maximum is not None and args.action != 'max':
+            raise ValueError('Only warp max accepts a stream count.')
+        if args.action == 'max':
+            base = control.warp_max(args.maximum)
+            print(f'WARP stream limits saved. base={base} max={args.maximum}')
+            if args.maximum > 128:
+                print('High limits can cause WARP to disconnect. Check sudo nodal warp health.')
+        elif args.action == 'stats':
             warp_setup.stats(args.watch)
         elif args.action == 'setup':
             with exclusive():
@@ -1007,8 +1014,9 @@ def parser():
             command.add_argument('--any-ip', action='store_true',
                                  help='Allow any IPv4 source on the PIN-protected HTTPS panel')
     warp_cmd = commands.add_parser('warp', help='Set up WARP, compare exits or inspect proxy health')
-    warp_cmd.add_argument('action', choices=('check','setup','health','stats'), nargs='?', default='check',
+    warp_cmd.add_argument('action', choices=('check','setup','health','stats','max'), nargs='?', default='check',
                           help='Compare exits, set up WARP, inspect health or show stream counters')
+    warp_cmd.add_argument('maximum', type=int, nargs='?', help='Set the adaptive maximum with warp max NUMBER (up to 1000)')
     warp_cmd.add_argument('--watch', action='store_true', help='Refresh stats every two seconds')
     commands.add_parser('base-path', help='Change the HTTPS web base path or reset with /').add_argument('slug')
     logs = commands.add_parser('logs', help='Read the service journal')

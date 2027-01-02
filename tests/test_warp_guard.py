@@ -365,7 +365,9 @@ class GuardPolicy(unittest.TestCase):
         self.assertEqual(self.config(dict(limit=32))['_nodalWarp']['burstLimit'],48)
         self.assertEqual(self.config(dict(limit=20))['_nodalWarp']['burstLimit'],20)
         self.assertEqual(self.config(dict(limit=32,burstLimit=32))['_nodalWarp']['burstLimit'],32)
-        for value in [31,True,'48',45.5,129]:
+        for value in (129,999,1000):
+            self.assertEqual(self.config(dict(burstLimit=value))['_nodalWarp']['burstLimit'],value)
+        for value in [31,True,'48',45.5,1001]:
             with self.assertRaises(Invalid):
                 self.config(dict(burstLimit=value))
         safe=self.config(dict(privacy=True),[dict(tag='pool',selector=['warp'])])

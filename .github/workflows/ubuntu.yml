@@ -1,11 +1,11 @@
 name: Nodal Ubuntu acceptance
 on:
   push:
-    branches: [ci/nodal-086-ubuntu]
+    branches: [ci/nodal-087-ubuntu]
 permissions:
   contents: read
 concurrency:
-  group: nodal-ubuntu-086
+  group: nodal-ubuntu-087
   cancel-in-progress: true
 jobs:
   validate:
@@ -78,13 +78,13 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p /tmp/build
-          cp /tmp/nodal-install.sh /tmp/build/nodal-install-0.8.6.sh
-          git archive --format=zip --prefix=Nodal-Standalone-0.8.6/ -o /tmp/build/Nodal-Standalone-0.8.6.zip HEAD
+          cp /tmp/nodal-install.sh /tmp/build/nodal-install-0.8.7.sh
+          git archive --format=zip --prefix=Nodal-Standalone-0.8.7/ -o /tmp/build/Nodal-Standalone-0.8.7.zip HEAD
           (cd /tmp/build && sha256sum *.sh *.zip | tee SHA256SUMS)
       - uses: actions/upload-artifact@v4
         if: matrix.os == 'ubuntu-24.04'
         with:
-          name: nodal-086
+          name: nodal-087
           retention-days: 2
           compression-level: 0
           path: /tmp/build/
@@ -107,13 +107,14 @@ jobs:
           persist-credentials: false
       - name: Check signed client and CLI in a clean Ubuntu container without enrolling
         run: |
-          docker run --rm -i -v "$PWD:/src:ro" -w /src -e DEBIAN_FRONTEND=noninteractive ubuntu:${{ matrix.release }} bash -seu <<'BASH'
+          docker run --rm -i --ulimit nofile=8192:524288 -v "$PWD:/src:ro" -w /src -e DEBIAN_FRONTEND=noninteractive ubuntu:${{ matrix.release }} bash -seu <<'BASH'
           cat /etc/os-release
           apt-get update
           apt-get install --no-install-recommends -y python3 curl ca-certificates gpg
           # Exercise the data path on the VPS release before installing the vendor client.
           python3 -B -m unittest discover -s tests -p test_warp_guard.py -v
           python3 -Bu tests/warp_core.py ./dist/xray-amd64
+          python3 -Bu tests/warp_capacity.py
           sha256sum /etc/apt/sources.list.d/ubuntu.sources > /tmp/sources.sha
           python3 -B -c 'import warp_setup as w; suite=w._suite(lambda _:True); assert suite=="resolute"; w._install(suite)'
           sha256sum --check /tmp/sources.sha

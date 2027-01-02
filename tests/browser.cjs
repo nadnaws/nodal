@@ -285,7 +285,7 @@ async function warpRouting(width,route,tab,submit){
  assert(await page(`(()=>{
   const panel=document.querySelector('#warpGuard');
   const before=panel.innerHTML;
-  panel.innerHTML=warpHealth({state:'busy',limit:96,burstLimit:128,active:128,effectiveLimit:128,peak:128,
+  panel.innerHTML=warpHealth({state:'busy',limit:96,burstLimit:1000,active:1000,effectiveLimit:1000,peak:1000,
    queued:15,rejectedLastMinute:11,rejected:15423,rescued:90231,retries:23,disconnects:4,recoveries:4});
   const cells=[...panel.querySelectorAll('.warp-metrics>div')];
   const fits=cells.length===9&&[panel,...cells].every(el=>el.scrollWidth<=el.clientWidth+1);
@@ -370,12 +370,14 @@ async function warpRouting(width,route,tab,submit){
   const client=await page("document.querySelector('#record [name=clients]:checked').value");
   await click('#record [name=blockUDP]');
   await click('#record [name=recovery]');
-  await input('#record [name=burstLimit]','64');
+  await input('#record [name=burstLimit]','1001');
+  assert(await page("document.querySelector('#record [name=burstLimit]').validity.rangeOverflow"));
+  await input('#record [name=burstLimit]','1000');
   assert(await page("document.querySelector('#layer').scrollWidth<=document.querySelector('#layer').clientWidth+1"));
   await submit();
   const selected=await preview();
   assert.deepEqual(selected.rules,[...draft.rules,{network:'tcp',outboundTag:'warp',clients:[client]},{network:'udp',outboundTag:'deny',clients:[client]}]);
-  assert.deepEqual(selected.warpSettings,{limit:32,burstLimit:64,privacy:true,recovery:false});
+  assert.deepEqual(selected.warpSettings,{limit:32,burstLimit:1000,privacy:true,recovery:false});
  }
  await route('remove:outbounds:'+index);
  assert.match(await page("document.querySelector('#dialog-title').innerText"),/WARP is in use/);

@@ -11,6 +11,7 @@ import time
 import warp
 
 _QUEUE_SECONDS = 4
+_MAX_WAITING = 128  # Bound pending sockets independently of the active stream ceiling.
 _HALF_CLOSE_IDLE = 120
 _GROW_INTERVAL = .25
 _HANDSHAKE = 6
@@ -305,7 +306,7 @@ class WarpGuard:
         return b'\x05\x01\x00' + await _address(reader)
 
     async def _admit(self, reader, deadline):
-        if len(self.waiters)>=self.burst:
+        if len(self.waiters)>=min(self.burst,_MAX_WAITING):
             return False
         ticket = asyncio.Event()
         self.waiters.append(ticket)
@@ -343,7 +344,7 @@ class WarpGuard:
 
     async def _handle(self, reader, writer):
         task = asyncio.current_task()
-        if len(self.clients)>=2*self.burst+8:
+        if len(self.clients)>=self.burst+min(self.burst,_MAX_WAITING)+8:
             self._reject()
             writer.close()
             return
