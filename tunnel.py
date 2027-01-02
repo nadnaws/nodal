@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -174,15 +175,22 @@ def _client():
 def _inside():
     import warp_setup as ws
     client=_client()
+    # Python is PID 1 here. Honor Podman's stop request even during enrollment.
+    signal.signal(signal.SIGTERM,lambda *_: sys.exit(0))
     Path('/run/dbus').mkdir(exist_ok=True)
     subprocess.run(['dbus-daemon','--system','--fork'],check=True)
     daemon=subprocess.Popen(['warp-svc'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-    # Enrollment only occurs through an explicit interactive setup.
+    # A new Free registration can appear before WARP+ activation finishes.
+    # The host approves this setup only after the enrollment command succeeds.
+    approval=Path('/etc/nodal-peer/approved')
     while daemon.poll() is None:
         try:
-            if ws._account(client) in ('free','plus'):
-                break
-        except ValueError:
+            expected=approval.read_text().strip()
+            if expected in ('consumer','plus'):
+                plan=ws._account(client)
+                if plan=='plus' or (plan=='free' and expected=='consumer'):
+                    break
+        except (FileNotFoundError,ValueError):
             pass
         time.sleep(2)
     else:
@@ -215,7 +223,7 @@ def _enroll():
         client('registration','new')
         plan=ws._account(client)
     secret=sys.stdin.readline(257).strip()
-    if secret:
+    if secret and plan!='plus':
         import re
         if not re.fullmatch('[A-Za-z0-9][A-Za-z0-9-]{7,255}',secret):
             raise ValueError('Invalid WARP+ license format.')
@@ -274,6 +282,8 @@ def setup(confirm):
         _write(UNIT,SERVICE.encode(),mode=0o644)
     subprocess.run(['systemctl','daemon-reload'],check=True)
     subprocess.run(['systemctl','enable',UNIT.name],check=True)
+    approval=ROOT/'gateway/approved'
+    approval.unlink(missing_ok=True)
     subprocess.run(['systemctl','restart',UNIT.name],check=True)
     for _ in range(30):
         cid=_running()
@@ -290,6 +300,7 @@ def setup(confirm):
             raise ValueError('No key provided. Run setup again to activate WARP+.')
     subprocess.run([PODMAN,'exec','-i',cid,'/usr/bin/python3','-EsB','/opt/tunnel.py','enroll'],
                    input=(secret+'\n').encode(),check=True,timeout=180)
+    _write(approval,b'plus\n' if plus else b'consumer\n')
     for _ in range(60):
         if status()['ready']:
             print('WARP trace verified in the gateway. Review TCP and UDP rules in Routing → Outbounds.')
@@ -298,11 +309,11 @@ def setup(confirm):
     raise ValueError('Gateway unverified. No panel routes were changed. Check sudo nodal tunnel status.')
 
 
-def remove(purge=False):
+def remove():
     if not _owned():
         return
     subprocess.run(['systemctl','disable','--now',UNIT.name],check=True,timeout=60)
-    if purge and Path(PODMAN).exists():
+    if Path(PODMAN).exists():
         subprocess.run([PODMAN,'image','rm','--ignore',IMAGE],check=True,timeout=90)
     UNIT.unlink()
 

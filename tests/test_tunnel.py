@@ -135,3 +135,54 @@ class TunnelTests(unittest.TestCase):
             info.return_value.st_ino=77
             with self.assertRaises(ValueError):
                 tunnel._client()
+
+    def test_host_only_approves_after_enrollment_success(self):
+        import subprocess
+        from contextlib import ExitStack
+        approvals=self.folder/'gateway'
+        approvals.mkdir()
+        approved=approvals/'approved'
+        secret='synthetic-example-key'
+        for failure in [True,False]:
+            with self.subTest(failure=failure),ExitStack() as stack:
+                approved.write_text('consumer')
+                for name in ('_build','_keys','_owned','_running'):
+                    stack.enter_context(patch.object(tunnel,name,return_value='container'))
+                stack.enter_context(patch('tunnel.status',return_value={'ready':True}))
+                stack.enter_context(patch('warp_setup._private',return_value=secret))
+                stack.enter_context(patch.object(Path,'exists',return_value=True))
+                stack.enter_context(patch('tunnel.shutil.which',return_value='/bin/tool'))
+                def run(cmd,**kw):
+                    self.assertNotIn(secret,str(cmd))
+                    if 'exec' in cmd:
+                        self.assertFalse(approved.is_file())
+                        self.assertEqual(kw['input'],(secret+'\n').encode())
+                        if failure:
+                            raise subprocess.CalledProcessError(1,cmd)
+                stack.enter_context(patch('tunnel.subprocess.run',side_effect=run))
+                if failure:
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        tunnel.setup(lambda _:True)
+                    self.assertFalse(approved.is_file())
+                else:
+                    tunnel.setup(lambda _:True)
+                    self.assertEqual(approved.read_text().strip(),'plus')
+
+    def test_gateway_does_not_connect_while_waiting_for_plus(self):
+        from contextlib import ExitStack
+        with ExitStack() as stack:
+            client=stack.enter_context(patch('tunnel._client')).return_value
+            stack.enter_context(patch('tunnel.signal.signal'))
+            stack.enter_context(patch.object(Path,'mkdir'))
+            stack.enter_context(patch.object(Path,'read_text',side_effect=[FileNotFoundError(),'plus','plus']))
+            accounts=stack.enter_context(patch('warp_setup._account',side_effect=['free','plus']))
+            stack.enter_context(patch('tunnel.subprocess.run'))
+            stack.enter_context(patch('tunnel.subprocess.Popen')).return_value.poll.side_effect=[None,None,None,1]
+            def waiting(_):
+                client.assert_not_called()
+            stack.enter_context(patch('tunnel.time.sleep',side_effect=waiting))
+            with self.assertRaisesRegex(ValueError,'Gateway process stopped'):
+                tunnel._inside()
+            self.assertEqual(accounts.call_count,2)
+            self.assertEqual([c.args for c in client.call_args_list],
+                             [('mode','warp+doh'),('tunnel','protocol','set','MASQUE'),('connect',)])

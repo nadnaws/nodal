@@ -55,6 +55,8 @@ def main():
     tunnel.APP=Path(__file__).resolve().parents[1]
     tunnel._build()
     with tempfile.TemporaryDirectory() as tmp:
+        tunnel.UNIT=Path(tmp)/'mock.service'
+        tunnel.UNIT.write_text(tunnel.SERVICE)
         tunnel.ROOT=Path(tmp)/'state'
         tunnel.PEER=tunnel.ROOT/'xray'
         tunnel.STATUS=Path(tmp)/'status'/'health.json'
@@ -76,6 +78,7 @@ def main():
                         time.sleep(.1)
                     else:
                         raise RuntimeError('Container did not publish readiness')
+                    assert tunnel._running(), 'Unable to identify isolated container for enrollment'
                     for _ in range(16):
                         if proc.poll() is not None:
                             raise RuntimeError(f'Container stopped before UDP echo ({proc.returncode})')
