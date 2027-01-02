@@ -36,7 +36,7 @@ Open **Routing → Network health** to see [TCP latency and retransmissions](doc
 
 Direct remains the default. To try a different exit for selected TCP connections, follow the [Cloudflare WARP setup guide](docs/guide.md#cloudflare-warp). Run `sudo nodal warp setup` and choose **1** for WARP Free, **2** for WARP+ Unlimited or **3** for Zero Trust. The consumer plans do not need a team or service token. **Routing → Outbounds → Compare exits** checks the host and the local proxy before you apply rules.
 
-For hybrid routing, open **Routing → Outbounds → Configure WARP** and select domains or clients. Nodal limits concurrent WARP streams, queues short bursts and retries the proxy after outages. Privacy mode blocks matched TCP connections if WARP fails. Unmatched traffic and UDP can still use Direct. Run `sudo nodal warp health` to check recent stream-limit errors.
+For hybrid routing, open **Routing → Outbounds → Configure WARP** and select domains or clients. Nodal starts at 32 WARP streams and can grow to 48 during bursts. Run `sudo nodal warp stats --watch` to follow the queue, recent rejections and recovery. Privacy mode blocks matched TCP connections if WARP fails. Unmatched traffic and UDP can still use Direct. Run `sudo nodal warp health` to check recent stream-limit errors.
 
 ## Update
 

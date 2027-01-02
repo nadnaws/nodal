@@ -220,7 +220,7 @@ def health():
         print(f'  Tunnel disconnect messages (InternalTunnelError)  {disconnects}')
         if limits:
             print('WARP refused new streams. In Routing → Outbounds → Configure WARP, '
-                  'lower Concurrent WARP streams. Review and apply, then run sudo nodal warp check.')
+                  'lower both Regular stream limit and Adaptive maximum. Review and apply, then run sudo nodal warp check.')
         if timeouts or disconnects:
             print('Check outbound UDP and MASQUE connectivity from this host.')
     if listening == 'no' or status == 'Disconnected':
@@ -353,3 +353,31 @@ def setup(confirm):
         except OSError:
             time.sleep(1)
     check()
+
+
+def stats(watch=False):
+    import control
+    fields = ('active','effectiveLimit','limit','burstLimit','queued','peak','rejected',
+              'rejectedLastMinute','retries','rescued','disconnects','recoveries')
+    if watch:
+        print('Live WARP streams · Ctrl+C to stop')
+    try:
+        while True:
+            row = control.warp_stats()
+            if row is None:
+                print('WARP stream guard is inactive. Check Xray and the WARP outbound.')
+                return
+            if (not isinstance(row,dict)
+                    or row.get('state') not in ('checking','ready','busy','recovering','offline')
+                    or not all(type(row.get(key)) is int and row[key]>=0 for key in fields)):
+                raise ValueError('Invalid local WARP statistics.')
+            print(time.strftime('%H:%M:%S'), row['state'],
+                  '{active}/{effectiveLimit} base={limit} max={burstLimit} queued={queued} peak={peak} '
+                  'rejected={rejected} rejected_60s={rejectedLastMinute} retries={retries} '
+                  'rescued={rescued} disconnects={disconnects} recoveries={recoveries}'.format_map(row),
+                  flush=True)
+            if not watch:
+                return
+            time.sleep(2)
+    except KeyboardInterrupt:
+        print()

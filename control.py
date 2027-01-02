@@ -1,4 +1,4 @@
-"""One local, root-only onboarding operation. No HTTP route or stored admin token."""
+"""Local, root-only onboarding and live WARP counters. No HTTP route or stored admin token."""
 import json
 import os
 import pwd
@@ -38,10 +38,15 @@ class Handler(socketserver.StreamRequestHandler):
     def handle(self):
         try:
             request = self.rfile.readline(16)
-            if not request.endswith(b'\n') or not request[:-1].isdigit():
-                raise ValueError('Expected a TCP port.')
-            response = provision(self.server.store, int(request))
-            self.server.activity.record('setup-first-client')
+            if request == b'warp-stats\n':
+                core = self.server.store.core
+                guard = core.warp_guard
+                response = {'warpGuard': guard.snapshot() if guard and core.running() else None}
+            else:
+                if not request.endswith(b'\n') or not request[:-1].isdigit():
+                    raise ValueError('Expected a TCP port.')
+                response = provision(self.server.store, int(request))
+                self.server.activity.record('setup-first-client')
         except (ValueError, Invalid) as exc:
             response = {'error': str(exc)}
         except (OSError, subprocess.SubprocessError):
@@ -65,19 +70,28 @@ class SetupServer(socketserver.UnixStreamServer):
         Path(self.server_address).unlink(missing_ok=True)
 
 
-def first_vless(port=8443):
+def _request(message, timeout):
     if os.geteuid() != 0:
-        raise ValueError('Run sudo nodal setup.')
+        raise ValueError('Run this command with sudo.')
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
-        conn.settimeout(25)
+        conn.settimeout(timeout)
         conn.connect(str(PATH))
         if peer_uid(conn) != pwd.getpwnam('nodal').pw_uid:
             raise ValueError('Unexpected local setup service account.')
-        conn.sendall(str(port_number(port, inbound=True)).encode() + b'\n')
+        conn.sendall(message + b'\n')
         with conn.makefile('rb') as stream:
             result = json.loads(stream.readline(8192))
         if 'error' in result:
             raise ValueError(result['error'])
-        if not result.get('link','').startswith('vless://') or not result['link'].isascii() or not result['link'].isprintable():
-            raise ValueError('Check the new profile in the panel.')
         return result
+
+
+def warp_stats():
+    return _request(b'warp-stats', 3)['warpGuard']
+
+
+def first_vless(port=8443):
+    result = _request(str(port_number(port, inbound=True)).encode(), 25)
+    if not result.get('link','').startswith('vless://') or not result['link'].isascii() or not result['link'].isprintable():
+        raise ValueError('Check the new profile in the panel.')
+    return result

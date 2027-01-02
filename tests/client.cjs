@@ -56,6 +56,25 @@ async function testWarp(){
  const guarded={privacy:true,recovery:true,limit:32};
  validate({...draft,warpSettings:guarded});
  validate({...open,warpSettings:{limit:4}});
+ const settings=value=>read('warpSettings('+JSON.stringify({...draft,warpSettings:value})+')');
+ assert.deepEqual(settings(),{...guarded,burstLimit:48});
+ assert.deepEqual(settings(guarded),{...guarded,burstLimit:48});
+ for(const limit of [4,16,64,128])assert.equal(settings({limit}).burstLimit,limit);
+ for(const burstLimit of [32,48,128]){
+  validate({...draft,warpSettings:{burstLimit}});
+  assert.equal(settings({burstLimit}).burstLimit,burstLimit);
+ }
+ for(const burstLimit of [31,129,48.5,'48',null,true,[]]){
+  assert.throws(()=>validate({...draft,warpSettings:{burstLimit}}),/adaptive maximum/);
+ }
+ assert.throws(()=>validate({...draft,warpSettings:{limit:64,burstLimit:48}}),/64 to 128/);
+ const tuningOnly=(value,saved=draft)=>run('warpTuningOnly('+JSON.stringify(value)+','+JSON.stringify(saved)+')');
+ const tuned={...draft,warpSettings:{limit:16,burstLimit:22,recovery:false}};
+ assert(tuningOnly(tuned));
+ assert(tuningOnly({...read('routeDefaults()'),outbounds:[outbound],warpSettings:{burstLimit:64}},{outbounds:[outbound]}));
+ assert(!tuningOnly(tuned,original));
+ assert(!tuningOnly({...tuned,dns:['9.9.9.9']}));
+ assert(!tuningOnly({...tuned,warpSettings:{privacy:false}}));
  assert.equal(read('warpSettings('+JSON.stringify(open)+')').privacy,false);
  assert.throws(()=>validate({...original,warpSettings:guarded}),/WARP outbound/);
  for(const value of [null,[],false,{limit:3},{limit:129},{limit:5.5},{limit:'32'},{privacy:0},{recovery:'true'},{unknown:1}]){
@@ -64,7 +83,7 @@ async function testWarp(){
  for(const change of [{},{selector:['warp','internet'],fallbackTag:'deny'},{selector:['internet'],fallbackTag:'warp'}]){
   assert.throws(()=>validate({...open,warpSettings:guarded,balancers:[{...pool,...change}]}),/privacy/);
  }
- const configure=(data,query)=>read('warpDraft('+JSON.stringify(data)+',new URLSearchParams('+JSON.stringify('limit=12&recovery=on&'+query)+'))');
+ const configure=(data,query)=>read('warpDraft('+JSON.stringify(data)+',new URLSearchParams('+JSON.stringify('limit=12&burstLimit=19&recovery=on&'+query)+'))');
  assert.throws(()=>configure(draft,'warpMode=domain'),/domain/);
  assert.throws(()=>configure(draft,'warpMode=domain&domain=https://example.org'),/without URLs/);
  assert.throws(()=>configure(draft,'warpMode=clients&clients=missing'),/missing/);
@@ -76,7 +95,7 @@ async function testWarp(){
  assert.deepEqual(selected.rules,[...original.rules,{network:'tcp',outboundTag:'warp',domain:['domain:example.org']},
   {network:'udp',outboundTag:'deny',domain:['domain:example.org']}]);
  assert.deepEqual(selected.balancers,original.balancers);
- assert.deepEqual(selected.warpSettings,{...guarded,limit:12});
+ assert.deepEqual(selected.warpSettings,{...guarded,limit:12,burstLimit:19});
  const migrated=configure(open,'warpMode=clients&domain=stale&clients='+client);
  assert.deepEqual(migrated.balancers,open.balancers);
  assert.deepEqual(migrated.rules,[...open.rules.slice(0,-1),{...open.rules.at(-1),clients:[client]}]);
@@ -84,9 +103,15 @@ async function testWarp(){
  assert.deepEqual(hardened.balancers,[...original.balancers,{...pool,fallbackTag:'deny'}]);
  validate(hardened);
  assert.equal(run('warpHealth(null)'),'');
- const guard={state:'recovering',active:3,limit:32,effectiveLimit:8,queued:1,peak:26,rejected:8,disconnects:1,lastReason:'<img>',latencyMs:0,checkedAt:1700000000000,retryIn:6,privacy:true,recovery:true,recoveries:2};
+ const guard={state:'recovering',active:3,limit:32,burstLimit:48,effectiveLimit:8,queued:1,peak:26,rejected:8,
+  rejectedLastMinute:4,rescued:12,retries:3,disconnects:1,lastReason:'<img>',latencyMs:0,checkedAt:1700000000000,retryIn:6,privacy:true,recovery:true,recoveries:2};
  const status=run('warpHealth('+JSON.stringify(guard)+')');
  assert.match(status,/Recovering · retry in 6 s.*3 \/ 8.*reduced from 32.*&lt;img&gt;.*0 ms/s);
+ assert.match(status,/Regular limit 32 · Adaptive maximum 48/);
+ assert.match(run('warpHealth('+JSON.stringify({...guard,burstLimit:32})+')'),/Fixed cap 32/);
+ for(const [label,n] of [['Peak',26],['Queued',1],['Rescued',12],['Rejected · 1m',4],['Rejected total',8],['Retries',3]]){
+  assert(status.includes('<small>'+label+'</small><strong>'+n+'</strong>'),label);
+ }
  assert.doesNotMatch(status,/<img>/);
  const live=nodes['#warpGuard']=element();
  let warpGuard=guard;
@@ -95,6 +120,10 @@ async function testWarp(){
   const before=run('screenEl.innerHTML');
   await run('loadRouting()');
   assert.equal(live.innerHTML,status);
+  warpGuard={...guard,state:'ready',retryIn:0,active:34,effectiveLimit:38,peak:37,rejectedLastMinute:0};
+  await run('loadRouting()');
+  assert.match(live.innerHTML,/34 \/ 38.*Rejected · 1m<\/small><strong>0</s);
+  assert.doesNotMatch(live.innerHTML,/reduced from/);
   warpGuard=null;
   await run('loadRouting()');
   assert.equal(live.innerHTML,'');

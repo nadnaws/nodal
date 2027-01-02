@@ -1250,7 +1250,17 @@ const hasWarp=data=>data.outbounds.some(o=>o.protocol==='warp');
 const usesWarp=pool=>pool.selector.includes('warp')||pool.fallbackTag==='warp';
 const warpOnly=pool=>pool.selector.length===1&&pool.selector[0]==='warp';
 const unsafeWarpPool=pool=>usesWarp(pool)&&(!warpOnly(pool)||('fallbackTag' in pool&&pool.fallbackTag!=='deny'));
-const warpSettings=data=>({limit:32,recovery:true,privacy:!data.balancers.some(unsafeWarpPool),...data.warpSettings});
+function warpSettings(data){
+ const {limit=32,burstLimit=limit===32?48:limit,recovery=true,privacy=!data.balancers.some(unsafeWarpPool)}=data.warpSettings||{};
+ return {limit,burstLimit,recovery,privacy};
+}
+function warpTuningOnly(data,saved){
+ if(!saved||!hasWarp(data))return false;
+ // Privacy can change Xray's balancer fallback. Only promise a live update for guard tuning.
+ saved={...routeDefaults(),...saved};
+ const routing=value=>pretty({...value,warpSettings:undefined});
+ return routing(data)===routing(saved)&&warpSettings(data).privacy===warpSettings(saved).privacy;
+}
 const warpRule=(data,rule)=>rule.outboundTag==='warp'||data.balancers.some(b=>b.tag===rule.balancerTag&&usesWarp(b));
 function warpConflict(data){
  if([...data.outbounds,...data.balancers].some(item=>item.tag==='warp'))return 'The tag “warp” is in use. Rename that outbound or balancer before adding WARP.';
@@ -1269,9 +1279,12 @@ function warpHealth(guard){
  const metric=(label,value)=>`<div><small>${label}</small><strong>${esc(value??'—')}</strong></div>`;
  return `<div class="warp-health"><div class="card-head"><strong>Live proxy</strong>
  <span class="state-label ${tone}">${esc(state)}${guard.retryIn>0?' · retry in '+esc(guard.retryIn)+' s':''}</span></div>
- <div class="warp-metrics">${metric('Streams',guard.active+' / '+(guard.effectiveLimit??guard.limit))}${metric('Queued',guard.queued)}${metric('Peak',guard.peak)}
- ${metric('Rejected',guard.rejected)}${metric('Disconnects',guard.disconnects)}${metric('Recoveries',guard.recoveries)}</div>
+ <div class="warp-metrics">${metric('Active / limit',guard.active+' / '+(guard.effectiveLimit??guard.limit))}${metric('Peak',guard.peak)}${metric('Queued',guard.queued)}
+ ${metric('Rescued',guard.rescued)}${metric('Rejected · 1m',guard.rejectedLastMinute)}${metric('Rejected total',guard.rejected)}
+ ${metric('Retries',guard.retries)}${metric('Disconnects',guard.disconnects)}${metric('Recoveries',guard.recoveries)}</div>
+ ${hint(guard.burstLimit>guard.limit?'Regular limit '+guard.limit+' · Adaptive maximum '+guard.burstLimit:'Fixed cap '+guard.limit)}
  ${guard.effectiveLimit<guard.limit?hint('Stream limit temporarily reduced from '+guard.limit+' during recovery.'):''}
+ ${hint('Rescued streams connected after a queue wait or a SOCKS handshake retry.')}
  ${guard.lastReason?hint('Last issue · '+guard.lastReason):''}
  ${hint('SOCKS connect · '+(guard.latencyMs==null?'—':guard.latencyMs+' ms')+' · '+(guard.checkedAt?dateTime(guard.checkedAt):'No checks yet'))}
  ${hint('Privacy '+(guard.privacy?'on':'off')+' · Automatic recovery '+(guard.recovery?'on':'off'))}</div>`;
@@ -1350,7 +1363,7 @@ function warpDraft(data,d){
   if(match.clients.some(id=>!clients.has(id)))throw new Error('A selected client is missing. Refresh and review the rule.');
  }else if(!['keep','all'].includes(mode))throw new Error('Choose which traffic to route.');
  const next=withWarp(data,mode!=='keep',d.has('blockUDP'),!privacy&&d.has('directFailover'),match);
- next.warpSettings={limit:Number(d.get('limit')),recovery:d.has('recovery'),privacy};
+ next.warpSettings={limit:Number(d.get('limit')),burstLimit:Number(d.get('burstLimit')),recovery:d.has('recovery'),privacy};
  // Only the explicitly disclosed failover change is safe. Mixed pools need manual review.
  if(privacy)next.balancers=next.balancers.map(b=>warpOnly(b)&&unsafeWarpPool(b)?{...b,fallbackTag:'deny'}:b);
  return next;
@@ -1383,12 +1396,16 @@ function warpForm(data,revision){
   (conflicts.length>fallbacks.length?hint('Before enabling privacy, edit mixed balancers and remove WARP as a failover destination.'):'')+
   '<div id="warpFailover" class="native-detail">'+check('directFailover','Allow Direct failover for this new rule')+
   hint('Failover enables automatic checks and can expose the server IP, even before the first successful check.')+'</div>'+
-  field('limit','Concurrent WARP streams (4–128)',settings.limit,'number','min="4" max="128" step="1" required')+
+  pair(field('limit','Regular stream limit',settings.limit,'number','min="4" max="128" step="1" required'),
+   field('burstLimit','Adaptive maximum',settings.burstLimit,'number','max="128" step="1" required'))+
+  hint('Use 4–128 streams. Nodal can raise the limit under load. Set both values equal for a fixed cap.')+
   check('recovery','Automatic recovery',settings.recovery)+
   hint('After an outage, Nodal waits between proxy retries and gradually restores capacity. The Cloudflare client reconnects the tunnel.')+
   hint('WARP handles TCP only. UDP and DNS lookups may go direct. DNS settings stay separate.'),
   'Save draft',d=>stageRoutes(warpDraft(data,d),revision));
- const {warpMode,privacy,directFailover}=form.elements;
+ const {warpMode,privacy,directFailover,limit,burstLimit}=form.elements;
+ limit.oninput=()=>{burstLimit.min=limit.value||'4'};
+ limit.oninput();
  function update(){
   const mode=warpMode.value;
   $('#warpOptions').hidden=mode==='keep';
@@ -1660,10 +1677,11 @@ function validateRouteShape(value){
  if('warpSettings' in value){
   if(!warp)throw new Error('Add the WARP outbound before configuring warpSettings.');
   const settings=value.warpSettings;
-  if(!settings||typeof settings!=='object'||Array.isArray(settings)||Object.keys(settings).some(k=>!['limit','privacy','recovery'].includes(k)))
-   throw new Error('Use limit, privacy and recovery in warpSettings.');
-  const {limit,privacy,recovery}=warpSettings(value);
+  if(!settings||typeof settings!=='object'||Array.isArray(settings)||Object.keys(settings).some(k=>!['limit','burstLimit','privacy','recovery'].includes(k)))
+   throw new Error('Use limit, burstLimit, privacy and recovery in warpSettings.');
+  const {limit,burstLimit,privacy,recovery}=warpSettings(value);
   if(!Number.isInteger(limit)||limit<4||limit>128)throw new Error('Use a WARP stream limit from 4 to 128 in whole numbers.');
+  if(!Number.isInteger(burstLimit)||burstLimit<limit||burstLimit>128)throw new Error('Use a whole number from '+limit+' to 128 for the WARP adaptive maximum.');
   if(typeof privacy!=='boolean'||typeof recovery!=='boolean')throw new Error('Use true or false for WARP privacy and recovery.');
   const conflict=value.balancers.find(unsafeWarpPool);
   if(privacy&&conflict)throw new Error('WARP privacy requires only warp as the selector and deny or no failover in “'+conflict.tag+'”.');
@@ -1863,8 +1881,10 @@ function routeAction(code){
  }
  if(key==='apply'&&routingDraft&&revision===inventory.revision){
   const summary=`${data.outbounds.length} custom outbounds · ${data.balancers.length} balancers · ${data.rules.length} rules · ${data.dns.length} resolvers`;
+  const warning=warpTuningOnly(data,inventory.routing)?'Apply WARP limits and recovery settings without restarting Xray.':
+   'Replace routing and DNS settings. Applying changes may disconnect clients.';
   return editor('Review routing',hint(summary)+area('preview','Proposed settings',pretty(data),'readonly class="code-view" rows="12"'),
-   'Apply routing',()=>({action:'routing',routing:data}),'Replace routing and DNS settings. Applying changes may disconnect clients.',revision);
+   'Apply routing',()=>({action:'routing',routing:data}),warning,revision);
  }
  if(key==='discard')return editForm('Discard routing draft?',hint('This removes the unsaved changes in this tab.'),'Discard draft',()=>{
   routingDraft=null;closeSheet();render();

@@ -695,6 +695,7 @@ Nodal {VERSION} · Host administration
     sudo nodal warp setup
     sudo nodal warp check
     sudo nodal warp health
+    sudo nodal warp stats --watch
     sudo nodal certbot panel --help
     sudo nodal allow any
     sudo nodal panel-off
@@ -902,7 +903,11 @@ def run(args):
         doctor()
     elif command == 'warp':
         import warp_setup
-        if args.action == 'setup':
+        if args.watch and args.action != 'stats':
+            raise ValueError('Use sudo nodal warp stats --watch.')
+        if args.action == 'stats':
+            warp_setup.stats(args.watch)
+        elif args.action == 'setup':
             with exclusive():
                 import warp
                 settings=current()
@@ -1001,9 +1006,10 @@ def parser():
         if name == 'setup':
             command.add_argument('--any-ip', action='store_true',
                                  help='Allow any IPv4 source on the PIN-protected HTTPS panel')
-    commands.add_parser('warp', help='Set up WARP, compare HTTPS exits or inspect proxy health').add_argument(
-        'action', choices=('check','setup','health'), nargs='?', default='check',
-        help='check compares exits (default), setup configures WARP and health reads local status and recent errors')
+    warp_cmd = commands.add_parser('warp', help='Set up WARP, compare exits or inspect proxy health')
+    warp_cmd.add_argument('action', choices=('check','setup','health','stats'), nargs='?', default='check',
+                          help='Compare exits, set up WARP, inspect health or show stream counters')
+    warp_cmd.add_argument('--watch', action='store_true', help='Refresh stats every two seconds')
     commands.add_parser('base-path', help='Change the HTTPS web base path or reset with /').add_argument('slug')
     logs = commands.add_parser('logs', help='Read the service journal')
     logs.add_argument('-n', '--lines', type=int, default=60)
@@ -1607,9 +1613,10 @@ def menu_action(p, title, command, ui=None):
             return
     if command == 'warp':
         action=submenu('WARP outbound', (('Compare exits','check'), ('Set up local proxy','setup'),
-                                        ('Proxy health and recent errors','health')), ui)
+                                        ('Proxy health and recent errors','health'),
+                                        ('Live stream counters','stats')), ui)
         if action:
-            run(p.parse_args(['warp',action]))
+            run(p.parse_args(['warp',action]+(['--watch'] if action=='stats' else [])))
         return
     if command in ('firewall', 'ssh', 'bbr', 'speedtest'):
         hostmenu.run(command, ui)

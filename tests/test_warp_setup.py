@@ -16,6 +16,33 @@ def trace():
                 warp=dict(ip='192.0.2.4',country='SG',ms=22,ok=True,warp=True))
 
 
+class LiveStats(unittest.TestCase):
+    def test_cli_live_stats(self):
+        row=dict(state='busy',active=48,effectiveLimit=48,limit=32,burstLimit=48,queued=2,
+                 peak=48,rejected=12,rejectedLastMinute=0,retries=1,rescued=4,disconnects=1,
+                 recoveries=1,lastReason='private')
+        output=io.StringIO()
+        with patch('control.warp_stats',return_value=row) as stats, contextlib.redirect_stdout(output):
+            cli.run(cli.parser().parse_args(['warp','stats']))
+            stats.assert_called_once_with()
+            with patch.object(ws.time,'sleep',side_effect=KeyboardInterrupt) as wait:
+                cli.run(cli.parser().parse_args(['warp','stats','--watch']))
+                wait.assert_called_once_with(2)
+            row['active']='private'
+            with self.assertRaises(ValueError):
+                ws.stats()
+        self.assertEqual(output.getvalue().count('busy 48/48 base=32 max=48'),2)
+        self.assertIn('rejected_60s=0',output.getvalue())
+        self.assertNotIn('private',output.getvalue())
+
+    def test_inactive_and_invalid_args(self):
+        with patch('control.warp_stats',return_value=None), contextlib.redirect_stdout(io.StringIO()) as output:
+            ws.stats()
+            self.assertIn('guard is inactive',output.getvalue())
+            with self.assertRaises(ValueError):
+                cli.run(cli.parser().parse_args(['warp','setup','--watch']))
+
+
 class Setup(unittest.TestCase):
     def setUp(self):
         stack=contextlib.ExitStack()
@@ -171,7 +198,7 @@ class Setup(unittest.TestCase):
         self.assertIn('StreamLimitHit)  2', output)
         self.assertIn('Upstream connection timeouts  1', output)
         self.assertIn('InternalTunnelError)  1', output)
-        self.assertIn('lower Concurrent WARP streams', output)
+        self.assertIn('lower both Regular stream limit and Adaptive maximum', output)
         for value in ('sensitive', '48001', 'Fatal(Other)', 'caused by'):
             self.assertNotIn(value, output)
 

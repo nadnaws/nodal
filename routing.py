@@ -213,7 +213,7 @@ def configure(result,state):
                    if 'warp' in pool['selector'] or pool.get('fallbackTag')=='warp']
         tcp_only.update(pool['tag'] for pool in related)
         settings = cfg.get('warpSettings', {})
-        keys(settings,'limit recovery privacy')
+        keys(settings,'limit burstLimit recovery privacy')
         # Preserve explicitly configured failover on upgrades. New rules can
         # opt into privacy only if every possible WARP pool exit is private.
         safe = all(p['selector']==['warp'] and p.get('fallbackTag','deny')=='deny' for p in related)
@@ -223,7 +223,10 @@ def configure(result,state):
             for pool in result['routing'].get('balancers',[]):
                 if pool['tag'] in tcp_only:
                     pool['fallbackTag']='deny'
-        result['_nodalWarp'] = dict(limit=integer(settings.get('limit',32),4,128),
+        limit = integer(settings.get('limit',32),4,128)
+        # Migrate the 0.8.5 stock setting. Preserve nonstandard fixed caps.
+        burst = integer(settings.get('burstLimit',48 if limit==32 else limit),limit,128)
+        result['_nodalWarp'] = dict(limit=limit,burstLimit=burst,
                                     recovery=boolean(settings.get('recovery',True)), privacy=private)
     else:
         require('warpSettings' not in cfg,'Add the WARP outbound before configuring protection.')

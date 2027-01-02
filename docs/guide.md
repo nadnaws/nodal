@@ -26,10 +26,10 @@ Use `sudo nodal menu --plain` for the classic list. The list also appears automa
 Use an interactive shell on Ubuntu Server 22.04 or 24.04 with systemd 249+, tar, gzip, Bash and coreutils. The installer prepares Python 3, OpenSSL, CA certificates and Certbot before PIN setup. If packages are missing it needs access to Ubuntu mirrors. It enables Universe if APT cannot find Certbot. The Ubuntu Certbot timer is enabled for automatic renewal. An existing Certbot installation is reused. The installer contains Linux AMD64 and ARM64 builds. Check the SHA-256 digest against a trusted copy before running with administrator privileges.
 
 ```bash
-sudo bash nodal-install-0.8.5.sh
+sudo bash nodal-install-0.8.6.sh
 ```
 
-From an extracted source archive, use `sudo bash install.sh` instead. To check a self-contained package without installing it, use `bash nodal-install-0.8.5.sh --verify-only`. This tests integrity, not publisher identity. The first installation prompts twice for a six-digit PIN. An upgrade of a marked standalone installation reuses the verifier, settings, client credentials and usage records. Back up before upgrading. A fresh installation starts the service and enables autostart.
+From an extracted source archive, use `sudo bash install.sh` instead. To check a self-contained package without installing it, use `bash nodal-install-0.8.6.sh --verify-only`. This tests integrity, not publisher identity. The first installation prompts twice for a six-digit PIN. An upgrade of a marked standalone installation reuses the verifier, settings, client credentials and usage records. Back up before upgrading. A fresh installation starts the service and enables autostart.
 
 After the startup check, the installer offers setup for missing HTTPS and client TLS identities. Rerun `sudo nodal setup` at any time. The panel has its own IP access policy and PIN. Clients use their own ports, even when both services share a certificate. Declining client TLS leaves clients disabled until setup is complete.
 
@@ -160,11 +160,13 @@ The WARP installer uses [Cloudflare’s signed APT repository](https://developer
 
 #### Protect WARP from excessive streams
 
-The limit applies automatically to existing WARP routes after updating. It covers all Xray connections to Nodal’s WARP outbound across clients. A private, authenticated loopback relay opens at most **32** concurrent SOCKS connections by default. Other programs using port 40000 directly, including standalone exit checks, are outside that cap. Nodal does not change Cloudflare’s internal stream limit.
+Nodal shares one authenticated loopback relay across all clients using the WARP outbound. Other programs that contact port 40000 directly, including standalone exit checks, are outside this limit.
 
-- **Concurrent WARP streams** accepts 4–128. A queue of up to the configured limit waits at most 1.5 seconds for capacity. If you see `StreamLimitHit`, try 16 and use selected clients or domains. If you see only queued or rejected requests, check the CLI before increasing the limit.
-- **Automatic recovery** retries the local SOCKS handshake after a failed greeting or three interrupted CONNECT replies in five seconds. It backs off from one to 30 seconds. After a disruption with a peak of at least four streams, it halves the effective limit to a minimum of two and gradually restores one slot every 30 seconds. Cloudflare’s daemon handles tunnel reconnection. Nodal never restarts the host service, changes registration or replays a client request. With recovery off, new requests still try the proxy up to the configured cap.
-- **Live proxy** shows active, queued, peak and rejected requests, detected disconnects, recoveries and the last issue since Xray started. SOCKS latency measures the last successful proxy connection setup. Ready means the local SOCKS endpoint responded. Run `sudo nodal warp check` to confirm the actual HTTPS exit.
+- **Regular stream limit** sets the usual capacity. Under sustained demand Nodal can admit four more streams at a time up to **Adaptive maximum**. The default changes from a fixed 32 to **32–48**, including saved settings of 32. Older custom limits stay fixed. Set both values equal for a strict cap. Changing only the stream limits or recovery keeps Xray and active connections running. Lower limits take effect as existing connections finish.
+- **Automatic recovery** uses a single local SOCKS probe after a failed greeting or three interrupted CONNECT replies within five seconds. The first retry starts after 150 ms and subsequent intervals grow to one second. New requests can wait up to four seconds in a first-in, first-out queue for admission and a successful greeting. The queue holds up to the configured maximum. Once Nodal sends a CONNECT, it never retries that request. A real tunnel failure can interrupt existing streams. Cloudflare’s daemon controls the tunnel.
+- **After an outage**, Nodal reduces new admissions under load and pauses bursts for 30 seconds after the listener responds. Failure during a burst reduces the ceiling for future bursts. If your journal still shows `StreamLimitHit`, reduce both limits.
+- **`sudo nodal warp stats --watch`** shows the current guard counters every two seconds. Omit `--watch` for a single reading. Rescued counts successful CONNECT replies after queueing or a greeting retry. Rejections count attempts denied by the guard, including expired waits. The last-minute count covers the latest 60 seconds. Totals reset when the guard restarts.
+- **Live proxy** shows pressure and recovery in the panel. SOCKS latency measures the last successful proxy connection setup. Ready means the local SOCKS endpoint responded. Run `sudo nodal warp check` to confirm the actual HTTPS exit.
 - **`sudo nodal warp health`** shows local listener state, established connections from all processes, and recent journal counts without exposing account keys or addresses from the logs. Counts cover up to 2,000 messages in ten minutes. Several disconnect messages can refer to one incident. Check these alongside the panel counters.
 
 Cloudflare documents a [10-second request timeout](https://developers.cloudflare.com/cloudflare-one/team-and-resources/devices/cloudflare-one-client/configure/modes/) in local proxy mode. Test long transfers. A particular country, lower latency and fewer challenges are not guaranteed.
@@ -253,7 +255,7 @@ The SNI suggestions come from the installed client certificate. Keep SNI blank t
 | Configure subscriptions | `sudo nodal subscriptions 9443` or `sudo nodal subscriptions 0` |
 | Back up and restore | `sudo nodal backup`, `sudo nodal backups`, `sudo nodal restore /absolute/backup.json --yes` (replace the path) |
 | Manage optional routing data | `sudo nodal geo status`, `sudo nodal geo install geoip /absolute/geoip.dat --sha256 HEX --yes`. Use `geosite` for domain data. |
-| Apply a trusted local upgrade | `sudo nodal update /absolute/nodal-install-0.8.5.sh --sha256 HEX --yes`. Replace `HEX` with the trusted installer digest. |
+| Apply a trusted local upgrade | `sudo nodal update /absolute/nodal-install-0.8.6.sh --sha256 HEX --yes`. Replace `HEX` with the trusted installer digest. |
 | Remove the program and service | `sudo nodal uninstall --yes` retains data, settings, account, optional databases and backups for reinstallation. Review Certbot hooks separately. |
 
 Backups contain the PIN verifier, client secrets, state, settings and TLS private keys in recoverable form. Keep them root-owned, mode 0600, and encrypt off-host copies. Restore replaces the current data and saves a pre-restore backup. Keep the original Geo files and any Certbot account and renewal data separately. Avoid sharing logs or exported links publicly.

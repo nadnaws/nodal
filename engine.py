@@ -588,6 +588,14 @@ class Core:
     def apply(self,config,force=False):
         if not force and self.running() and config==self.applied:
             return
+        # Guard tuning doesn't change the Xray runtime or its SOCKS credentials.
+        # Preserve the child, its open streams and the guard's counters.
+        if (not force and self.warp_guard and self.running() and self.applied
+                and '_nodalWarp' in self.applied and '_nodalWarp' in config
+                and self._runtime(self.applied,validate=True)==self._runtime(config,validate=True)):
+            self.warp_guard.reconfigure(config['_nodalWarp'])
+            self.applied=config
+            return 'live'
         candidate=self.file.with_suffix('.check.json')
         try:
             atomic(candidate,self._runtime(config,validate=True))

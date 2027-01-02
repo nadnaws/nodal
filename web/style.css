@@ -952,7 +952,8 @@ html[data-theme=dark] .live-catalog .lc-badge[data-protocol=shadowsocks] {--lc-c
 #warpOptions{padding:14px;gap:12px;border-radius:14px;background:var(--well)}
 .warp-health{margin-top:14px;background:var(--fill);padding:16px;border-radius:16px;font-size:14px;font-variant-numeric:tabular-nums}
 .warp-health .hint{font-size:13px;margin:6px 0 0}
-.warp-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,92px),1fr));gap:12px 6px;margin:14px 0}
+.warp-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 6px;margin:14px 0;overflow-wrap:anywhere}
+@media(max-width:360px){.warp-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .warp-metrics small{color:var(--sub);font-size:12px}
 .warp-metrics strong{display:block;font-size:18px;font-weight:570;letter-spacing:-.02em;margin-top:3px}
 #warpResult small{margin-top:4px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}

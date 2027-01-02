@@ -282,6 +282,16 @@ async function warpRouting(width,route,tab,submit){
   return draft;
  };
  await tab('outbounds');
+ assert(await page(`(()=>{
+  const panel=document.querySelector('#warpGuard');
+  const before=panel.innerHTML;
+  panel.innerHTML=warpHealth({state:'busy',limit:96,burstLimit:128,active:128,effectiveLimit:128,peak:128,
+   queued:15,rejectedLastMinute:11,rejected:15423,rescued:90231,retries:23,disconnects:4,recoveries:4});
+  const cells=[...panel.querySelectorAll('.warp-metrics>div')];
+  const fits=cells.length===9&&[panel,...cells].every(el=>el.scrollWidth<=el.clientWidth+1);
+  panel.innerHTML=before;
+  return fits;
+ })()`),'WARP traffic readings at '+width);
  assert.equal(await page('window.warpCalls.length'),width===1440?0:1);
  await click('.warp-panel summary');
  assert.match(await page("document.querySelector('.warp-panel').innerText"),/WARP Free.*WARP\+ Unlimited.*Zero Trust.*sudo nodal warp setup.*127\.0\.0\.1:40000.*sudo nodal warp check/s);
@@ -300,7 +310,7 @@ async function warpRouting(width,route,tab,submit){
  await submit();
  const base=await preview(),index=base.outbounds.length-1;
  assert.deepEqual(base.outbounds[index],{protocol:'warp',tag:'warp'});
- assert.deepEqual(base.warpSettings,{limit:32,privacy:true,recovery:true});
+ assert.deepEqual(base.warpSettings,{limit:32,burstLimit:48,privacy:true,recovery:true});
  assert.equal(base.rules.length,2);
  assert.equal(base.balancers.length,1);
  assert(!JSON.stringify(base).includes('192.0.2.34'));
@@ -327,11 +337,14 @@ async function warpRouting(width,route,tab,submit){
   await input('#record [name=domain]','Example.org, full:www.example.net');
   await click('#record [name=privacy]');
   await input('#record [name=limit]','16');
+  await input('#record [name=burstLimit]','15');
+  assert(await page("document.querySelector('#record [name=burstLimit]').validity.rangeUnderflow"));
+  await input('#record [name=burstLimit]','16');
   await submit();
   const hybrid=await preview();
   assert.deepEqual(hybrid.rules,[...draft.rules.slice(0,-1),{...draft.rules.at(-1),domain:['domain:example.org','full:www.example.net']}]);
   assert.equal(hybrid.balancers.at(-1).fallbackTag,'deny');
-  assert.deepEqual(hybrid.warpSettings,{limit:16,privacy:true,recovery:true});
+  assert.deepEqual(hybrid.warpSettings,{limit:16,burstLimit:16,privacy:true,recovery:true});
  }else{
   await submit();
   await tab('rules');
@@ -357,11 +370,12 @@ async function warpRouting(width,route,tab,submit){
   const client=await page("document.querySelector('#record [name=clients]:checked').value");
   await click('#record [name=blockUDP]');
   await click('#record [name=recovery]');
+  await input('#record [name=burstLimit]','64');
   assert(await page("document.querySelector('#layer').scrollWidth<=document.querySelector('#layer').clientWidth+1"));
   await submit();
   const selected=await preview();
   assert.deepEqual(selected.rules,[...draft.rules,{network:'tcp',outboundTag:'warp',clients:[client]},{network:'udp',outboundTag:'deny',clients:[client]}]);
-  assert.equal(selected.warpSettings.recovery,false);
+  assert.deepEqual(selected.warpSettings,{limit:32,burstLimit:64,privacy:true,recovery:false});
  }
  await route('remove:outbounds:'+index);
  assert.match(await page("document.querySelector('#dialog-title').innerText"),/WARP is in use/);
