@@ -152,7 +152,7 @@ def _command():
     return [PODMAN,'run','--rm','--pull=never','--name',NAME,
             '--env',f'NODAL_HOST_NETNS={os.stat("/proc/self/ns/net").st_ino}',
             '--sysctl=net.ipv4.conf.all.rp_filter=2',
-            '--network=slirp4netns:allow_host_loopback=false,port_handler=slirp4netns',
+            '--network=slirp4netns:allow_host_loopback=false,port_handler=rootlesskit',
             '--publish',ENDPOINT+':51820/udp','--device=/dev/net/tun','--cap-add=NET_ADMIN',
             '--sysctl=net.ipv4.ip_forward=1','--sysctl=net.ipv6.conf.all.forwarding=1',
             '--sysctl=net.ipv6.conf.all.disable_ipv6=0','--sysctl=net.ipv6.conf.default.disable_ipv6=0',

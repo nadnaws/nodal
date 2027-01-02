@@ -295,6 +295,10 @@ def redacted(obj):
     if isinstance(obj,list):
         return [redacted(x) for x in obj]
     if isinstance(obj,dict):
+        if obj.get('_nodalTunnel') is True and 'outbounds' in obj:
+            obj=dict(obj,outbounds=[
+                dict(tag='warp',protocol='wireguard',settings='[redacted]')
+                if row.get('tag')=='warp' else row for row in obj['outbounds']])
         return {k:'[redacted]' if k.lower() in ('id','password','secret','privatekey','secretkey','presharedkey','token','pass','auth','key','user')
                 else redacted(v) for k,v in obj.items() if k not in ('_nodalWarp','_nodalTunnel')}
     return obj
