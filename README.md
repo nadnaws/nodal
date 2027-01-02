@@ -38,6 +38,8 @@ Direct remains the default. To try a different exit for selected TCP connections
 
 For hybrid routing, open **Routing → Outbounds → Configure WARP** and select domains or clients. The default of 32 WARP streams can grow to 48 during bursts. Set **Adaptive maximum** up to 1,000 in the panel or with `sudo nodal warp max NUMBER`. High limits can cause WARP to disconnect. Run `sudo nodal warp stats --watch` to follow the queue, recent rejections and recovery. Privacy mode blocks matched TCP connections if WARP fails. Unmatched traffic and UDP can still use Direct. Run `sudo nodal warp health` to check recent stream-limit errors.
 
+For **TCP and UDP**, the [experimental isolated gateway](docs/guide.md#isolated-warp-tunnel) runs a separate WARP Free or WARP+ client in Podman. Start with `sudo nodal tunnel setup`. You can keep the local proxy while testing. Only rules you review and apply in the panel change the traffic path.
+
 ## Update
 
 This backs up your data, installs the latest `main` and restarts the service. Your PIN, clients, usage, certificates and access settings stay in place.

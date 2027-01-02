@@ -1184,6 +1184,10 @@ async function loadRouting(){
  if(sticky)sticky.innerHTML=stickySelections();
  const guard=$('#warpGuard');
  if(guard)guard.innerHTML=warpHealth(routeStatus?.warpGuard);
+ const tunnel=$('#warpTunnel');
+ if(tunnel)tunnel.innerHTML=warpTunnelHealth(routeStatus?.warpTunnel);
+ const readiness=$('#gatewayStatus');
+ if(readiness)readiness.textContent=gatewayStatus();
  const readings=$('#routeReadings'),geo=$('#routeGeo'),label=$('#readingStatus');
  if(readings)readings.innerHTML=routeReadings();
  if(geo)geo.innerHTML=routeGeo();
@@ -1195,8 +1199,8 @@ function routeLatency(tag){
  if(row?.alive===false)return 'Failed';
  return row?.latencyMs!=null?row.latencyMs+' ms':'Unchecked';
 }
-function routeSummary(item,key,clientNames){
- if(key==='outbounds'&&item.protocol==='warp')return 'Cloudflare WARP · SOCKS5 · TCP only';
+function routeSummary(item,key,clientNames,data){
+ if(key==='outbounds'&&item.protocol==='warp')return tunnelMode(data)?'Cloudflare WARP · Tunnel · TCP and UDP':'Cloudflare WARP · Local proxy · TCP only';
  if(key==='outbounds')return item.address?`${outboundProtocols[item.protocol]} · ${item.address} · ${item.port}`:item.protocol==='blackhole'?'Block':`Direct · ${strategies[item.strategy||'UseIP']}`;
  if(key==='balancers')return `${balanceMethods[item.strategy||'random']} · ${item.selector.join(', ')}`+
   (item.strategy==='sticky'?` · ${item.cooldown??120} s / ${item.marginMs??25} ms`:'')+(item.fallbackTag?' → '+item.fallbackTag:'');
@@ -1208,13 +1212,17 @@ function routeSummary(item,key,clientNames){
 function routeTest(kind,index,available){
  return `<button class="btn small" data-action="route:test:${kind}:${index}" ${available?'':'disabled title="Apply the draft before testing"'}>Test</button>`;
 }
+function savedOutbound(item,data){
+ const saved=inventory.routing;
+ return (item.protocol!=='warp'||tunnelMode(data)===tunnelMode(saved))&&saved?.outbounds?.some(o=>pretty(o)===pretty(item));
+}
 function routingCard(key,label,description){
  const data=routes(),items=data[key],rules=key==='rules',outbounds=key==='outbounds';
  const clientNames=new Map(rules?routeClients():[]);
  const row=(item,i)=>{
   const fixed=i<0,enabled=item.enabled!==false;
   const name=rules?`${i+1} → ${item.outboundTag||item.balancerTag}`:item.tag||item.server;
-  const saved=fixed||inventory.routing?.outbounds?.some(o=>pretty(o)===pretty(item));
+  const saved=fixed||savedOutbound(item,data);
   const editable=!fixed&&!(outbounds&&item.protocol==='warp');
   const tag=editable?'button':'div',action=editable?`data-action="route:${key}:${i}"`:'';
   const handle=rules?`<span class="route-grab" title="Drag to reorder" aria-hidden="true">${icon('grip')}</span>`:'';
@@ -1223,7 +1231,7 @@ function routingCard(key,label,description){
   const test=outbounds&&item.protocol!=='blackhole'?`<small ${saved?`data-latency="${esc(item.tag)}"`:''}>${saved?esc(routeLatency(item.tag)):'Draft'}</small>${routeTest('tag',i,saved)}`:'';
   const remove=fixed?'':`<button class="btn small ghost danger icon-btn" data-action="route:remove:${key}:${i}" aria-label="Remove ${esc(name)}">${icon('trash')}</button>`;
   return `<li ${rules?`data-rule="${i}" class="${enabled?'':'disabled-rule'}"`:''}>${handle}
-   <${tag} class="route-item" ${action}><strong>${esc(name)}${fixed?' · Built-in':''}</strong><small>${esc(routeSummary(item,key,clientNames))}</small></${tag}>
+   <${tag} class="route-item" ${action}><strong>${esc(name)}${fixed?' · Built-in':''}</strong><small>${esc(routeSummary(item,key,clientNames,data))}</small></${tag}>
    <div class="actions">${test}${toggle}${move}${remove}</div></li>`;
  };
  const builtins=outbounds?row({protocol:'freedom',tag:'internet',strategy:data.ipStrategy},-1)+row({protocol:'blackhole',tag:'deny'},-2):'';
@@ -1238,7 +1246,9 @@ function routeRules(data){
  ${stat('Domains',esc(domains.join(', ')||'None'))}${stat('IP networks',esc(ip.join(', ')||'None'))}</section>`;
 }
 function routeOutbounds(data){
- return `<div class="panel-grid"><div>${routingCard('outbounds','Outbounds','Test sends a TLS request to 1.1.1.1 or its IPv6 equivalent to check reachability.')}
+ const testHint=tunnelMode(data)?'Test shows the latest gateway HTTPS check for WARP. Other outbounds use a TLS request to 1.1.1.1 or its IPv6 equivalent.':
+  'Test sends a TLS request to 1.1.1.1 or its IPv6 equivalent to check reachability.';
+ return `<div class="panel-grid"><div>${routingCard('outbounds','Outbounds',testHint)}
  ${warpPanel(data)}</div>
  <div>${routingCard('balancers','Balancers','Choose a strategy, then choose where to send traffic if all selected outbounds fail.')}
  <section class="card live-card"><div class="card-head"><h3>Automatic checks</h3>${btn('Configure','route:preset:custom','small')}</div>
@@ -1247,6 +1257,7 @@ function routeOutbounds(data){
  ${hint('Lowest latency, sticky latency and failover enable automatic checks against https://www.google.com/generate_204.')}</section></div></div>`;
 }
 const hasWarp=data=>data.outbounds.some(o=>o.protocol==='warp');
+const tunnelMode=data=>data?.warpSettings?.mode==='tunnel';
 const usesWarp=pool=>pool.selector.includes('warp')||pool.fallbackTag==='warp';
 const warpOnly=pool=>pool.selector.length===1&&pool.selector[0]==='warp';
 const unsafeWarpPool=pool=>usesWarp(pool)&&(!warpOnly(pool)||('fallbackTag' in pool&&pool.fallbackTag!=='deny'));
@@ -1255,7 +1266,7 @@ function warpSettings(data){
  return {limit,burstLimit,recovery,privacy};
 }
 function warpTuningOnly(data,saved){
- if(!saved||!hasWarp(data))return false;
+ if(!saved||!hasWarp(data)||tunnelMode(data)||tunnelMode(saved))return false;
  // Privacy can change Xray's balancer fallback. Only promise a live update for guard tuning.
  saved={...routeDefaults(),...saved};
  const routing=value=>pretty({...value,warpSettings:undefined});
@@ -1272,11 +1283,12 @@ function catchAll(data,network){
  return data.rules.findIndex(r=>r.enabled!==false&&[network,'tcp,udp'].includes(r.network)&&
   !['domain','ip','port','protocol','inboundTag','clients'].some(k=>k in r));
 }
+const warpMetric=(label,value)=>`<div><small>${label}</small><strong>${esc(value??'—')}</strong></div>`;
 function warpHealth(guard){
  if(!guard)return '';
  const states={ready:'Ready',recovering:'Recovering',checking:'Checking',offline:'Offline',busy:'Busy'};
  const state=states[guard.state]||'Unknown',tone=guard.state==='ready'?'ok':guard.state==='checking'?'':'warn';
- const metric=(label,value)=>`<div><small>${label}</small><strong>${esc(value??'—')}</strong></div>`;
+ const metric=warpMetric;
  return `<div class="warp-health"><div class="card-head"><strong>Live proxy</strong>
  <span class="state-label ${tone}">${esc(state)}${guard.retryIn>0?' · retry in '+esc(guard.retryIn)+' s':''}</span></div>
  <div class="warp-metrics">${metric('Active / limit',guard.active+' / '+(guard.effectiveLimit??guard.limit))}${metric('Peak',guard.peak)}${metric('Queued',guard.queued)}
@@ -1289,32 +1301,63 @@ function warpHealth(guard){
  ${hint('SOCKS connect · '+(guard.latencyMs==null?'—':guard.latencyMs+' ms')+' · '+(guard.checkedAt?dateTime(guard.checkedAt):'No checks yet'))}
  ${hint('Privacy '+(guard.privacy?'on':'off')+' · Automatic recovery '+(guard.recovery?'on':'off'))}</div>`;
 }
+function gatewayStatus(){
+ if(routeReadError)return 'Gateway status unavailable. Refresh before applying.';
+ if(routeStatus?.warpTunnel?.ready)return 'Gateway ready.';
+ return 'Gateway not ready. Run setup over SSH and check the status before applying.';
+}
+function warpTunnelHealth(gateway){
+ const samples=(gateway?.history||[]).map(s=>({at:s.at/1000,alive:Number.isFinite(s.latencyMs),latencyMs:s.latencyMs}));
+ const ready=gateway?.ready&&!routeReadError;
+ const status=routeReadError?'Unavailable':ready?'Ready':'Not ready';
+ const upload=gateway?.uploadMbps;
+ return `<div class="warp-health"><div class="card-head"><strong>Tunnel gateway</strong>
+ <span class="state-label ${ready?'ok':'warn'}">${status}</span></div>
+ ${gateway?`<div class="warp-metrics">
+ ${warpMetric('Latency',milliseconds(gateway.latencyMs))}${warpMetric('Jitter',milliseconds(gateway.jitterMs))}
+ ${warpMetric('Probe loss',gateway.lossPct==null?'—':gateway.lossPct+'%')}
+ ${warpMetric('Upload cap',gateway.shapingError?'Error':upload===0?'Off':upload==null?'—':upload+' Mbps')}${warpMetric('Recoveries',gateway.recoveries)}
+ ${warpMetric('Checks',samples.length)}</div>
+ ${samples.length?'<div class="health-plot">'+healthTrend(samples)+'</div>':''}
+ ${hint(gateway.checkedAt?'Last probe · '+dateTime(gateway.checkedAt):'No probes yet')}
+ ${hint('Latency and jitter come from gateway HTTPS probes. Probe loss is the percentage of failed checks. These readings exclude the client connection.')}
+ ${gateway.shapingError?hint('The gateway could not apply the upload cap. Check sudo nodal tunnel status.'):''}`:''}
+ ${!ready?hint('Check the isolated gateway over SSH with sudo nodal tunnel status.'):''}</div>`;
+}
 function warpPanel(data){
  const added=hasWarp(data),problem=added?'':warpConflict(data),all=catchAll(data,'tcp');
+ const tunnel=tunnelMode(data);
  const count=added?data.rules.filter(r=>r.enabled!==false&&warpRule(data,r)).length:0;
  const state=added?(count?count+' enabled rule'+(count===1?'':'s'):'No enabled rules'):'Optional';
  return `<section class="card live-card warp-panel"><div class="card-head"><h3>Cloudflare WARP</h3><span class="muted">${state}</span></div>
- ${hint('Send TCP through WARP for selected domains or clients. Unmatched traffic uses Direct.')}
- <div id="warpGuard">${warpHealth(routeStatus?.warpGuard)}</div>
+ ${hint(tunnel?'Tunnel · TCP and UDP. WARP matches stop if the gateway fails. DNS and unmatched traffic follow their own settings.':
+  'Local proxy · TCP only. Choose Tunnel to route TCP and UDP through an isolated gateway.')}
+ ${tunnel?`<div id="warpTunnel">${warpTunnelHealth(routeStatus?.warpTunnel)}</div>`:`<div id="warpGuard">${warpHealth(routeStatus?.warpGuard)}</div>`}
  ${problem?hint(problem):''}
  ${added&&all>=0?hint('Rule '+(all+1)+' matches all remaining TCP. Place more specific rules above it.'):''}
- <details class="fold"><summary>Server setup and limits</summary><div>
+ ${tunnel?'':`<details class="fold"><summary>Local proxy setup and limits</summary><div>
  ${hint('Choose WARP Free, WARP+ Unlimited or Zero Trust over SSH. Enter license keys only at the hidden terminal prompt.')}
  <code>sudo nodal warp setup</code>
  ${hint('Choose Local proxy mode with MASQUE over HTTP/3. Allow outbound UDP for MASQUE and keep SOCKS5 on 127.0.0.1:40000. Verify with')}
  <code>sudo nodal warp check</code>
  ${hint('The proxy drops requests after 10 seconds. UDP and DNS may still go direct. WARP connections fail during a proxy outage unless you configure failover.')}
+ </div></details>`}
+ <details class="fold"><summary>Tunnel setup and upload cap</summary><div>
+ ${hint('Over SSH, enroll the isolated gateway as an additional WARP device. Check that it is ready before switching modes.')}
+ <code>sudo nodal tunnel setup</code><code>sudo nodal tunnel status</code>
+ ${hint('To cap tunnel uploads at 38 Mbps, or turn the cap off, run one of these commands.')}
+ <code>sudo nodal tunnel upload 38</code><code>sudo nodal tunnel upload 0</code>
  </div></details>
  <div class="actions">
  ${problem?'':btn(added?'Configure WARP':'Add WARP','route:warp','small primary')}
  ${added?btn('View rules','route:tab:rules','small'):''}
- ${btn('Compare exits','route:compare','small')}</div>
- ${hint('Compare exits contacts Cloudflare and shows both public IPs only in the dialog.')}</section>`;
+ ${tunnel?'':btn('Compare exits','route:compare','small')}</div>
+ ${tunnel?'':hint('Compare exits checks Direct and the local proxy with Cloudflare. Both public IPs appear only in the dialog.')}</section>`;
 }
 // Narrow a final WARP route in place. Never make previously shadowed TCP rules active.
 function warpCatchAll(data){
  const i=catchAll(data,'tcp'),rule=data.rules[i];
- if(i<0||!hasWarp(data)||data.rules.slice(i+1).some(r=>r.enabled!==false&&r.network!=='udp'))return null;
+ if(i<0||rule.network!=='tcp'||!hasWarp(data)||data.rules.slice(i+1).some(r=>r.enabled!==false&&r.network!=='udp'))return null;
  return rule.outboundTag==='warp'||data.balancers.some(b=>b.tag===rule.balancerTag&&warpOnly(b))?rule:null;
 }
 function withWarp(data,tcp,blockUDP,failover,match={}){
@@ -1343,8 +1386,34 @@ function withWarp(data,tcp,blockUDP,failover,match={}){
  }else next.rules.push({network:'tcp',outboundTag:'warp',...match});
  return next;
 }
+// Routing is first-match. Only merge a UDP 443 block with an identical WARP
+// scope. A second UDP policy or a shadowing TCP rule requires manual review.
+function warpMigration(data){
+ const widen=[],blocks=[],review=[];
+ if(!hasWarp(data))return {widen,blocks,review};
+ const scopes=['clients','inboundTag','domain','ip'];
+ const same=(a,b)=>scopes.every(k=>JSON.stringify(a[k]?.slice().sort())===JSON.stringify(b[k]?.slice().sort()));
+ const separate=(a,b)=>['clients','inboundTag'].some(k=>a[k]&&b[k]&&!a[k].some(id=>b[k].includes(id)));
+ data.rules.forEach((rule,i)=>{
+  if(rule.enabled===false||rule.network!=='tcp'||!warpRule(data,rule))return;
+  let block=-1;
+  const ambiguous=rule.protocol||data.rules.some((other,j)=>{
+   if(j===i||other.enabled===false||separate(rule,other))return false;
+   if(other.network==='tcp')return j<i;
+   if(block<0&&other.network==='udp'&&other.outboundTag==='deny'&&other.port==='443'&&
+     !other.protocol&&(!rule.port||rule.port==='443')&&same(rule,other)){
+    block=j;return false;
+   }
+   return true;
+  });
+  if(ambiguous){review.push(i);return}
+  widen.push(i);
+  if(block>=0)blocks.push(block);
+ });
+ return {widen,blocks,review};
+}
 function warpDraft(data,d){
- const mode=d.get('warpMode'),privacy=d.has('privacy'),match={};
+ const mode=d.get('warpMode'),tunnel=d.get('warpTransport')==='tunnel',privacy=tunnel||d.has('privacy'),match={};
  if(mode==='domain'){
   match.domain=[...new Set(domainEntries(d))];
   if(!match.domain.length)throw new Error('Enter at least one domain.');
@@ -1361,7 +1430,22 @@ function warpDraft(data,d){
   if(!match.clients.length)throw new Error('Select at least one client.');
   const clients=new Set(routeClients().map(([id])=>id));
   if(match.clients.some(id=>!clients.has(id)))throw new Error('A selected client is missing. Refresh and review the rule.');
- }else if(!['keep','all'].includes(mode))throw new Error('Choose which traffic to route.');
+ }else if(!['keep','all'].includes(mode)&&!(tunnel&&mode==='migrate'))throw new Error('Choose which traffic to route.');
+ if(tunnel){
+  if(data.balancers.some(unsafeWarpPool))throw new Error('Tunnel requires WARP-only balancers with no Direct fallback. Review your balancers before switching.');
+  const next=withWarp(data,false);
+  // Preserve proxy preferences for a future switch back.
+  next.warpSettings={...data.warpSettings,mode:'tunnel',privacy:true};
+  if(mode==='migrate'){
+   const {widen,blocks}=warpMigration(data);
+   if(!widen.length)throw new Error('Review the existing WARP and UDP rules in Rules.');
+   next.rules=next.rules.map((r,i)=>widen.includes(i)?{...r,network:'tcp,udp'}:r).filter((_,i)=>!blocks.includes(i));
+  }else if(mode!=='keep'){
+   if(catchAll(data,'tcp')>=0||catchAll(data,'udp')>=0)throw new Error('Edit the existing rule for all TCP or UDP in Rules.');
+   next.rules.push({network:'tcp,udp',outboundTag:'warp',...match});
+  }
+  return next;
+ }
  const next=withWarp(data,mode!=='keep',d.has('blockUDP'),!privacy&&d.has('directFailover'),match);
  next.warpSettings={limit:Number(d.get('limit')),burstLimit:Number(d.get('burstLimit')),recovery:d.has('recovery'),privacy};
  // Only the explicitly disclosed failover change is safe. Mixed pools need manual review.
@@ -1371,25 +1455,45 @@ function warpDraft(data,d){
 function warpForm(data,revision){
  const added=hasWarp(data),tcp=catchAll(data,'tcp'),udp=catchAll(data,'udp'),replace=warpCatchAll(data);
  const settings=warpSettings(data),clients=routeClients();
- const modes={keep:added?'Keep current rules':'Add outbound only'};
- if(tcp<0||replace){
-  modes.domain='Selected domains';
-  if(clients.length)modes.clients='Selected clients';
+ const {widen,blocks,review}=warpMigration(data);
+ const numbers=indices=>indices.map(i=>i+1).join(', ');
+ function modes(tunnel){
+  const choices={keep:added?'Keep current rules':'Add outbound only'};
+  if(tunnel&&widen.length)choices.migrate='Include UDP on existing WARP rules';
+  if(tunnel?tcp<0&&udp<0:tcp<0||replace){
+   choices.domain='Selected domains';
+   if(clients.length)choices.clients='Selected clients';
+   if(tcp<0)choices.all=tunnel?'All remaining TCP and UDP':'All remaining TCP';
+  }
+  return choices;
  }
- if(tcp<0)modes.all='All remaining TCP';
  const conflicts=data.balancers.filter(unsafeWarpPool),fallbacks=conflicts.filter(warpOnly);
  const form=editForm(added?'Configure WARP':'Add Cloudflare WARP',
-  pick('warpMode','TCP routing','keep',modes)+
+  pick('warpTransport','WARP mode',tunnelMode(data)?'tunnel':'proxy',{proxy:'Local proxy · TCP only',tunnel:'Tunnel · TCP and UDP'})+
+  '<div id="warpGateway" class="native-detail"><strong id="gatewayStatus">'+esc(gatewayStatus())+'</strong>'+
+  hint('Enroll the isolated gateway as an additional WARP device. Check its status over SSH.')+
+  '<code>sudo nodal tunnel setup</code><code>sudo nodal tunnel status</code>'+
+  hint('Privacy stays on. WARP matches stop if the tunnel fails. Proxy limits are inactive. DNS settings stay separate.')+
+  (conflicts.length?hint('Edit these balancers first. Use only WARP and no Direct fallback in '+conflicts.map(b=>b.tag).join(', ')+'.'):'')+
+  (tcp>=0||udp>=0?hint('A rule matches all remaining TCP or UDP. Review it in Rules before adding routes.'):'')+
+  (review.length?hint('Review overlapping or protocol-specific rules manually in Rules. Unchanged TCP rules · '+numbers(review)+'.'):'')+'</div>'+
+  pick('warpMode','Routing','keep',modes(tunnelMode(data)))+
+  '<div id="warpKeep">'+hint('Existing TCP-only rules stay TCP only. UDP may go direct or remain blocked.')+'</div>'+
+  '<div id="warpMigrate">'+hint('Route matching TCP and UDP through WARP on rules '+numbers(widen)+'.'+
+   (blocks.length?' This replaces matching UDP 443 blocks in rules '+numbers(blocks)+'.':'')+' Other rules keep their order.')+'</div>'+
+  '<div id="warpProxyNote">'+
+  (tunnelMode(data)&&data.rules.some(r=>warpRule(data,r)&&r.network!=='tcp')?hint('Change all WARP rules to TCP before returning to Local proxy. Review UDP blocks to prevent direct traffic.'):'')+
   (tcp>=0&&!replace?hint('Rule '+(tcp+1)+' already matches all remaining TCP. Review it in Rules before adding a route.'):'')+
-  '<div id="warpOptions" class="native-detail">'+
+  '</div><div id="warpOptions" class="native-detail">'+
   hint(replace?'This narrows rule '+(tcp+1)+' to the selection. Earlier rules still win. Other TCP uses Direct.':
    'Earlier rules take priority. Unmatched traffic uses Direct.')+
   '<div id="warpDomains" class="native-detail">'+domainFields()+
   hint('Domain matches need a visible hostname. Connections by IP can bypass the rule.')+'</div>'+
   '<div id="warpClients">'+(clients.length>5?field('findClient','Filter clients','','search','placeholder="Client or inbound name"'):'')+
   tagChecks('clients',clients)+'</div>'+
-  (udp>=0?hint('Rule '+(udp+1)+' still handles remaining UDP. Edit it in Rules.'):check('blockUDP','Block matching UDP, including QUIC'))+
-  (replace?.balancerTag?hint('Keeps balancer “'+replace.balancerTag+'”.'):'')+'</div>'+
+  '<div id="warpBlock">'+(udp>=0?hint('Rule '+(udp+1)+' still handles remaining UDP. Edit it in Rules.'):check('blockUDP','Block matching UDP, including QUIC'))+
+  (replace?.balancerTag?hint('Keeps balancer “'+replace.balancerTag+'”.'):'')+'</div></div>'+
+  '<fieldset id="warpProxy" class="native-detail">'+
   check('privacy','Privacy mode',settings.privacy)+
   hint('WARP matches never use Direct in privacy mode. If WARP fails, matching TCP connections stop.')+
   (fallbacks.length?hint('Turning on privacy changes failover to deny for '+fallbacks.map(b=>b.tag).join(', ')+'.'):'')+
@@ -1401,19 +1505,29 @@ function warpForm(data,revision){
   hint('Start with 4–128 streams. Nodal can grow to 1,000 under load. High limits can cause WARP to disconnect.')+
   check('recovery','Automatic recovery',settings.recovery)+
   hint('After an outage, Nodal waits between proxy retries and gradually restores capacity. The Cloudflare client reconnects the tunnel.')+
-  hint('WARP handles TCP only. UDP and DNS lookups may go direct. DNS settings stay separate.'),
+  hint('Local proxy handles TCP only. UDP and DNS lookups may go direct. DNS settings stay separate.')+'</fieldset>',
   'Save draft',d=>stageRoutes(warpDraft(data,d),revision));
- const {warpMode,privacy,directFailover,limit,burstLimit}=form.elements;
+ const {warpTransport,warpMode,privacy,directFailover,limit,burstLimit,blockUDP}=form.elements;
  limit.oninput=()=>{burstLimit.min=limit.value||'4'};
  limit.oninput();
  function update(){
-  const mode=warpMode.value;
-  $('#warpOptions').hidden=mode==='keep';
+  const mode=warpMode.value,tunnel=warpTransport.value==='tunnel';
+  $('#warpGateway').hidden=!tunnel;
+  $('#warpProxy').hidden=$('#warpProxy').disabled=tunnel;
+  $('#warpProxyNote').hidden=$('#warpBlock').hidden=tunnel;
+  if(blockUDP)blockUDP.disabled=tunnel;
+  $('#warpKeep').hidden=!tunnel||mode!=='keep'||!(widen.length||review.length);
+  $('#warpMigrate').hidden=mode!=='migrate';
+  $('#warpOptions').hidden=mode==='keep'||mode==='migrate';
   $('#warpDomains').hidden=mode!=='domain';
   $('#warpClients').hidden=mode!=='clients';
-  $('#warpFailover').hidden=directFailover.disabled=mode==='keep'||privacy.checked||!!replace;
+  $('#warpFailover').hidden=directFailover.disabled=tunnel||mode==='keep'||privacy.checked||!!replace;
   if(directFailover.disabled)directFailover.checked=false;
  }
+ warpTransport.onchange=()=>{
+  warpMode.innerHTML=options('keep',modes(warpTransport.value==='tunnel'));
+  update();
+ };
  warpMode.onchange=privacy.onchange=update;
  filterRouteClients(form);
  update();
@@ -1677,12 +1791,14 @@ function validateRouteShape(value){
  if('warpSettings' in value){
   if(!warp)throw new Error('Add the WARP outbound before configuring warpSettings.');
   const settings=value.warpSettings;
-  if(!settings||typeof settings!=='object'||Array.isArray(settings)||Object.keys(settings).some(k=>!['limit','burstLimit','privacy','recovery'].includes(k)))
-   throw new Error('Use limit, burstLimit, privacy and recovery in warpSettings.');
+  if(!settings||typeof settings!=='object'||Array.isArray(settings)||Object.keys(settings).some(k=>!['mode','limit','burstLimit','privacy','recovery'].includes(k)))
+   throw new Error('Use mode, limit, burstLimit, privacy and recovery in warpSettings.');
+  if('mode' in settings&&!['proxy','tunnel'].includes(settings.mode))throw new Error('Choose proxy or tunnel for WARP mode.');
   const {limit,burstLimit,privacy,recovery}=warpSettings(value);
   if(!Number.isInteger(limit)||limit<4||limit>128)throw new Error('Use a WARP stream limit from 4 to 128 in whole numbers.');
   if(!Number.isInteger(burstLimit)||burstLimit<limit||burstLimit>1000)throw new Error('Use a whole number from '+limit+' to 1000 for the WARP adaptive maximum.');
   if(typeof privacy!=='boolean'||typeof recovery!=='boolean')throw new Error('Use true or false for WARP privacy and recovery.');
+  if(tunnelMode(value)&&!privacy)throw new Error('Tunnel requires WARP privacy and no Direct fallback.');
   const conflict=value.balancers.find(unsafeWarpPool);
   if(privacy&&conflict)throw new Error('WARP privacy requires only warp as the selector and deny or no failover in “'+conflict.tag+'”.');
  }
@@ -1704,7 +1820,8 @@ function validateRouteShape(value){
   for(const key of ['outboundTag','balancerTag','port','network'])if(key in r&&typeof r[key]!=='string')throw new Error(`Use a string for ${key}.`);
   for(const key of ['domain','ip','inboundTag','protocol','clients'])if(key in r&&!stringList(r[key]))throw new Error(`Use an array of strings for ${key}.`);
   if('enabled' in r&&typeof r.enabled!=='boolean')throw new Error('Use true or false for enabled.');
-  if(warp&&warpRule(value,r)&&r.network!=='tcp')throw new Error('Choose TCP for rule '+(value.rules.indexOf(r)+1)+'. WARP and its balancers only support TCP.');
+  if(warp&&warpRule(value,r)&&!tunnelMode(value)&&r.network!=='tcp')throw new Error('Choose TCP for rule '+(value.rules.indexOf(r)+1)+'. The WARP local proxy and its balancers only support TCP.');
+  if('network' in r&&!['tcp','udp','tcp,udp'].includes(r.network))throw new Error('Choose TCP, UDP or both for the rule network.');
  }
 }
 function stageRoutes(value,revision){
@@ -1772,13 +1889,14 @@ function routeFields(key,t,data){
   '<div><h3>Outbound selectors</h3>'+tagChecks('selector',tags.map(tag=>[tag,tag]),t.selector)+'</div>'+
   pick('fallbackTag','Failover destination',t.fallbackTag||'',Object.fromEntries([['','Default'],...tags.map(tag=>[tag,tag])]))+
   hint('Choose an outbound outside the selection. Lowest latency and sticky latency default to deny until an outbound is available. Other strategies skip checks unless you set a failover destination.');
- const warp=hasWarp(data);
- const targets=Object.fromEntries([...tags.map(tag=>['outboundTag:'+tag,`Outbound · ${tag}`+(warp&&tag==='warp'?' · TCP only':'')]),
-  ...data.balancers.map(b=>['balancerTag:'+b.tag,`Balancer · ${b.tag}`+(warp&&usesWarp(b)?' · TCP only':'')])]);
+ const warp=hasWarp(data),tunnel=tunnelMode(data),label=tunnel?' · Tunnel':' · TCP only';
+ const targets=Object.fromEntries([...tags.map(tag=>['outboundTag:'+tag,`Outbound · ${tag}`+(warp&&tag==='warp'?label:'')]),
+  ...data.balancers.map(b=>['balancerTag:'+b.tag,`Balancer · ${b.tag}`+(warp&&usesWarp(b)?label:'')])]);
  const target=t.balancerTag?'balancerTag:'+t.balancerTag:'outboundTag:'+(t.outboundTag||'internet');
  const choices=inventory.items.map(r=>[r.id,r.name]),clients=routeClients();
  return pick('target','Send matching traffic to',target,targets)+
-  (warp?'<p class="hint" id="warpRuleHint" hidden>WARP needs TCP. UDP and DNS may go direct. Without failover, a proxy outage stops matching connections.</p>':'')+
+  (warp?'<p class="hint" id="warpRuleHint" hidden>'+(tunnel?'Tunnel accepts TCP and UDP. If the gateway fails, matching traffic stops. DNS is separate.':
+   'WARP needs TCP. UDP and DNS may go direct. Without failover, a proxy outage stops matching connections.')+'</p>':'')+
   domainFields(t.domain)+area('ip','Destination IPs or networks',(t.ip||[]).join('\n'),'rows="2" placeholder="192.0.2.0/24"')+
   hint('With local Geo data, use geosite:NAME for domains and geoip:CODE for addresses.')+
   pair(field('port','Destination ports',t.port,'text','placeholder="80,443"'),pick('network','Network',t.network||'',{'':'Any',tcp:'TCP',udp:'UDP','tcp,udp':'TCP and UDP'}))+
@@ -1852,7 +1970,7 @@ function routeAction(code){
   }else if(index==='tag'){
    if(pos==='-1')return probeRoute('tag','internet');
    const item=data.outbounds[Number(pos)];
-   if(item&&saved?.outbounds?.some(o=>pretty(o)===pretty(item)))return probeRoute('tag',item.tag);
+   if(item&&savedOutbound(item,data))return probeRoute('tag',item.tag);
   }
   return;
  }
@@ -1961,7 +2079,7 @@ function routeAction(code){
    const [field,tag]=target.value.split(':');
    const warp=warpRule(data,{[field]:tag});
    $('#warpRuleHint').hidden=!warp;
-   if(warp&&!existing&&!network.value)network.value='tcp';
+   if(warp&&!existing&&!network.value)network.value=tunnelMode(data)?'tcp,udp':'tcp';
   };
   target.onchange();
  }

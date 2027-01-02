@@ -10,13 +10,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 COMMIT = subprocess.check_output(['git','rev-parse','--verify','HEAD'],cwd=ROOT,text=True).strip()
-FILES = ('README.md', 'install.sh', 'prerequisites.sh', 'nodal', 'control.py', 'purge.py', 'hostmenu.py', 'terminal_ui.py', 'hotcore.py', 'telemetry.py', 'diagnostics.py', 'health.py', 'dashboard.py', 'quality.py', 'warp.py', 'warp_guard.py', 'warp_setup.py', 'sticky.py', 'compatibility.py', 'revisions.py', 'geo_updates.py', 'access.py', 'routing.py', 'cli.py', 'configure-tls.sh', 'engine.py', 'metrics.py',
+FILES = ('README.md', 'install.sh', 'prerequisites.sh', 'nodal', 'control.py', 'purge.py', 'hostmenu.py', 'terminal_ui.py', 'hotcore.py', 'telemetry.py', 'diagnostics.py', 'health.py', 'dashboard.py', 'quality.py', 'warp.py', 'warp_guard.py', 'gateway.py', 'tunnel.py', 'warp_setup.py', 'sticky.py', 'compatibility.py', 'revisions.py', 'geo_updates.py', 'access.py', 'routing.py', 'cli.py', 'configure-tls.sh', 'engine.py', 'metrics.py',
          'qrcodegen.py', 'server.py', 'web/app.js', 'web/index.html', 'web/style.css',
          'dist/LICENSE-Xray', 'dist/xray-amd64', 'dist/xray-arm64', 'systemd/nodal.service',
          'systemd/nodal-geo-update.service', 'systemd/nodal-geo-update.timer')
 
 HEADER = r'''#!/usr/bin/env bash
-# Nodal Standalone 0.8.7 | @COMMIT@
+# Nodal Standalone 0.9.0 | @COMMIT@
 set -euo pipefail
 umask 077
 case "${1:-}" in
@@ -38,7 +38,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
-echo 'Nodal 0.8.7 · Checking package…'
+echo 'Nodal 0.9.0 · Checking package…'
 decode_payload() {
 base64 -d > "$work/nodal.tar.gz" <<'NODAL_PACKAGE'
 '''
@@ -58,7 +58,7 @@ bash -n prerequisites.sh
 sh -n nodal
 bash -n configure-tls.sh
 if [[ ${1:-} == --verify-only ]]; then
-    echo 'Nodal 0.8.7 · Package verified. No installation requested.'
+    echo 'Nodal 0.9.0 · Package verified. No installation requested.'
     complete=1
     exit 0
 fi

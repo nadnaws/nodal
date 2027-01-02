@@ -448,7 +448,8 @@ class RouteMonitor:
                 for row in rows:
                     row.update(upRate=0, downRate=0, alive=None, latencyMs=None)
         geo = status()
-        return dict(outbounds=rows, sticky=sticky, warpGuard=warp_view, geo=dict(enabled=geo['enabled'],updatedAt=geo['lastSuccess']//1000))
+        import tunnel
+        return dict(outbounds=rows, sticky=sticky, warpGuard=warp_view, warpTunnel=tunnel.status(), geo=dict(enabled=geo['enabled'],updatedAt=geo['lastSuccess']//1000))
 
     def health_view(self, store):
         with store.lock:
@@ -507,6 +508,11 @@ class RouteMonitor:
                     tag = data['tag']
                     require(isinstance(tag,str) and tag in self.exits, 'Apply this outbound first.')
                     row = self.exits[tag]
+                    if tag=='warp' and cfg.get('warpSettings',{}).get('mode')=='tunnel':
+                        import tunnel
+                        sample=tunnel.status()
+                        return dict(alive=sample['ready'],latencyMs=sample['latencyMs'],
+                                    reason='Latest isolated gateway HTTPS check.' if sample['ready'] else 'Tunnel unavailable.')
                 else:
                     servers = cfg.get('dns',[]) + [x['server'] for x in cfg.get('dnsRules',[])]
                     require(data['dns'] in servers, 'Apply this resolver first.')

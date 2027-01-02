@@ -137,9 +137,11 @@ def install(first=True,any_ip=False,bootstrap=False):
     assert run('systemctl','is-enabled','nodal')=='enabled'
     assert run('stat','-c','%a:%U','/etc/nodal/pin')=='600:root'
     assert run('stat','-c','%a:%U','/etc/nodal/nodal.conf')=='600:root'
-    assert '0.8.7' in run(cli,'version')
+    assert '0.9.0' in run(cli,'version')
     assert int(run('systemctl','show','nodal','-p','LimitNOFILESoft','--value'))>=8192
     assert 'setup' in run(cli,'warp','--help')
+    assert 'unavailable' in run(cli,'tunnel','status')
+    assert not Path('/etc/systemd/system/nodal-tunnel.service').exists()
     assert 'guard is inactive' in run(cli,'warp','stats')
     assert 'Listening on 127.0.0.1:40000' in run(cli,'warp','health')
     assert all(Path('/opt/nodal',module).is_file() for module in ('warp.py','warp_guard.py','warp_setup.py'))

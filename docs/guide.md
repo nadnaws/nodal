@@ -26,10 +26,10 @@ Use `sudo nodal menu --plain` for the classic list. The list also appears automa
 Use an interactive shell on Ubuntu Server 22.04 or 24.04 with systemd 249+, tar, gzip, Bash and coreutils. The installer prepares Python 3, OpenSSL, CA certificates and Certbot before PIN setup. If packages are missing it needs access to Ubuntu mirrors. It enables Universe if APT cannot find Certbot. The Ubuntu Certbot timer is enabled for automatic renewal. An existing Certbot installation is reused. The installer contains Linux AMD64 and ARM64 builds. Check the SHA-256 digest against a trusted copy before running with administrator privileges.
 
 ```bash
-sudo bash nodal-install-0.8.7.sh
+sudo bash nodal-install-0.9.0.sh
 ```
 
-From an extracted source archive, use `sudo bash install.sh` instead. To check a self-contained package without installing it, use `bash nodal-install-0.8.7.sh --verify-only`. This tests integrity, not publisher identity. The first installation prompts twice for a six-digit PIN. An upgrade of a marked standalone installation reuses the verifier, settings, client credentials and usage records. Back up before upgrading. A fresh installation starts the service and enables autostart.
+From an extracted source archive, use `sudo bash install.sh` instead. To check a self-contained package without installing it, use `bash nodal-install-0.9.0.sh --verify-only`. This tests integrity, not publisher identity. The first installation prompts twice for a six-digit PIN. An upgrade of a marked standalone installation reuses the verifier, settings, client credentials and usage records. Back up before upgrading. A fresh installation starts the service and enables autostart.
 
 After the startup check, the installer offers setup for missing HTTPS and client TLS identities. Rerun `sudo nodal setup` at any time. The panel has its own IP access policy and PIN. Clients use their own ports, even when both services share a certificate. Declining client TLS leaves clients disabled until setup is complete.
 
@@ -135,6 +135,22 @@ Open **Routing** to edit a draft. **Review** shows what will change before you a
 ### Cloudflare WARP
 
 WARP is optional. A standard install or update does not install the Cloudflare client, change host routes or switch your existing clients. Adding the outbound alone also leaves the default direct. Your VLESS address, port, Vision flow, certificate, panel address, SSH and client subscription stay the same. A server routing change can briefly restart Xray.
+
+#### Isolated WARP tunnel
+
+This experimental option sends selected TCP and UDP traffic from Xray over a **local WireGuard link** to an isolated Ubuntu container. The official Cloudflare client runs a full MASQUE tunnel inside it. The host keeps its normal routes and SSH access. A standard update keeps your current routing and Local proxy settings.
+
+1. Check that your server supports Podman, kernel WireGuard, nftables, IPv6, `/dev/net/tun` and outbound UDP. Leave UDP 40001 available on loopback only. No new public port is needed.
+2. Run `sudo nodal tunnel setup`. This builds the gateway image, installs its systemd unit and prompts before registering a separate consumer device. A WARP+ key may use another device slot. Enter it only at the hidden prompt. The vendor CLI briefly passes it as an argument visible to privileged process monitors. The host proxy keeps its registration. Zero Trust stays on the Local proxy path.
+3. Confirm `sudo nodal tunnel status` reports **ready**. Under **Routing → Outbounds**, add or configure WARP and choose **Tunnel · TCP and UDP**. Start with a single test client. Keep the current rules or select **Include UDP on existing WARP rules**. Review the draft for earlier UDP denies, client scope and rule order, then apply. Unmatched traffic still follows its own rules. DNS and client-side split routes are separate.
+4. Enable UDP relay in the client if required. Verify both TCP and UDP from the client. A successful server HTTPS probe alone cannot establish whether an app, cellular carrier or client supports UDP. A UDP/443 deny will still block QUIC until changed.
+5. Optional upload shaping requires kernel CAKE. For example, `sudo nodal tunnel upload 38` sets a shared 38 Mbps egress limit on the container’s WARP interface. Use a rate slightly below a repeatable bottleneck, compare loaded latency before and after, and turn shaping off with `sudo nodal tunnel upload 0`. The default is off. This cannot control upstream queues on the phone or home router.
+
+**Monitoring.** The gateway samples an HTTPS trace through the WARP interface every ten seconds. Latency includes DNS, TLS and the HTTP request. Jitter is the mean absolute change between successive successful samples. Failed probes are the share of unsuccessful checks among the last 60 samples, not measured UDP packet loss. The panel and `sudo nodal tunnel status` also report recovery count and shaping errors.
+
+**Failure and rollback.** Matched traffic stops on failed verification. A kernel forwarding lease expires after 30 seconds if monitoring stalls. The gateway makes up to five reconnect attempts with increasing delays and keeps checking for recovery. Existing sessions can still break. For troubleshooting use `sudo journalctl -u nodal-tunnel -n 50`. To revert, restore your previous TCP-only WARP rules and Local proxy mode, verify the host proxy, then run `sudo nodal tunnel stop`. Use `sudo nodal tunnel start` to enable it again. Stopping it while tunnel routes are active blocks those routes.
+
+**Maintenance.** Rerun setup to rebuild the gateway image after an update. The gateway registration and transport keys stay on this host, outside panel backups. After restoring to a fresh server, set up the gateway and run `sudo nodal restart` to load new keys. Until then, tunnel routes stay blocked.
 
 #### Set up the local proxy on Ubuntu
 
@@ -256,7 +272,7 @@ The SNI suggestions come from the installed client certificate. Keep SNI blank t
 | Configure subscriptions | `sudo nodal subscriptions 9443` or `sudo nodal subscriptions 0` |
 | Back up and restore | `sudo nodal backup`, `sudo nodal backups`, `sudo nodal restore /absolute/backup.json --yes` (replace the path) |
 | Manage optional routing data | `sudo nodal geo status`, `sudo nodal geo install geoip /absolute/geoip.dat --sha256 HEX --yes`. Use `geosite` for domain data. |
-| Apply a trusted local upgrade | `sudo nodal update /absolute/nodal-install-0.8.7.sh --sha256 HEX --yes`. Replace `HEX` with the trusted installer digest. |
+| Apply a trusted local upgrade | `sudo nodal update /absolute/nodal-install-0.9.0.sh --sha256 HEX --yes`. Replace `HEX` with the trusted installer digest. |
 | Remove the program and service | `sudo nodal uninstall --yes` retains data, settings, account, optional databases and backups for reinstallation. Review Certbot hooks separately. |
 
 Backups contain the PIN verifier, client secrets, state, settings and TLS private keys in recoverable form. Keep them root-owned, mode 0600, and encrypt off-host copies. Restore replaces the current data and saves a pre-restore backup. Keep the original Geo files and any Certbot account and renewal data separately. Avoid sharing logs or exported links publicly.

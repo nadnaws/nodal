@@ -1,11 +1,11 @@
 name: Nodal Ubuntu acceptance
 on:
   push:
-    branches: [ci/nodal-087-ubuntu]
+    branches: [ci/nodal-090-ubuntu]
 permissions:
   contents: read
 concurrency:
-  group: nodal-ubuntu-087
+  group: nodal-ubuntu-090
   cancel-in-progress: true
 jobs:
   validate:
@@ -78,13 +78,13 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p /tmp/build
-          cp /tmp/nodal-install.sh /tmp/build/nodal-install-0.8.7.sh
-          git archive --format=zip --prefix=Nodal-Standalone-0.8.7/ -o /tmp/build/Nodal-Standalone-0.8.7.zip HEAD
+          cp /tmp/nodal-install.sh /tmp/build/nodal-install-0.9.0.sh
+          git archive --format=zip --prefix=Nodal-Standalone-0.9.0/ -o /tmp/build/Nodal-Standalone-0.9.0.zip HEAD
           (cd /tmp/build && sha256sum *.sh *.zip | tee SHA256SUMS)
       - uses: actions/upload-artifact@v4
         if: matrix.os == 'ubuntu-24.04'
         with:
-          name: nodal-087
+          name: nodal-090
           retention-days: 2
           compression-level: 0
           path: /tmp/build/
@@ -94,6 +94,24 @@ jobs:
         run: |
           sudo systemctl show nodal -p ActiveState -p Result -p ExecMainStatus || true
           sudo journalctl -u nodal.service -n 40 --no-pager -o cat || true
+  isolated-tunnel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare disposable namespace and container fixtures
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends iproute2 wireguard-tools nftables util-linux procps podman slirp4netns fuse-overlayfs
+      - name: Verify both IP families, isolation, gateway recovery and Xray TCP/UDP
+        run: |
+          sudo env GITHUB_ACTIONS="$GITHUB_ACTIONS" NODAL_TEST_RUNNER="${{ runner.environment }}" /usr/bin/python3 -Bu tests/tunnel_core.py ./dist/xray-amd64
+      - name: Build and verify isolated consumer gateway without registering
+        if: success() || failure()
+        run: |
+          sudo env GITHUB_ACTIONS="$GITHUB_ACTIONS" NODAL_TEST_RUNNER="${{ runner.environment }}" /usr/bin/python3 -Bu tests/tunnel_container.py
   warp-package:
     runs-on: ubuntu-24.04
     timeout-minutes: 7

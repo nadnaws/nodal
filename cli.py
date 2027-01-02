@@ -43,7 +43,7 @@ UNIT = 'nodal.service'
 UNIT_PATH = Path('/etc/systemd/system') / UNIT
 COMMAND = Path('/usr/local/bin/nodal')
 PROGRAM = ('access.py', 'routing.py', 'diagnostics.py', 'health.py', 'dashboard.py', 'quality.py',
-           'warp.py', 'warp_setup.py', 'warp_guard.py', 'sticky.py', 'compatibility.py', 'revisions.py', 'geo_updates.py', 'cli.py', 'purge.py',
+           'warp.py', 'warp_setup.py', 'warp_guard.py', 'gateway.py', 'tunnel.py', 'sticky.py', 'compatibility.py', 'revisions.py', 'geo_updates.py', 'cli.py', 'purge.py',
            'hostmenu.py', 'terminal_ui.py', 'hotcore.py', 'telemetry.py', 'control.py', 'server.py',
            'engine.py', 'metrics.py',
            'qrcodegen.py', 'configure-tls.sh', 'prerequisites.sh', 'xray', 'LICENSE-Xray',
@@ -696,6 +696,8 @@ Nodal {VERSION} · Host administration
     sudo nodal warp check
     sudo nodal warp health
     sudo nodal warp stats --watch
+    sudo nodal tunnel setup
+    sudo nodal tunnel status
     sudo nodal certbot panel --help
     sudo nodal allow any
     sudo nodal panel-off
@@ -775,6 +777,9 @@ def uninstall(args):
         print('Pre-uninstall backup', backup(), flush=True)
         for unit in geo_units:
             purge.stop_unit(unit)
+        if UNIT_PATH.parent.joinpath('nodal-tunnel.service').exists():
+            import tunnel
+            tunnel.remove()
         system('disable')
     except BaseException:
         if active:
@@ -901,6 +906,10 @@ def run(args):
         status()
     elif command == 'doctor':
         doctor()
+    elif command == 'tunnel':
+        import tunnel
+        with exclusive():
+            tunnel.manage(args.action,args.mbps,confirm)
     elif command == 'warp':
         import warp_setup
         if args.watch and args.action != 'stats':
@@ -1013,6 +1022,9 @@ def parser():
         if name == 'setup':
             command.add_argument('--any-ip', action='store_true',
                                  help='Allow any IPv4 source on the PIN-protected HTTPS panel')
+    tun = commands.add_parser('tunnel',help='Manage the optional isolated WARP gateway')
+    tun.add_argument('action',choices=('status','setup','start','stop','upload'),nargs='?',default='status')
+    tun.add_argument('mbps',type=int,nargs='?',help='Upload cap in Mbps, 0 disables shaping')
     warp_cmd = commands.add_parser('warp', help='Set up WARP, compare exits or inspect proxy health')
     warp_cmd.add_argument('action', choices=('check','setup','health','stats','max'), nargs='?', default='check',
                           help='Compare exits, set up WARP, inspect health or show stream counters')
@@ -1622,8 +1634,11 @@ def menu_action(p, title, command, ui=None):
     if command == 'warp':
         action=submenu('WARP outbound', (('Compare exits','check'), ('Set up local proxy','setup'),
                                         ('Proxy health and recent errors','health'),
-                                        ('Live stream counters','stats')), ui)
-        if action:
+                                        ('Live stream counters','stats'),
+                                        ('Isolated tunnel setup','tunnel-setup'),('Tunnel status','tunnel-status')), ui)
+        if action in ('tunnel-setup','tunnel-status'):
+            run(p.parse_args(['tunnel',action.split('-')[1]]))
+        elif action:
             run(p.parse_args(['warp',action]+(['--watch'] if action=='stats' else [])))
         return
     if command in ('firewall', 'ssh', 'bbr', 'speedtest'):

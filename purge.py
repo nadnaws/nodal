@@ -122,6 +122,8 @@ def plan():
     if legacy:
         units += [('nodal-export.timer', b'OnUnitActiveSec=30s'),
                   ('nodal-export.service', b'/opt/nodal/export.py ')]
+    else:
+        units.append(('nodal-tunnel.service', b'ExecStart=/usr/bin/python3 -EsB /opt/nodal/tunnel.py run'))
     units.append(('nodal.service', b'ExecStart=/usr/bin/python3 -EsB /opt/nodal/server.py'))
     found = [] if legacy else geo_units(SYSTEM)
     found += verified_units(SYSTEM, units)
@@ -227,6 +229,9 @@ def purge(confirmed):
             undo_bbr()
         for unit in units:
             stop_unit(unit)
+            # Also works from the standalone cleanup script under python -I.
+            if unit.name=='nodal-tunnel.service' and Path('/usr/bin/podman').exists():
+                run('/usr/bin/podman','image','rm','--ignore','localhost/nodal-gateway:0.9.0')
         check_trees([*paths, APP])
         if user:
             run('userdel', 'nodal')
