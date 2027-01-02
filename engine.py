@@ -529,6 +529,16 @@ class Core:
     def _runtime(self,config,*,validate=False):
         # Keep credentials and the ephemeral local endpoint out of the state,
         # configuration preview, API and backups. Only Xray reads the runtime file.
+        if config.get('_nodalTunnel'):
+            import tunnel
+            runtime=copy.deepcopy(config)
+            runtime.pop('_nodalTunnel')
+            target=next(item for item in runtime['outbounds'] if item['tag']=='warp')
+            # Restoring a backup on a host without keys must still allow panel access.
+            # Leave the placeholder deny outbound in place until setup is complete.
+            if tunnel.provisioned():
+                target.update(tunnel.outbound())
+            return runtime
         if '_nodalWarp' not in config:
             return config
         runtime=copy.deepcopy(config)
@@ -876,9 +886,10 @@ class Store:
         configure(result,state)
         if any(o['protocol']=='warp' for o in state.get('routing',{}).get('outbounds',[])):
             import warp
-            require(warp.PORT not in (self.panel_port,self.sub_port,self.core.port)
-                    and all(row['port']!=warp.PORT for row in state['items']),
-                    'Cloudflare WARP needs local port 40000. Move the conflicting Nodal listener first.')
+            port=40001 if result.get('_nodalTunnel') else warp.PORT
+            require(port not in (self.panel_port,self.sub_port,self.core.port)
+                    and all(row['port']!=port for row in state['items']),
+                    f'Cloudflare WARP needs local port {port}. Move the conflicting Nodal listener first.')
         split_targets(state.get('routing',{}))
         return result
 
@@ -1103,6 +1114,13 @@ class Store:
                 created=self._quick_create(candidate['items'],b)
             else:
                 self.edit(candidate['items'],b,action)
+            def uses_tunnel(state):
+                cfg=state.get('routing')
+                settings=cfg.get('warpSettings') if isinstance(cfg,dict) else None
+                return isinstance(settings,dict) and settings.get('mode')=='tunnel'
+            if uses_tunnel(candidate) and not uses_tunnel(self.data):
+                import tunnel
+                require(tunnel.status()['ready'],'Verify the isolated gateway with sudo nodal tunnel status before switching.')
             candidate['revision']+=1
             revisions.record(self,candidate,action,scope,source)
             removed=(self._active or frozenset())-self._membership(candidate)
@@ -1189,7 +1207,7 @@ class Store:
         reserved.update(r['port'] for r in rows)
         if any(o['protocol']=='warp' for o in self.data.get('routing',{}).get('outbounds',[])):
             import warp
-            reserved.add(warp.PORT)
+            reserved.update((warp.PORT,40001))
         kind=socket.SOCK_DGRAM if network in ('kcp','hysteria') else socket.SOCK_STREAM
         try:
             for _ in range(16):

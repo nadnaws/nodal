@@ -947,9 +947,14 @@ html[data-theme=dark] .live-catalog .lc-badge[data-protocol=shadowsocks] {--lc-c
 .warp-panel .card-head{flex-wrap:wrap;gap:6px}
 .warp-panel .fold{margin-top:14px;font-size:14px}
 .warp-panel .fold p{margin:0}
-.warp-panel code{font:13px/1.5 var(--ui-mono);user-select:all}
+.warp-panel code,#warpGateway code{font:13px/1.5 var(--ui-mono);user-select:all;overflow-wrap:anywhere}
 .warp-panel .actions+.hint{font-size:13px;margin-top:10px}
-#warpOptions{padding:14px;gap:12px;border-radius:14px;background:var(--well)}
+#warpOptions,#warpGateway,#warpMigrate{padding:14px;gap:12px;border-radius:14px;background:var(--well)}
+#warpProxy{border:0;margin:0;padding:0}
+#warpProxyNote:empty{display:none}
+#warpGateway{gap:8px;font-size:14px}
+#warpTunnel .health-plot{background:var(--surface);margin-bottom:10px}
+#warpTunnel .health-trend{display:block;max-height:92px}
 .warp-health{margin-top:14px;background:var(--fill);padding:16px;border-radius:16px;font-size:14px;font-variant-numeric:tabular-nums}
 .warp-health .hint{font-size:13px;margin:6px 0 0}
 .warp-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 6px;margin:14px 0;overflow-wrap:anywhere}

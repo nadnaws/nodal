@@ -40,6 +40,8 @@ def set_warp_max(store, maximum):
         if not any(item['protocol']=='warp' for item in routes.get('outbounds', [])):
             raise ValueError('Configure the WARP outbound in Routing first.')
         settings = routes.get('warpSettings', {})
+        if settings.get('mode')=='tunnel':
+            raise ValueError('Stream limits apply to Local proxy mode only.')
         base = settings.get('limit', 32)
         if type(maximum) is not int or not base <= maximum <= WARP_MAX_STREAMS:
             raise ValueError(f'Choose a WARP maximum from {base} to {WARP_MAX_STREAMS}.')

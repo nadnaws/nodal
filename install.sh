@@ -72,7 +72,7 @@ chmod 0600 /etc/nodal/nodal.conf /etc/nodal/pin
 install -m 0755 nodal /usr/local/bin/nodal
 install -m 0755 prerequisites.sh /opt/nodal/prerequisites.sh
 install -m 0755 configure-tls.sh /opt/nodal/configure-tls.sh
-install -m 0644 purge.py hotcore.py telemetry.py terminal_ui.py hostmenu.py control.py access.py routing.py diagnostics.py health.py dashboard.py quality.py warp.py warp_guard.py warp_setup.py sticky.py compatibility.py revisions.py geo_updates.py cli.py server.py engine.py metrics.py qrcodegen.py /opt/nodal/
+install -m 0644 purge.py hotcore.py telemetry.py terminal_ui.py hostmenu.py control.py access.py routing.py diagnostics.py health.py dashboard.py quality.py warp.py warp_guard.py warp_setup.py gateway.py tunnel.py sticky.py compatibility.py revisions.py geo_updates.py cli.py server.py engine.py metrics.py qrcodegen.py /opt/nodal/
 install -m 0644 web/index.html web/app.js web/style.css /opt/nodal/web/
 install -m 0755 "dist/xray-$cpu" /opt/nodal/xray.next
 mv -f /opt/nodal/xray.next /opt/nodal/xray

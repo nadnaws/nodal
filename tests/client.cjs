@@ -102,6 +102,59 @@ async function testWarp(){
  const hardened=configure(open,'warpMode=keep&privacy=on');
  assert.deepEqual(hardened.balancers,[...original.balancers,{...pool,fallbackTag:'deny'}]);
  validate(hardened);
+ // Tunnel mode is explicit. Reusing the fixed "warp" tag must not turn a
+ // mode change into a guard-only update or send an old proxy probe.
+ const tunnel=(data,mode)=>configure(data,'warpTransport=tunnel&warpMode='+mode);
+ const gateway=tunnel(original,'keep');
+ assert.deepEqual(gateway,{...draft,warpSettings:{mode:'tunnel',privacy:true}});
+ assert(!tuningOnly(gateway,draft)&&!tuningOnly(draft,gateway));
+ assert.deepEqual(tunnel(tuned,'keep').warpSettings,{...tuned.warpSettings,mode:'tunnel',privacy:true});
+ validate(gateway);
+ validate({...draft,warpSettings:{mode:'proxy'}});
+ for(const mode of ['other',false,null,{}])assert.throws(()=>validate({...draft,warpSettings:{mode}}),/mode/);
+ assert.throws(()=>validate({...draft,warpSettings:{mode:'tunnel',privacy:false}}),/privacy/);
+ assert.throws(()=>validate({...open,warpSettings:gateway.warpSettings}),/privacy/);
+ assert.throws(()=>tunnel(open,'keep'),/Direct fallback/);
+ for(const network of ['udp','tcp','tcp,udp',undefined]){
+  for(const target of [{outboundTag:'warp'},{balancerTag:pool.tag}]){
+   const rules=[{...target,network,port:'443'}];
+   validate({...hardened,warpSettings:gateway.warpSettings,rules});
+   if(network!=='tcp')assert.throws(()=>validate({...hardened,warpSettings:{mode:'proxy'},rules}),/TCP/);
+  }
+ }
+ assert.throws(()=>validate({...gateway,rules:[{network:'sctp',outboundTag:'warp'}]}),/network/);
+ const both={network:'tcp,udp',outboundTag:'warp'};
+ assert.deepEqual(tunnel(original,'all&blockUDP=on&directFailover=on').rules,[...original.rules,both]);
+ assert.deepEqual(tunnel(original,'clients&clients='+client).rules.at(-1),{...both,clients:[client]});
+ assert.deepEqual(tunnel(original,'domain&domain=Example.org').rules.at(-1),{...both,domain:['domain:example.org']});
+ assert.throws(()=>tunnel(closed,'all'),/existing rule/);
+ assert.throws(()=>tunnel({...gateway,rules:[{network:'udp',outboundTag:'deny'}]},'clients&clients='+client),/existing rule/);
+ const tcp={network:'tcp',outboundTag:'warp',clients:[client]};
+ const quic={network:'udp',port:'443',outboundTag:'deny',clients:[client]};
+ const other={network:'udp',outboundTag:'internet',clients:['other']};
+ const disabled={...quic,enabled:false};
+ const source={...tuned,rules:[other,quic,disabled,tcp]};
+ assert.deepEqual(tunnel(source,'keep').rules,source.rules);
+ const converted=tunnel(source,'migrate');
+ assert.deepEqual(converted.rules,[other,disabled,{...both,clients:[client]}]);
+ assert.deepEqual(converted.balancers,source.balancers);
+ validate(converted);
+ assert.throws(()=>configure(source,'warpMode=migrate'),/traffic/);
+ assert.throws(()=>validate(configure(converted,'warpMode=keep&privacy=on')),/TCP/);
+ const peer={...tcp,clients:['peer']};
+ assert.deepEqual(tunnel({...draft,rules:[tcp,quic,peer]},'migrate').rules,[{...both,clients:[client]},{...both,clients:['peer']}]);
+ assert.deepEqual(tunnel({...hardened,rules:[quic,{network:'tcp',balancerTag:pool.tag,clients:[client]}]},'migrate').rules,
+  [{network:'tcp,udp',balancerTag:pool.tag,clients:[client]}]);
+ for(const rules of [[disabled,{...tcp,enabled:false}],[quic,{...tcp,protocol:['tls']}],
+    [quic,{...tcp,port:'80'}],[quic,{...tcp,domain:['domain:example.org']}],[quic,quic,tcp],
+    [quic,{network:'udp',outboundTag:'internet'},tcp],[{...quic,port:undefined},tcp],
+    [{...quic,clients:[client,'other']},tcp],[{...tcp,outboundTag:'internet'},tcp]]){
+  assert.throws(()=>tunnel({...source,rules},'migrate'),/Review/);
+ }
+ assert.deepEqual(read('routes()'),original);
+ const setup=run('warpPanel('+JSON.stringify(gateway)+')');
+ assert.match(setup,/Tunnel gateway.*Not ready.*additional WARP device.*sudo nodal tunnel setup.*sudo nodal tunnel status.*upload 38.*upload 0/s);
+ assert.doesNotMatch(setup,/Compare exits|Live proxy|SOCKS5/);
  assert.equal(run('warpHealth(null)'),'');
  const guard={state:'recovering',active:3,limit:32,burstLimit:48,effectiveLimit:8,queued:1,peak:26,rejected:8,
   rejectedLastMinute:4,rescued:12,retries:3,disconnects:1,lastReason:'<img>',latencyMs:0,checkedAt:1700000000000,retryIn:6,privacy:true,recovery:true,recoveries:2};
@@ -114,23 +167,36 @@ async function testWarp(){
  }
  assert.doesNotMatch(status,/<img>/);
  const live=nodes['#warpGuard']=element();
- let warpGuard=guard;
- ctx.fetch=async()=>({ok:true,json:async()=>({outbounds:[],warpGuard})});
+ const tunnelPanel=nodes['#warpTunnel']=element(),statusLabel=nodes['#gatewayStatus']=element();
+ let warpGuard=guard,warpTunnel={ready:true,latencyMs:0,jitterMs:1.5,lossPct:25,checkedAt:1700000000000,uploadMbps:38,recoveries:2,
+  history:[{at:1699999990000,latencyMs:null},{at:1700000000000,latencyMs:0}]};
+ ctx.fetch=async()=>({ok:true,json:async()=>({outbounds:[],warpGuard,warpTunnel})});
  try{
   const before=run('screenEl.innerHTML');
   await run('loadRouting()');
   assert.equal(live.innerHTML,status);
+  assert.match(tunnelPanel.innerHTML,/Ready.*0 ms.*1.5 ms.*25%.*38 Mbps.*Recoveries.*2.*Failed, 0 ms.*gateway HTTPS probes/s);
+  assert(tunnelPanel.innerHTML.includes(run('dateTime(1700000000000)')));
+  assert.equal(statusLabel.textContent,'Gateway ready.');
+  warpTunnel={...warpTunnel,ready:false,latencyMs:null,jitterMs:null,lossPct:null,history:[],uploadMbps:0};
   warpGuard={...guard,state:'ready',retryIn:0,active:34,effectiveLimit:38,peak:37,rejectedLastMinute:0};
   await run('loadRouting()');
   assert.match(live.innerHTML,/34 \/ 38.*Rejected · 1m<\/small><strong>0</s);
   assert.doesNotMatch(live.innerHTML,/reduced from/);
+  assert.match(tunnelPanel.innerHTML,/Not ready.*Latency.*—.*Upload cap.*Off/s);
+  assert.doesNotMatch(tunnelPanel.innerHTML,/null ms|health-trend/);
+  assert.match(statusLabel.textContent,/not ready/);
+  warpTunnel.shapingError=true;
   warpGuard=null;
   await run('loadRouting()');
+  assert.match(tunnelPanel.innerHTML,/Upload cap.*Error.*could not apply/s);
   assert.equal(live.innerHTML,'');
   assert.equal(run('screenEl.innerHTML'),before);
  }finally{
   run('routeStatus=null');
   delete nodes['#warpGuard'];
+  delete nodes['#warpTunnel'];
+  delete nodes['#gatewayStatus'];
   ctx.fetch=request;
  }
  assert.deepEqual(read('routes()'),original);
@@ -173,6 +239,8 @@ async function testWarp(){
     const probe='route:test:tag:'+(value.outbounds.length-1);
     await routeAction(probe);
     inventory.routing=value;
+    await routeAction(probe);
+    routingDraft.value={...value,warpSettings:{mode:'tunnel',privacy:true}};
     await routeAction(probe);
    }finally{inventory.routing=saved;routingDraft=prior}
   })()`);

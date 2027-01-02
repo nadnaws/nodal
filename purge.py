@@ -222,6 +222,9 @@ def purge(confirmed):
                 stack.callback(os.close, fd)
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if not legacy:
+            if (SYSTEM/'nodal-tunnel.service').exists():
+                import tunnel
+                tunnel.remove(purge=True)
             certificates()
             firewall()
             undo_bbr()

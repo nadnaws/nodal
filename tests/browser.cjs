@@ -384,6 +384,63 @@ async function warpRouting(width,route,tab,submit){
  await dismiss();
  await route('discard');
  await submit();
+ // Simulate an existing client-specific TCP route and QUIC block. Review
+ // the drafts without provisioning a gateway or changing the fixture server.
+ const client=await page('routeClients()[0][0]');
+ const block={network:'udp',port:'443',outboundTag:'deny',clients:[client]};
+ const tcp={network:'tcp',outboundTag:'warp',clients:[client]};
+ await route('raw');
+ await input('#record [name=routing]',JSON.stringify({...base,rules:[block,tcp]}));
+ await submit();
+ await route('warp');
+ assert.equal(await page("document.querySelector('#record [name=warpTransport]').value"),'proxy');
+ await input('#record [name=limit]','0');
+ await input('#record [name=warpTransport]','tunnel','change');
+ assert(await page(`(()=>{
+  const form=document.querySelector('#record'),f=form.elements;
+  return f.warpMode.value==='keep'&&f.limit.matches(':disabled')&&form.checkValidity()&&
+    form.innerText.includes('sudo nodal tunnel setup')&&form.innerText.includes('sudo nodal tunnel status')&&
+    !form.innerText.includes('Regular stream limit')&&!form.innerText.includes('Allow Direct failover')&&
+    form.scrollWidth<=form.clientWidth+1;
+ })()`),'tunnel options at '+width);
+ await submit();
+ const kept=await preview();
+ assert.deepEqual(kept.rules,[block,tcp]);
+ assert.deepEqual(kept.warpSettings,{...base.warpSettings,mode:'tunnel'});
+ assert(!await page("!!document.querySelector('[data-action=\"route:compare\"],#warpGuard')"));
+ await click('.warp-panel summary');
+ assert.match(await page("document.querySelector('.warp-panel').innerText"),/upload 38.*upload 0/s);
+ assert(await page(`(()=>{
+  const panel=document.querySelector('#warpTunnel'),before=panel.innerHTML;
+  panel.innerHTML=warpTunnelHealth({ready:true,latencyMs:123.4,jitterMs:0,lossPct:50,uploadMbps:10000,recoveries:12,
+   history:[{at:1700000000000,latencyMs:null},{at:1700000010000,latencyMs:123.4}],checkedAt:1700000010000});
+  const cells=[...panel.querySelectorAll('.warp-metrics>div')];
+  const fits=cells.length===6&&panel.querySelector('.health-trend')&&panel.innerText.includes('Ready')&&
+   [panel,...cells].every(el=>el.scrollWidth<=el.clientWidth+1);
+  panel.innerHTML=before;
+  return fits;
+ })()`),'tunnel readings at '+width);
+ await route('warp');
+ await input('#record [name=warpMode]','migrate','change');
+ assert.match(await page("document.querySelector('#record').innerText"),/UDP 443 blocks/);
+ await submit();
+ const migrated=await preview();
+ assert.deepEqual(migrated.rules,[{...tcp,network:'tcp,udp'}]);
+ await route('warp');
+ await input('#record [name=warpTransport]','proxy','change');
+ await submit();
+ await until("document.querySelector('#editError')?.innerText.includes('TCP')",'protect tunnel UDP on switch to proxy');
+ await dismiss();
+ await tab('rules');
+ await route('rules');
+ await input('#record [name=target]','outboundTag:warp','change');
+ assert.equal(await page("document.querySelector('#record [name=network]').value"),'tcp,udp');
+ await input('#record [name=network]','udp','change');
+ await input('#record [name=port]','53');
+ await submit();
+ assert.deepEqual((await preview()).rules.at(-1),{network:'udp',port:'53',outboundTag:'warp'});
+ await route('discard');
+ await submit();
 }
 async function routing(width){
  const route=key=>click('#screen [data-action="route:'+key+'"]');

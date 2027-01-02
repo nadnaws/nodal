@@ -133,6 +133,11 @@ def configure_outbounds(result,cfg):
             import warp
             keys(item,'tag protocol')
             require(tag=='warp','Use the fixed tag warp for Cloudflare WARP.')
+            options=cfg.get('warpSettings',{})
+            if isinstance(options,dict) and options.get('mode')=='tunnel':
+                # Only the private runtime may hydrate the local WireGuard keys.
+                result['outbounds'].append(dict(tag=tag,protocol='blackhole'))
+                continue
             outbound=dict(tag=tag,protocol='socks',settings=dict(servers=[
                 dict(address=warp.HOST,port=warp.PORT)]))
             if strategy!='UseIP' or not fallback:
@@ -214,7 +219,9 @@ def configure(result,state):
                    if 'warp' in pool['selector'] or pool.get('fallbackTag')=='warp']
         tcp_only.update(pool['tag'] for pool in related)
         settings = cfg.get('warpSettings', {})
-        keys(settings,'limit burstLimit recovery privacy')
+        keys(settings,'limit burstLimit recovery privacy mode')
+        mode=settings.get('mode','proxy')
+        require(mode in ('proxy','tunnel'),'Choose Local proxy or Tunnel mode.')
         # Preserve explicitly configured failover on upgrades. New rules can
         # opt into privacy only if every possible WARP pool exit is private.
         safe = all(p['selector']==['warp'] and p.get('fallbackTag','deny')=='deny' for p in related)
@@ -227,8 +234,13 @@ def configure(result,state):
         limit = integer(settings.get('limit',32),4,128)
         # Migrate the 0.8.5 stock setting. Preserve nonstandard fixed caps.
         burst = integer(settings.get('burstLimit',48 if limit==32 else limit),limit,WARP_MAX_STREAMS)
-        result['_nodalWarp'] = dict(limit=limit,burstLimit=burst,
-                                    recovery=boolean(settings.get('recovery',True)), privacy=private)
+        recovery=boolean(settings.get('recovery',True))
+        if mode=='tunnel':
+            require(private,'Tunnel mode requires privacy and no Direct fallback.')
+            tcp_only.clear()
+            result['_nodalTunnel']=True
+        else:
+            result['_nodalWarp']=dict(limit=limit,burstLimit=burst,recovery=recovery,privacy=private)
     else:
         require('warpSettings' not in cfg,'Add the WARP outbound before configuring protection.')
     rules=array(cfg.get('rules',[]),256)
@@ -283,6 +295,6 @@ def redacted(obj):
     if isinstance(obj,list):
         return [redacted(x) for x in obj]
     if isinstance(obj,dict):
-        return {k:'[redacted]' if k.lower() in ('id','password','secret','privatekey','token','pass','auth','key','user')
-                else redacted(v) for k,v in obj.items() if k!='_nodalWarp'}
+        return {k:'[redacted]' if k.lower() in ('id','password','secret','privatekey','secretkey','presharedkey','token','pass','auth','key','user')
+                else redacted(v) for k,v in obj.items() if k not in ('_nodalWarp','_nodalTunnel')}
     return obj
